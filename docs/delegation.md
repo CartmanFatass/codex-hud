@@ -99,7 +99,9 @@ No claude.ai Artifacts.
 
 The settled sample is the acceptance standard (owner, 2026-11-27, after the unified-left sidebar shipped far from
 frames C1/C3): every build ticket that draws a sampled screen names the frames it must reproduce and carries a golden
-test comparing its rendered output with them cell for cell (fixture data equal to the sample's). Words describing a
+test comparing its rendered output with them cell for cell (fixture data equal to the sample's, fed through the
+real input shapes: the same tags, metadata and kinds of item the live producers send today, including the ones the
+frame does not feature, so a second code path for real inputs cannot hide behind an idealised fixture). Words describing a
 frame never replace the frame. A slice whose part cannot match a frame yet says which frame rows stay open. Before
 anything sampled reaches the owner, including fork builds that install on land, main captures the real screen
 (for the herdr sidebar: a second client attached with the `HERDR_*` and `TERM_PROGRAM` variables unset, read with
