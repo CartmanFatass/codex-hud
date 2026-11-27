@@ -15,6 +15,9 @@ import { createSidebarPublisher, runSidebar } from '../../dist/runtime/sidebar.j
 import { openSidebarDestination, sidebarDestination } from '../../dist/panel/sidebar-navigation.js';
 import { initialMonitorState } from '../../dist/render/monitor.js';
 import { roleIcon } from '../../dist/render/model-glyphs.js';
+import { setLanguage } from '../../dist/render/i18n.js';
+import { workerMetadataTokens } from '../../dist/mcp/dispatch/direct-exec.js';
+import { sidebarRoleIcon, sidebarWorkerIcons } from '../../dist/roles/sidebar-tokens.js';
 import { projectList } from '../../dist/roles/projects.js';
 import { stripAnsi } from '../../dist/render/colors.js';
 
@@ -24,9 +27,9 @@ function put(file, value) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
 }
-function fixture(t, { withRun = true, requests = true } = {}) {
+function fixture(t, { withRun = true, requests = true, projectName = 'orchard' } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'hud-sidebar-')), home = join(root, 'hud');
-  const project = join(root, 'orchard'), other = join(root, 'canal');
+  const project = join(root, projectName), other = join(root, 'canal');
   const now = Date.now(), at = new Date(now - 10 * 60_000).toISOString();
   const sock = join(root, 'h.sock');
   const env = { HOME: root, HUD_HOME: home, HERDR_SOCKET_PATH: sock, PATH: process.env.PATH,
@@ -95,6 +98,19 @@ test('sidebar reuses Home request order and Execution steps; no new generation f
   assert.equal(sidebarDestination({ ...hit, step: 'not-a-step' }, facts), undefined);
 });
 
+test('a ticket at its land gate projects as a running ticket, including a neutral glyph without a known role', t => {
+  const f = fixture(t, { withRun: false }), land = 'f1000000000000001';
+  put(join(f.home, 'flows', `${flow}.json`), { flow, root: f.project, feature: 'layout', state: 'working',
+    tickets: [{ ticket: 'layout/01', job, land }] });
+  put(join(f.home, 'flows', `${land}.json`), { flow: land, job, ticket_queue: flow, wt: { main_root: f.project },
+    config: { gate: ['test'] }, state: 'running', step: 'gate[1]' });
+  const runs = readExecutionRuns(f.home, { root: f.project, pane: null }, new Map(), f.now);
+  const { projection } = buildSidebarProjection({ projects: [], requests: [] }, runs.map(run => ({ root: f.project, group: 'orchard', run })),
+    undefined, () => undefined, f.now, role => sidebarRoleIcon(role, 'unicode'));
+  assert.equal(projection.runs.length, 1);
+  assert.deepEqual(projection.runs[0].steps[0], { id: 'layout/01', label: '01', state: 'running', role: '▫' });
+});
+
 test('composed steps use the job label or kind word; even a borrowed land worker carries its glyph', (t) => {
   const f = fixture(t, { withRun: false }), graph = 'w1000000000000001';
   put(join(f.home, 'flows', `${graph}.json`), { flow: graph, project_root: f.project, state: 'working',
@@ -114,7 +130,9 @@ test('composed steps use the job label or kind word; even a borrowed land worker
   ]);
 });
 
-async function fakeHerdr(t, f, dock = 'closed') {
+async function fakeHerdr(t, f, dock = 'closed', panes = [
+  { pane_id: 'wS:p2', cwd: f.project, launch_id: 'synthetic-launch', terminal_id: 'synthetic-terminal' },
+]) {
   const sockets = new Set(), listeners = new Set(), messages = new EventEmitter(), projections = [];
   const server = createServer(socket => {
     sockets.add(socket);
@@ -131,7 +149,7 @@ async function fakeHerdr(t, f, dock = 'closed') {
         reply({ type: 'ok' });
         messages.emit(method, params);
       } else if (method === 'ping') reply({ type: 'pong', version: 'fixture-hud', capabilities: { dock: true, sidebar_hud: true } });
-      else if (method === 'pane.list') reply({ panes: [{ pane_id: 'wS:p2', cwd: f.project, launch_id: 'synthetic-launch', terminal_id: 'synthetic-terminal' }] });
+      else if (method === 'pane.list') reply({ panes });
       else if (method === 'workspace.list') reply({ workspaces: [{ workspace_id: 'wS' }] });
       else if (method.startsWith('dock.')) {
         if (method === 'dock.open' || method === 'dock.show') dock = 'shown';
@@ -207,8 +225,8 @@ test('a live hidden panel shows the requested run station on sidebar activation'
   await shown;
 });
 
-test('C1 dock-ux fixture queue projects short labels, full titles, worker roles and parallel fan edges', async (t) => {
-  const f = fixture(t, { withRun: false, requests: false });
+test('C1: only the tracker’s dock-ux run is published; its cross-repo worker has the matching pane and group', async (t) => {
+  const f = fixture(t, { withRun: false, requests: false, projectName: 'harbor-api' });
   const now = f.now, at = new Date(now - 47 * 60_000).toISOString();
   const qFlow = 'q2000000000000001', j01 = 'j2000000000000001', j02 = 'j2000000000000002', j03 = 'j2000000000000003';
   const ticketEntry = (number, title, status) => ({
@@ -221,7 +239,7 @@ test('C1 dock-ux fixture queue projects short labels, full titles, worker roles 
     tickets: [
       ticketEntry(1, 'Left dock geometry', 'done'),
       ticketEntry(2, 'Push dock width', 'ready-for-agent'),
-      ticketEntry(3, 'Dock mode default', 'ready-for-agent'),
+      { ...ticketEntry(3, 'Dock mode default', 'ready-for-agent'), repo: f.other },
     ],
   });
   put(join(f.home, 'flows', `${qFlow}.json`), {
@@ -230,43 +248,62 @@ test('C1 dock-ux fixture queue projects short labels, full titles, worker roles 
       { ticket: 'dock-ux/01', role: 'imp', job: j01, blockers: [], landed: true },
       // Omit item.role to verify the worker's job.json role still carries into the projection.
       { ticket: 'dock-ux/02', job: j02, blockers: [], failed: { reason: 'gate failed', at } },
-      { ticket: 'dock-ux/03', role: 'imp', job: j03, blockers: [] },
+      { ticket: 'dock-ux/03', role: 'imp', repo: f.other, job: j03, blockers: [] },
     ],
     steps: { tickets: { state: 'running' }, review: { state: 'waiting' }, accept: { state: 'waiting' } },
   });
+  // This is a real standalone Execution land, not a nested land that Execution itself would already fold away.
+  const land = 'f2000000000000001';
+  put(join(f.home, 'flows', `${land}.json`), { flow: land, job, state: 'running', step: 'gate[1]',
+    wt: { main_root: f.project }, config: { gate: ['test'] }, created_at: at });
+  const cross = { job: j03, role: 'general', borrowed_instructions: { name: 'implementer', pi_role: 'implementer' },
+    cwd: f.other, project_root: f.other, ticket_root: f.project, ticket: 'dock-ux/03', ticket_queue: qFlow, created_at: at };
   for (const [id, state] of [[j01, 'done'], [j02, 'failed'], [j03, 'waiting_orchestrator']]) {
-    put(join(f.home, 'jobs', id, 'job.json'), { job: id, role: 'imp', cwd: f.project, project_root: f.project, created_at: at });
+    put(join(f.home, 'jobs', id, 'job.json'), id === j03 ? cross : { job: id, role: 'imp', cwd: f.project, created_at: at });
     put(join(f.home, 'jobs', id, 'STATUS.json'), { state, started_at: at });
   }
-  const portfolio = await new HomePortfolioCollector(f.home).read(projectList(f.home, f.project), { workers: [] }, now);
-  const runs = readExecutionRuns(f.home, { root: f.project, pane: null }, new Map(), now);
-  const { projection } = buildSidebarProjection(
-    portfolio,
-    runs.map(run => ({ root: f.project, group: 'harbor-api', run })),
-    new Set([f.project]),
-    id => (id === j03 ? 'wS:p3' : undefined),
-    now,
-  );
-  assert.equal(projection.runs.length, 1);
-  const [run] = projection.runs;
-  assert.equal(run.hud_group, 'harbor-api');
-  assert.equal(run.hud_subgroup, 'dock-ux');
-  assert.equal(run.name, 'dock-ux');
-  assert.equal(run.age, '47m');
+  put(join(f.home, 'jobs', j03, 'SESSION.txt'), `LEFT=wS:p3\nHERDR_SOCKET_PATH=${f.sock}\nLAUNCH_ID=cross-launch\nTERMINAL_ID=cross-term\n`);
+  assert.deepEqual(readExecutionRuns(f.home, { root: f.project, pane: null }, new Map(), now).map(r => r.kind).sort(), ['land', 'queue']);
+  const fake = await fakeHerdr(t, f, 'closed', [{ pane_id: 'wS:p3', cwd: f.other, launch_id: 'cross-launch', terminal_id: 'cross-term' }]);
+  f.stops.push(runSidebar(f.home, f.other, { activate() {} }, { ...f.env, HUD_ICONS: 'unicode' }));
+  const { projection } = await nextSet(fake, 5000);
+  assert.equal(projection.launcher.execution, 1);
   // Matches C1 frame: ╭────┬────╮ / ✓01  ×02⚒ ?03⚒ / ├╌╌╌╌┴╌╌╌╌╯ / ○ review ╌ ○ accept
-  assert.deepEqual(run.steps, [
-    { id: 'dock-ux/01', label: '01', title: 'Left dock geometry', state: 'done' },
-    { id: 'dock-ux/02', label: '02', title: 'Push dock width', state: 'blocked', role: roleIcon('imp') },
-    { id: 'dock-ux/03', label: '03', title: 'Dock mode default', state: 'asked', role: roleIcon('imp'), pane_id: 'wS:p3' },
-    { id: 'review', label: 'review', state: 'queued' },
-    { id: 'accept', label: 'accept', state: 'queued' },
-  ]);
-  assert.deepEqual(run.edges, [
-    ['dock-ux/01', 'review'],
-    ['dock-ux/02', 'review'],
-    ['dock-ux/03', 'review'],
-    ['review', 'accept'],
-  ]);
+  assert.deepEqual(projection.runs, [{
+    hud_group: 'harbor-api', hud_subgroup: 'dock-ux', name: 'dock-ux', age: '47m',
+    steps: [
+      { id: 'dock-ux/01', label: '01', title: 'Left dock geometry', state: 'done' },
+      { id: 'dock-ux/02', label: '02', title: 'Push dock width', state: 'blocked', role: '⚒' },
+      { id: 'dock-ux/03', label: '03', title: 'Dock mode default', state: 'asked', role: '⚒', pane_id: 'wS:p3' },
+      { id: 'review', label: 'review', state: 'queued' },
+      { id: 'accept', label: 'accept', state: 'queued' },
+    ],
+    edges: [['dock-ux/01', 'review'], ['dock-ux/02', 'review'], ['dock-ux/03', 'review'], ['review', 'accept']],
+  }]);
+  const [run] = projection.runs;
+  const icon = sidebarWorkerIcons(f.home, 'unicode')(cross.role, cross);
+  assert.deepEqual(workerMetadataTokens(cross, icon, { hudHome: f.home }), {
+    hud_group: run.hud_group, hud_subgroup: run.hud_subgroup, hud_role: 'general', hud_icon: '⚒', hud_ticket: 'dock-ux/03',
+  });
+});
+
+test('the sidebar uses one-unit English ages in both panel languages, and excludes internal flow kinds', () => {
+  const now = Date.now(), minutesAgo = n => now - n * 60_000;
+  const open = ['queue', 'land', 'graph', 'council', 'prewalk', 'batch'].map((kind, i) => ({
+    root: '/orchard', group: 'orchard', run: { kind, flow: kind, label: kind, tickets: [], createdAt: minutesAgo(i ? 12 : 47) },
+  }));
+  const portfolio = { projects: [], requests: [{ project: { name: 'orchard' }, item: { at: minutesAgo(180), value: 'Choose a layout' } }] };
+  const previous = setLanguage('en');
+  try {
+    for (const lang of ['en', 'zh']) {
+      setLanguage(lang);
+      const { projection, targets } = buildSidebarProjection(portfolio, open, undefined, () => undefined, now);
+      assert.deepEqual(projection.runs.map(r => [r.name, r.age]), [['queue', '47m'], ['graph', '12m']]);
+      assert.equal(projection.requests.age, '3h');
+      assert.equal(projection.launcher.execution, 2);
+      assert.equal(targets.size, 2);
+    }
+  } finally { setLanguage(previous); }
 });
 
 test('shared-blocker parallel tickets fan together and active review/accept/non-queue workers carry short role-free labels and roles', async (t) => {

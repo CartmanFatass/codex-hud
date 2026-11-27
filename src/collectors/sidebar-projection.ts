@@ -1,8 +1,8 @@
 import type { ExecutionRun, MetroRepair, MetroStation, MetroStationState } from './execution-runs.js';
 import type { OwnerWorker } from './workboard-types.js';
 import type { HomePortfolio } from './home-portfolio.js';
-import { ROLE_GLYPHS, roleIcon } from '../render/model-glyphs.js';
-import { monitorText } from '../render/monitor-text.js';
+import { ROLE_GLYPHS } from '../render/model-glyphs.js';
+import { sidebarRoleIcon, sidebarText as text } from '../roles/sidebar-tokens.js';
 import { compactAge } from '../render/workboard-rows.js';
 
 const MAX_ROWS = 64;
@@ -33,17 +33,6 @@ export interface SidebarProjection {
 export type SidebarRunTarget = { root: string; flow: string; steps: ReadonlySet<string> };
 export const sidebarRunKey = (group: string, subgroup: string) => JSON.stringify([group, subgroup]);
 
-function text(raw: string, limit = 128): string {
-  const clean = monitorText(raw.replace(/\s+/g, ' ')).replace(/\p{Cc}/gu, '').trim();
-  if (Buffer.byteLength(clean) <= limit) return clean;
-  let out = '', bytes = 0;
-  for (const char of clean) {
-    bytes += Buffer.byteLength(char);
-    if (bytes > limit) break;
-    out += char;
-  }
-  return out.trimEnd();
-}
 const validId = (id: string) => id.trim() && !/\p{Cc}/u.test(id) && Buffer.byteLength(id) <= 128;
 
 function ticketNumber(id: string): string {
@@ -81,26 +70,22 @@ function repairShortLabel(stationLabel: string, repair: MetroRepair): string {
   return text(repair.round > 1 ? `${stationLabel}↻${repair.round}` : `${stationLabel}↻`) || repair.id;
 }
 
-function stepHasWorker(run: ExecutionRun, station: MetroStation, step: MetroStation | MetroRepair): boolean {
-  if (step.state === 'waiting' || step.state === 'done' || step.state === 'stopped') return false;
-  if (step.jobId) return true;
-  return step === station && run.kind === 'batch' && (station.kind === 'pool' || station.id === 'pilot');
-}
-
 /** Reuse Home's already ordered requests and Execution's open-run stations; do not reinterpret worker questions. */
 export function buildSidebarProjection(portfolio: HomePortfolio,
   openRuns: readonly { root: string; group: string; run: ExecutionRun; workers?: ReadonlyMap<string, OwnerWorker> }[],
   represented: ReadonlySet<string> | undefined,
   paneForJob: (id: string) => string | undefined,
   now: number,
-  iconForRole: (role: string) => string = roleIcon,
+  iconForRole: (role: string, jobId: string) => string = role => sidebarRoleIcon(role),
 ) {
   const [first] = portfolio.requests;
-  const projection: SidebarProjection = { launcher: { execution: openRuns.length } };
+  // Ticket stations already carry their land state. Do not publish the execution machinery as another run.
+  const visible = openRuns.filter(({ run }) => run.kind === 'queue' || run.kind === 'graph');
+  const projection: SidebarProjection = { launcher: { execution: visible.length } };
   if (first) projection.requests = {
     count: portfolio.requests.length,
     project: text(first.project.name) || '·',
-    age: compactAge(first.item.at, now) || '·',
+    age: compactAge(first.item.at, now, 'en') || '·',
     sentence: text(first.item.sentence ?? first.item.value, 512) || '·',
   };
   if (represented) {
@@ -110,7 +95,7 @@ export function buildSidebarProjection(portfolio: HomePortfolio,
   const targets = new Map<string, SidebarRunTarget>();
   const starts: (number | null)[] = [];
   const runs: Run[] = [];
-  for (const { root, group, run, workers } of openRuns) {
+  for (const { root, group, run, workers } of visible) {
     if (runs.length === MAX_ROWS) break;
     const hud_group = text(group) || '·';
     let hud_subgroup = text(run.feature ?? run.label) || run.flow;
@@ -140,8 +125,8 @@ export function buildSidebarProjection(portfolio: HomePortfolio,
         const label = 'round' in step ? repairShortLabel(baseLabel, step) : baseLabel;
         const worker = step.jobId ? workers?.get(step.jobId) : undefined;
         const fullTitle = text(('title' in step && step.title) || worker?.ticketTitle || worker?.briefTitle || worker?.task || '');
-        const roleName = step.role || worker?.role;
-        const role = roleName && stepHasWorker(run, station, step) ? iconForRole(roleName) : undefined;
+        const role = step.jobId && !['waiting', 'done', 'stopped'].includes(step.state)
+          ? iconForRole(worker?.role || step.role || '', step.jobId) : undefined;
         steps.push({
           id: step.id,
           label,
@@ -158,7 +143,7 @@ export function buildSidebarProjection(portfolio: HomePortfolio,
       for (const dep of station.blockers ?? []) addEdge(dep, station.id);
     }
     const entry = { hud_group, hud_subgroup, name: text(run.label) || run.flow,
-      age: compactAge(run.createdAt ?? undefined, now) || '·', steps,
+      age: compactAge(run.createdAt ?? undefined, now, 'en') || '·', steps,
       ...(edges.length && { edges: edges.slice(0, 128) }) };
     if (Buffer.byteLength(JSON.stringify({ ...projection, runs: [...runs, entry] })) > MAX_PROJECTION_BYTES) break;
     runs.push(entry);

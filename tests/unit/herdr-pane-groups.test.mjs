@@ -11,6 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { workerMetadataTokens, workerSubgroup, ticketFeatureSlug } from '../../dist/mcp/dispatch/direct-exec.js';
 import { installPiPackage } from '../../dist/harness/pi/package-entry.js';
 import { registeredProjectName } from '../../dist/roles/projects.js';
+import { sidebarWorkerIcons } from '../../dist/roles/sidebar-tokens.js';
 import { reportMainPaneGroup } from '../../dist/runtime/pane-group.js';
 import { watchCommand } from '../../dist/cli/watch.js';
 
@@ -125,6 +126,25 @@ test('worker metadata tokens resolve registered project groups and task subgroup
     hud_group: 'MyHUD',
     hud_subgroup: 'herdr-fork',
   });
+
+  // A tracker ticket launched in a different registered repo still belongs to the tracker, including its helpers.
+  const cross = { ...ticketParent, job: 'jaaaaaaaaaaaaaaaa', cwd: realHerdr, project_root: realHerdr, ticket_root: realMyHud };
+  jobs.set(cross.job, cross);
+  const child = { job: 'jbbbbbbbbbbbbbbbb', role: 'sonic', cwd: realHerdr, parent_job: cross.job };
+  for (const worker of [cross, child]) {
+    const tokens = workerMetadataTokens(worker, '*', { hudHome, findParent });
+    assert.deepEqual([tokens.hud_group, tokens.hud_subgroup], ['MyHUD', 'herdr-fork']);
+  }
+
+  // Reviewer/lead and composed-workflow workers may have no ticket or package at all.
+  const queue = 'q1111111111111111', graph = 'w1111111111111111';
+  fs.mkdirSync(join(hudHome, 'flows', graph), { recursive: true });
+  fs.writeFileSync(join(hudHome, 'flows', `${queue}.json`), JSON.stringify({ flow: queue, root: realMyHud, feature: 'herdr-fork' }));
+  fs.writeFileSync(join(hudHome, 'flows', graph, 'graph.json'), JSON.stringify({ name: 'audit' }));
+  for (const [worker, expected] of [[{ ticket_queue: queue }, 'herdr-fork'], [{ workflow: graph }, 'audit']]) {
+    const tokens = workerMetadataTokens({ ...worker, cwd: realMyHud, role: 'reviewer' }, 'R', { hudHome });
+    assert.deepEqual([tokens.hud_group, tokens.hud_subgroup], ['MyHUD', expected]);
+  }
 
   // 2. Second feature in same project + second project use distinct groups/subgroups.
   const secondFeature = {
@@ -255,6 +275,21 @@ test('worker metadata tokens resolve registered project groups and task subgroup
   jobs.set(cycleA.job, cycleA);
   jobs.set(cycleB.job, cycleB);
   assert.equal(workerSubgroup(cycleA, findParent), undefined);
+});
+
+test('sidebar glyphs follow custom and borrowed role instructions; an unmapped worker gets the neutral square', (t) => {
+  const root = fs.mkdtempSync(join(tmpdir(), 'hud-sidebar-icons-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const roles = join(root, 'roles');
+  fs.mkdirSync(roles);
+  for (const [role, instructions] of [['frontier-imp', 'implementer'], ['prototyper', 'implementer'], ['innovator', 'oracle']]) {
+    fs.writeFileSync(join(roles, `${role}.json`), JSON.stringify({ role, instructions, can_continue: true, run: [{ harness: 'pi' }] }));
+  }
+  const icon = sidebarWorkerIcons(root, 'unicode');
+  for (const [role, expected] of [['frontier-imp', '⚒'], ['prototyper', '⚒'], ['innovator', '◈'], ['reviewer', '⚖'], ['unmapped', '▫']]) {
+    assert.equal(icon(role, { role, cwd: root }), expected, role);
+  }
+  assert.equal(icon('general', { role: 'general', cwd: root, borrowed_instructions: { name: 'implementer' } }), '⚒');
 });
 
 test('main session panes report hud_group for their registered project via reportMainPaneGroup, pi extension, hud watch, and hud-mcp', async (t) => {

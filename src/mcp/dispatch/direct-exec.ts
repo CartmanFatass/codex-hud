@@ -7,12 +7,14 @@ import { readBarSettings } from '../../bar-settings.js';
 import { ticketTitle } from '../../collectors/ticket-title.js';
 import { truncateAnsi } from '../../render/colors.js';
 import { resolveDisplayConfig } from '../../render/hud-config.js';
-import { roleIcon } from '../../render/model-glyphs.js';
+import { sidebarText, sidebarWorkerIcons } from '../../roles/sidebar-tokens.js';
 import { monitorText } from '../../render/monitor-text.js';
 import { herdrId, runHerdr } from '../../roles/herdr-run.js';
 import { registeredProjectName, sharedRoot } from '../../roles/projects.js';
 import { hasHerdrHiddenTabs, isHudHerdrFork, request as herdrRequest, type HerdrReply } from '../../runtime/herdr-socket.js';
 import { writePrivateFile } from '../../utils/atomic-fs.js';
+import { isComposedId, readComposedGraph } from '../../workflows/composed-state.js';
+import { readTicketQueue } from '../ticket-queue-state.js';
 import { isValidPid } from '../../utils/proc.js';
 import { workerAlive } from '../cli-judge.js';
 import type { Job, JobStatus, SessionReceipt } from '../job-contracts.js';
@@ -135,51 +137,55 @@ export async function startDirectAgent(
   return { ok: true, identity };
 }
 
-type SubgroupJob = Pick<Job, 'job' | 'role' | 'ticket' | 'package' | 'parent_job' | 'scout_only' | 'prewalk_kind'>;
-type GroupJob = SubgroupJob & Pick<Job, 'project_root' | 'worktree' | 'cwd'>;
-
-function cleanToken(value: string | undefined): string | undefined {
-  const text = value ? monitorText(value.replace(/\s+/g, ' ')).trim() : '';
-  return text || undefined;
-}
+type GroupJob = Pick<Job, 'job' | 'role' | 'ticket' | 'package' | 'parent_job' | 'scout_only' | 'prewalk_kind' |
+  'ticket_root' | 'project_root' | 'worktree' | 'cwd' | 'ticket_queue' | 'workflow'>;
 
 /** Extract the `feature` slug from a `feature/NN` ticket reference. */
 export function ticketFeatureSlug(ticket: string | undefined): string | undefined {
   return ticket ? /^([a-z0-9]+(?:-[a-z0-9]+)*)\/\d+$/.exec(ticket.trim())?.[1] : undefined;
 }
 
-/** Task subgroup for the herdr sidebar: ticket feature slug, else package label, else parent's subgroup for Sonic children and prewalk scouts. */
-export function workerSubgroup(
-  job: SubgroupJob,
-  findParent: (id: string) => SubgroupJob | null = findJob,
-  seen = new Set<string>()
-): string | undefined {
-  const feature = ticketFeatureSlug(job.ticket);
-  if (feature) return feature;
-  const pkg = cleanToken(job.package);
-  if (pkg) return pkg;
-  if (job.parent_job && (job.role === 'sonic' || job.scout_only === true || job.prewalk_kind !== undefined)) {
-    if (seen.has(job.parent_job) || seen.size >= 4) return undefined;
-    if (job.job) seen.add(job.job);
-    seen.add(job.parent_job);
+/** Use the run's key for all of its workers (review/lead and graph jobs need not carry a ticket).
+ * Helpers inheriting a task inherit both halves of its key, not their own checkout's project. */
+function workerGroup(job: GroupJob, home: string, findParent: (id: string) => GroupJob | null,
+  seen = new Set<string>()): { root: string; subgroup?: string } {
+  const root = job.ticket_root ?? job.project_root ?? job.worktree?.main_root ?? (job.cwd && sharedRoot(job.cwd));
+  try {
+    if (job.ticket_queue) {
+      const q = readTicketQueue(home, job.ticket_queue);
+      if (q?.flow === job.ticket_queue) return { root: q.project_root ?? q.root,
+        subgroup: sidebarText(q.feature || q.unattended?.objective || q.flow.slice(0, 8)) || q.flow };
+    }
+    if (isComposedId(job.workflow)) {
+      const graph = readComposedGraph(home, job.workflow);
+      return { root, subgroup: sidebarText(graph.name) || job.workflow };
+    }
+  } catch { /* Missing or unreadable run: fall back to the worker receipt. */ }
+  const subgroup = sidebarText(ticketFeatureSlug(job.ticket) || job.package || '');
+  if (subgroup) return { root, subgroup };
+  if (job.parent_job && (job.role === 'sonic' || job.scout_only || job.prewalk_kind) &&
+      !seen.has(job.parent_job) && seen.size < 4) {
+    seen.add(job.job);
     const parent = findParent(job.parent_job);
-    if (parent) return workerSubgroup(parent, findParent, seen);
+    const inherited = parent && workerGroup(parent, home, findParent, seen);
+    if (inherited?.subgroup) return inherited;
   }
-  return undefined;
+  return { root };
+}
+
+export function workerSubgroup(job: GroupJob, findParent = findJob): string | undefined {
+  return workerGroup(job, hudHome, findParent).subgroup;
 }
 
 /** Sidebar tokens reported for a worker pane: role, ticket, icon, project group, and optional task subgroup. */
 export function workerMetadataTokens(
   job: GroupJob,
   icon: string,
-  opts: { hudHome?: string; findParent?: (id: string) => SubgroupJob | null } = {}
+  opts: { hudHome?: string; findParent?: (id: string) => GroupJob | null } = {}
 ): Record<string, string | null> {
   const home = opts.hudHome ?? hudHome;
-  const root = job.project_root ?? job.worktree?.main_root ?? job.cwd;
-  const registered = root ? registeredProjectName(home, root) : undefined;
-  const fallbackRoot = !registered && root ? (job.project_root ?? job.worktree?.main_root ?? sharedRoot(root)) : undefined;
-  const group = cleanToken(registered ?? (fallbackRoot ? basename(fallbackRoot) || fallbackRoot : undefined));
-  const subgroup = workerSubgroup(job, opts.findParent ?? findJob);
+  const { root, subgroup } = workerGroup(job, home, opts.findParent ?? findJob);
+  const group = root && sidebarText(registeredProjectName(home, root) ?? (basename(root) || root));
   return {
     hud_role: job.role,
     hud_ticket: job.ticket ?? null,
@@ -194,14 +200,14 @@ export async function reportDirectWorkerMetadata(paneId: string, job: Job, dir: 
   const warn = (reason: unknown) => console.warn(`hud: pane.report_metadata failed for ${paneId}: ${reason}`);
   try {
     await defer();
-    const root = job.project_root ?? job.worktree?.main_root ?? job.cwd;
+    const root = job.ticket_root ?? job.project_root ?? job.worktree?.main_root ?? job.cwd;
     let title = ticketTitle(root, job.ticket, job.package) || job.package?.trim() || job.title?.trim();
     if (!title) {
       // Use the original task even on resume, not the continuation message.
       const task = slice(join(dir, jobFiles.brief), 4096)?.text.slice(0, job.task_length);
       title = task?.split(/\r?\n/).find(line => line.trim())?.trim().replace(/^#{1,6}\s+/, '');
     }
-    const icon = roleIcon(job.role, readBarSettings()?.icons ?? resolveDisplayConfig().icons);
+    const icon = sidebarWorkerIcons(hudHome, readBarSettings()?.icons ?? resolveDisplayConfig().icons)(job.role, job);
     const reply = await herdrRequest('pane.report_metadata', {
       pane_id: paneId,
       source: 'hud',

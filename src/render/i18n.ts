@@ -929,8 +929,8 @@ const EN_OVERRIDES: Record<string, string> = {
   'metro: summary': 'Summary',
 };
 
-export function t(text: string, vars?: Record<string, string | number>): string {
-  const template = current === 'zh' ? (ZH[text] ?? text) : (EN_OVERRIDES[text] ?? text);
+export function t(text: string, vars?: Record<string, string | number>, lang = current): string {
+  const template = lang === 'zh' ? (ZH[text] ?? text) : (EN_OVERRIDES[text] ?? text);
   return vars
     ? template.replace(/\{(\w+)\}/g, (match, name: string) => (name in vars ? String(vars[name]) : match))
     : template;

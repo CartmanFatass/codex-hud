@@ -10,7 +10,8 @@ import { statePaths } from '../collectors/state-ledger.js';
 import { buildWorkboard } from '../collectors/workboard.js';
 import { PanelJobPipeline } from '../panel/job-pipeline.js';
 import { sidebarDestination, type SidebarDestination } from '../panel/sidebar-navigation.js';
-import { roleIcon } from '../render/model-glyphs.js';
+import type { Job } from '../mcp/job-contracts.js';
+import { sidebarWorkerIcons } from '../roles/sidebar-tokens.js';
 import { settingsPath } from '../settings.js';
 import { getJobIndexCache } from '../roles/job-index-cache.js';
 import { projectList, type ListedProject } from '../roles/projects.js';
@@ -124,14 +125,24 @@ function sidebarCollector(home: string, endpoint: string, env: NodeJS.ProcessEnv
       }
       for (const [root, pipeline] of jobs) if (!retained.has(root)) { pipeline.dispose(); jobs.delete(root); }
       const panes = new Map(topology.panes?.map(pane => [pane.pane_id, pane]));
-      const icons = readBarSettings(env)?.icons;
+      const icon = sidebarWorkerIcons(home, readBarSettings(env)?.icons);
+      const jobFor = (id: string) => {
+        const job = cache.readJob<Job>(id);
+        return job.status === 'ok' && job.value.job === id ? job.value : undefined;
+      };
       return buildSidebarProjection(facts, runs, spacesProjects(registered, topology), (id) => {
-        if (!live.has(id)) return;
+        if (!live.has(id)) {
+          // A cross-repo ticket's live worker need not be in the tracker's project pipeline.
+          const job = jobFor(id);
+          if (!job?.ticket_root || job.headless) return;
+          const status = cache.readStatus<{ state: string }>(id);
+          if (status.status !== 'ok' || !['working', 'waiting_orchestrator', 'waiting_helper', 'blocked'].includes(status.value.state)) return;
+        }
         const receipt = cache.readSession(id)?.fields;
         if (!receipt?.left || receipt.herdrSocket !== endpoint || !receipt.launchId || !receipt.terminalId) return;
         const pane = panes.get(receipt.left);
         if (pane?.launch_id === receipt.launchId && pane.terminal_id === receipt.terminalId) return pane.pane_id;
-      }, now, role => roleIcon(role, icons));
+      }, now, (role, id) => icon(role, jobFor(id)));
     },
     stop() { stopped = true; for (const job of jobs.values()) job.dispose(); jobs.clear(); },
   };

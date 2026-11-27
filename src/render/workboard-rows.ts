@@ -4,7 +4,7 @@ import type { MonitorRow } from './monitor.js';
 import { theme, visualLength } from './colors.js';
 import { displayConfig } from './hud-config.js';
 import { pair, monitorText, fit, flowLines } from './monitor-text.js';
-import { t } from './i18n.js';
+import { t, type Language } from './i18n.js';
 export const asciiBoard = () => displayConfig().icons === 'text';
 /** A mark in the icon set in use; `nerd` is the Font Awesome glyph where one is chosen (as `\uXXXX`), else the Unicode mark. */
 export const mark = (unicode: string, ascii: string, nerd = unicode) => {
@@ -33,13 +33,13 @@ export function minuteAge(at: number | null, now: number): string {
   return at === null ? '' : ageText(Math.max(0, Math.floor((now - at) / 60000)));
 }
 /** A one-unit activity age for portfolio rows: minutes, hours, days, then weeks. */
-export function compactAge(at: number | undefined, now: number): string {
+export function compactAge(at: number | undefined, now: number, lang?: Language): string {
   if (at === undefined || !Number.isFinite(at)) return '';
   const minutes = Math.max(1, Math.floor((now - at) / 60_000));
-  if (minutes < 60) return t('{n}m', { n: minutes });
-  if (minutes < 1440) return t('{hours}h', { hours: Math.floor(minutes / 60) });
-  if (minutes < 14 * 1440) return t('{n}d', { n: Math.floor(minutes / 1440) });
-  return t('{n}w', { n: Math.floor(minutes / 10080) });
+  if (minutes < 60) return t('{n}m', { n: minutes }, lang);
+  if (minutes < 1440) return t('{hours}h', { hours: Math.floor(minutes / 60) }, lang);
+  if (minutes < 14 * 1440) return t('{n}d', { n: Math.floor(minutes / 1440) }, lang);
+  return t('{n}w', { n: Math.floor(minutes / 10080) }, lang);
 }
 export function boardRow(text: string, target?: WorkTarget): MonitorRow {
   const key = target ? targetKey(target) : undefined;

@@ -322,8 +322,9 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
     const { brief_file: _unused, ...rest } = args;
     args = { ...rest, task: loaded.task };
   }
-  if (source?.ticket_root && args.ticket === source.ticket && sharedRoot(cwd) === source.project_root) {
-    ticketRoot ??= source.ticket_root;
+  const ticketSource = repair?.source ?? source;
+  if (ticketSource?.ticket_root && args.ticket === ticketSource.ticket && sharedRoot(cwd) === ticketSource.project_root) {
+    ticketRoot ??= ticketSource.ticket_root;
   }
   if (runNote && typeof args.task === 'string') {
     args = { ...args, task: `${args.task.trimEnd()}\n\n${runNote}\n` };

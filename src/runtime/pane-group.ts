@@ -1,7 +1,7 @@
 /** Best-effort main-session herdr sidebar project grouping, outside any paint path. */
 import { getHudHome } from '../hud-home.js';
 import { ensureJobWatcher } from '../mcp/watch-pid.js';
-import { monitorText } from '../render/monitor-text.js';
+import { sidebarText } from '../roles/sidebar-tokens.js';
 import { herdrId } from '../roles/herdr-run.js';
 import { registeredProjectName } from '../roles/projects.js';
 import { hasHerdrSidebar, herdrEndpoint, request as herdrRequest } from './herdr-socket.js';
@@ -22,7 +22,7 @@ export async function reportMainPaneGroup(
   if (!herdrId(paneId) || !endpoint) return;
   const home = hudHome ?? getHudHome(env);
   const name = registeredProjectName(home, cwd);
-  const group = name ? monitorText(name.replace(/\s+/g, ' ')).trim() : '';
+  const group = name ? sidebarText(name) : '';
   // Unregistered main sessions must not contact herdr from delegation or footer startup.
   if (!group) return;
   const session = `${home}\0${endpoint}`;

@@ -501,7 +501,7 @@ test('direct starts report sidebar titles and role tokens once, without touching
   fs.mkdirSync(issues, { recursive: true });
   writeFixtureFile(join(issues, '01-example.md'), '# 01: Sidebar ticket title\n');
   const examples = [
-    { role: 'synthetic-cli', kind: 'claude', ticket: 'synthetic/1', package: 'ignored-package', title: 'Sidebar ticket title', icon: '.' },
+    { role: 'synthetic-cli', kind: 'claude', ticket: 'synthetic/1', package: 'ignored-package', title: 'Sidebar ticket title', icon: 'I' },
     { role: 'frontend-imp', kind: 'agy', package: '可見'.repeat(10), title: '可見'.repeat(6) + '可…', icons: 'text', icon: 'F' },
     { role: 'imp', kind: 'pi', title: 'Synthetic task title', icons: 'nerd', icon: '\uF0AD' },
     { role: 'lead', kind: 'claude', title: 'Synthetic task title', icons: 'unicode', icon: '★' },
