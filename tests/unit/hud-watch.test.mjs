@@ -1673,6 +1673,8 @@ test('agy watcher types when idle, injects while working, and flushes pending on
   assert.equal(f.deliveries().length, 1);
   writeFixtureFile(f.statusFile, 'idle'); // Not under jobs/: only the safety rescan notices.
   await until(() => typed(2), t.signal);
+  assert.ok(!fs.readdirSync(join(f.home, 'watchers')).some(name => name.startsWith(`${pane}.agy-pending.`) && name.endsWith('.claim')),
+    'a successful prompt leaves no outstanding mailbox claim');
   assert.deepEqual(f.deliveries()[1].args, ['agent', 'prompt', pane, `j0000000000000003 imp pending until idle: idle_grace | report | ${readHint('j0000000000000003')}`]);
   assert.deepEqual(runAgyHook(f.env), {});
   ac.abort();

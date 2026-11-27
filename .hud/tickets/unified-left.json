@@ -393,7 +393,7 @@
     {
       "number": 9,
       "title": "Projection: only ticket runs and workflows, one group per project, neutral role glyphs, one age format",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "main_review": true,
       "owner_try": false,
@@ -408,29 +408,36 @@
         {
           "id": 1,
           "text": "Test: land flows produce no projected run",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Test: a cross-repo ticket's run and its worker pane tokens share hud_group = tracker project",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Test: unknown roles get the neutral glyph",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "Test: ages render as 47m/12m/3h in zh and en",
-          "done": false
+          "done": true
         },
         {
           "id": 5,
           "text": "Golden test against frame C1's run",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-28T20:20:28.919Z",
+        "job": "j123f3641f0575fc2",
+        "flow": "f123f3641f0575fc2-2",
+        "replay_base": "7d6b6365dfe6d8b735057ff50cf9b910b394e02d",
+        "gates": 5
+      },
       "comments": [
         {
           "at": "2026-11-27T20:29:26.221Z",
@@ -439,7 +446,7 @@
         }
       ],
       "created_at": "2026-11-27T20:28:48.285Z",
-      "updated_at": "2026-11-27T21:19:45.436Z"
+      "updated_at": "2026-11-28T20:20:28.919Z"
     },
     {
       "number": 10,
