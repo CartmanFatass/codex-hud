@@ -593,6 +593,122 @@
       ],
       "created_at": "2026-11-27T19:39:07.153Z",
       "updated_at": "2026-11-27T20:57:49.202Z"
+    },
+    {
+      "number": 35,
+      "title": "Delivery obligations: one keyed item per hand-off and one rights() decision",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "unattended/34"
+      ],
+      "what": "Design: oracle j47d19a2463b0d813 (hud_read, mode full) §\"Smallest model I'd ship\". Owner 2026-11-27 kept all three optional paths (shell watch, Codex queue typing fallback, old-Claude Monitor): keep them as adapters, none decides delivery on its own.\nBuild the core only: (1) project each existing `qN`, native permission entry, run notice, indexed flake refusal and owner action into one keyed Item {source, request/turn/epoch, project, originProof?, audience: Main | Lead(grant), kind, sourceRef}; the source stays authoritative, reuse `.noticed` transitions, give questions the same keyed claim. (2) One `rights(item, actor, endpoint, now)` returning answer / showAction / consume exactly as the oracle's pseudocode, with Actor = Main(sessionProof) | Delegate(run, leadJob, workerJob, qid, epoch) | OwnerUI | Observer. (3) New standalone MCP jobs record the dispatching MCP's PID/start like run jobs; legacy pane-only records need live main + project validation, missing evidence is not proof of life (review j523850cc2ae98492 #1). (4) The exact active lead/question grant can read and `hud_respond` its assigned question; no general permission power (review #3, regression from 17cd3ee6). (5) `respondJob`, `hud_read` and the panel answer path call `rights`. Existing release paths keep working in this slice; the next ticket moves them onto the drain.\nOut of scope: the drain and per-tick cost (next tickets). Size ~250 source lines; net lines may be positive here, the next ticket deletes.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: replacement main in the same pane for another project cannot see or answer the old standalone worker's permission",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: an assigned temporary lead answers its delegated question with hud_respond; it cannot approve a perm-*",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Test: rights() for the same item gives answer to the responsible main only, showAction to OwnerUI for questions, nothing to an ordinary worker",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "npm run build, build:test and the focused unit suites pass",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-27T21:12:59.605Z",
+      "updated_at": "2026-11-27T21:12:59.605Z"
+    },
+    {
+      "number": 36,
+      "title": "One drain: every release path claims the same keyed item",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "unattended-done/01"
+      ],
+      "repairs": [
+        "unattended/34"
+      ],
+      "what": "Oracle j47d19a2463b0d813 §\"One logical drain\" and the merge table under \"What to remove\". Replace the 11 release paths' own decisions with one drain invoked on push or pull that races for the same keyed claim from the previous ticket; adapters supply only a proven session binding, what they can deliver, and an explicit send outcome. Delete: independent question release in `sampleTask`, the watch row/foreign-question diff, `notifyQuestion`/`hud-notify` text routing, the task batch sidecar, task-client panelDelivery inventory, producer-specific run/runtime send decisions, the council exclusion in `permissionJob`, and action-bearing buffered strings (buffer keyed items and render after revalidation). `chosenLane` picks one capable endpoint per item (an issued, current, answer-capable task for that turn; else mod/native, bound watch/queue/guarded prompt; else `changes`). Kept adapters per owner: shell `hud watch`, Codex queue typing fallback (keyed buffer only), old-Claude Monitor. Fixes review j523850cc2ae98492 #2, #4, #5, #6.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Contract test: one synthetic item through two competing endpoints yields one receipt, only the responsible actor gets the action, panel inspection does not spend delivery; run it through mod takeover, reconnect, a delegated lead question and a council permission",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: an indexed auto-land refusal reaches a pi native watch main",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Test: a question answered from the panel is not re-sent from the Codex typing buffer",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "Net source lines negative versus the previous ticket's tip; build and unit suites pass",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-27T21:12:59.605Z",
+      "updated_at": "2026-11-27T21:12:59.605Z"
+    },
+    {
+      "number": 37,
+      "title": "Quiet delivery ticks cost O(1)",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "unattended-done/02"
+      ],
+      "repairs": [
+        "unattended/34"
+      ],
+      "what": "Oracle j47d19a2463b0d813 \"One delivery cost contract\". A quiet tick is O(1) in retained jobs, flows, indexed blocks and foreign backlog: fixed stamp/deadline checks only; no history enumeration, ledger/job/body reads, pane IPC, locks or writes. Sleep until publication, session/endpoint change or the earliest relevant lease/refusal deadline. An active drain handles at most a fixed batch (32, questions first) and tests project/terminal/claimable before IPC. A live foreign claim schedules its expiry, not a lookup next second (review j523850cc2ae98492 #7, regression from 17cd3ee6). `unknown` and foreign items stay on disk, off the reader's retry list (#8). Reconcile missed events in a separate coarse paged pass.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: a second quiet tick with live-held, terminal-unknown and foreign items present does zero job reads, zero pane IPC and zero writes (instrumented counters)",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: a held foreign claim triggers one lookup at its expiry, not per second",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Build and unit suites pass",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-27T21:12:59.605Z",
+      "updated_at": "2026-11-27T21:12:59.605Z"
     }
   ]
 }

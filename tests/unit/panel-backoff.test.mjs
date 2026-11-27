@@ -87,7 +87,7 @@ function fixture(t, count = 1, refreshMs = 1000) {
   return { root, env, dir, put, pipeline, observe, cadence };
 }
 
-test('completely observed empty and settled job scopes reach the existing 5s maximum; changes reset it', async (t) => {
+test('completely observed empty and settled job scopes reach the existing 5s maximum; changes reset it', { timeout: 10_000 }, async (t) => {
   for (const count of [0, 1]) {
     const f = fixture(t, count);
     const state = await f.cadence();
@@ -96,10 +96,16 @@ test('completely observed empty and settled job scopes reach the existing 5s max
     assert.equal(adaptivePollDue(state, 'w4E:p1', state.nextDueAt), true);
     assert.equal(forceAdaptivePoll(state).intervalMs, 1000);
     if (count) {
-      f.put(join(f.dir, 'STATUS.json'), { state: 'closed', settled_at: new Date(100000).toISOString() });
+      const settledAt = 100_000;
+      f.put(join(f.dir, 'STATUS.json'), { state: 'closed', settled_at: new Date(settledAt).toISOString() });
+      // A refresh can return the cached board until the collector thread sees the rename.
+      let observation;
+      do {
+        t.signal.throwIfAborted();
+        observation = await f.observe();
+      } while (f.pipeline.workboard(tree).workers[0]?.settledAt !== settledAt);
       assert.equal(
-        recordAdaptivePoll(state, { scopeKey: 'w4E:p1', nowMs: state.nextDueAt, ...(await f.observe()) })
-          .intervalMs,
+        recordAdaptivePoll(state, { scopeKey: 'w4E:p1', nowMs: state.nextDueAt, ...observation }).intervalMs,
         1000
       );
     }

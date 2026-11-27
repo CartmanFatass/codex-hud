@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { isProcAlive, procStat, readBootId, readProcEnviron } from '../../dist/utils/proc.js';
@@ -228,10 +229,30 @@ test('pane-less unattended ticket queue dispatches, lands, reviews, accepts, and
 
 for (const mode of ['ordinary', 'unattended']) {
   test(`${mode} ticket queue waits for native permissions and lands after auto-approval`, { timeout: 35_000 }, async t => {
+    // The driver need not rewrite its receipt when it decides to keep waiting.
+    // Observe its blocked-status reads without changing the permission policy.
+    const probe = `
+      if (process.argv[1] === ${JSON.stringify(runner)} && !process.send) {
+        const { JobIndexCache } = await import(${JSON.stringify(pathToFileURL(resolve('dist/roles/job-index-cache.js')).href)});
+        const { writeFixtureFile } = await import(${JSON.stringify(pathToFileURL(resolve('tests/helpers/thin-mcp-files.mjs')).href)});
+        const readStatus = JobIndexCache.prototype.readStatus, seen = new Map();
+        JobIndexCache.prototype.readStatus = function (id, ...args) {
+          const result = readStatus.call(this, id, ...args);
+          const block = result.value?.blocked && result.value.blocked_at;
+          if (block && block !== seen.get(id)) {
+            seen.set(id, block);
+            setImmediate(() => writeFixtureFile(process.env.HOME + '/queue-block-' + id, block));
+          }
+          return result;
+        };
+      }`;
+    const preload = ' --import=data:text/javascript,' + encodeURIComponent(probe);
     const f = await setupWorkflowProject(t, { count: 1, fixtureOptions: {
       clockScale: 1, watcherTickMs: 350,
+      probe: `process.env.NODE_OPTIONS += ${JSON.stringify(preload)}`,
       onPermissionKeys: () => fs.unlinkSync(join(f.env.HOME, 'cli-blocked')),
     } });
+    f.env.NODE_OPTIONS += preload;
     fs.chmodSync(f.home, 0o700);
     fallbackRole(f, 'imp', [{ harness: 'cli', agent: 'claude', model: 'synthetic-claude' }]);
     const hold = name => writeFixtureFile(join(f.env.HOME, name), '');
@@ -245,6 +266,8 @@ for (const mode of ['ordinary', 'unattended']) {
     const statusFile = join(dir, 'STATUS.json');
     const status = () => fs.existsSync(statusFile) ? readJson(statusFile) : {};
     const active = () => permissionStatus(dir).active;
+    const blockSample = join(f.env.HOME, `queue-block-${job}`);
+    const sampledBlock = at => at && fs.existsSync(blockSample) && fs.readFileSync(blockSample, 'utf8') === at;
     const watcherReads = () => f.socketRequests.filter(req => req.method === 'pane.read' && req.params.source === 'visible').length;
     const keys = () => f.socketRequests.filter(req => req.method === 'pane.send_keys').map(req => req.params.keys);
     const stillWorking = () => {
@@ -260,8 +283,11 @@ for (const mode of ['ordinary', 'unattended']) {
       hold('pane-read-timeout');
       writeFixtureFile(join(f.env.HOME, 'pane-read'), text);
       hold('cli-blocked');
-      await until(() => status().blocked && watcherReads() > before, 6000);
-      await delay(300, undefined, { signal: t.signal }); // Let the queue sample the block before releasing the watcher.
+      await until(() => {
+        stillWorking();
+        const row = status();
+        return row.blocked && sampledBlock(row.blocked_at) && watcherReads() > before;
+      }, t.signal, 'queue and permission watcher did not observe the block');
       assert.equal(active(), undefined);
       stillWorking();
       release('pane-read-timeout');
@@ -277,7 +303,7 @@ for (const mode of ['ordinary', 'unattended']) {
     const blockedAt = new Date(Date.now() - 60_000).toISOString();
     const reads = watcherReads();
     writeFixtureFile(statusFile, JSON.stringify({ ...status(), blocked_at: blockedAt }));
-    await until(() => watcherReads() > reads + 1, 6000);
+    await until(() => sampledBlock(blockedAt) && watcherReads() > reads + 1, t.signal, 'aged block was not rechecked');
     assert.equal(status().blocked_at, blockedAt);
     assert.equal(status().blocked, true);
     assert.deepEqual(readJson(join(dir, 'permissions.json')).entries, [entry]);
@@ -313,7 +339,14 @@ for (const mode of ['ordinary', 'unattended']) {
     const { seq, sent_at } = readJson(join(dir, 'turn.json'));
     writeFixtureFile(join(dir, 'done.json'), JSON.stringify({ seq, sent_at, report_sig: reportSignature(dir), at: new Date().toISOString() }));
     release('hold-turn');
-    await until(() => f.flow(flow).tickets[0].landed, 12_000);
+    await until(() => {
+      const queue = f.flow(flow), [item] = queue.tickets;
+      if (item.landed) return true;
+      assert.equal(queue.state, 'working', JSON.stringify(queue));
+      assert.equal(item.failed, undefined);
+      assert.equal(item.held, undefined);
+      return false;
+    }, t.signal, 'queue did not land the settled worker commit');
     assert.equal(f.git(f.root, 'show', 'base:synthetic.txt'), 'Synthetic implementation.');
     if (u) await u.accept(flow);
     else {

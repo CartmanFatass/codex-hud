@@ -612,7 +612,7 @@
       "number": 30,
       "title": "Gate flakes collected after test-flakes/29",
       "kind": "flake-list",
-      "status": "needs-triage",
+      "status": "done",
       "owner_try": false,
       "live_try": "none",
       "approved_removals": [],
@@ -642,23 +642,38 @@
           "flow": "fbfdda632f83c86d4",
           "log": "~/.hud/flows/fbfdda632f83c86d4.json.gate-1.log",
           "recorded_at": "2026-11-27T20:52:57.495Z"
+        },
+        {
+          "step": "gate[3]: TZ=UTC node tests/run-mjs.mjs 8",
+          "test": "tests/unit/panel-backoff.test.mjs",
+          "case_name": "completely observed empty and settled job scopes reach the existing 5s maximum; changes reset it",
+          "flow": "fd01ee9721243f51e-3",
+          "log": "~/.hud/flows/fd01ee9721243f51e-3.json.gate-1.log",
+          "recorded_at": "2026-11-27T21:03:39.853Z"
         }
       ],
       "acceptance": [
         {
           "id": 1,
           "text": "Each listed case passes 20 consecutive runs under parallel load",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "No assertion or product bound weakened",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-28T20:09:26.567Z",
+        "job": "j355134f8b78ce062",
+        "flow": "f355134f8b78ce062-2",
+        "replay_base": "00736b08179310c82c20a8ec714ad6ea852ac8ad",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-27T17:26:00.145Z",
-      "updated_at": "2026-11-27T20:52:57.495Z"
+      "updated_at": "2026-11-28T20:09:26.567Z"
     }
   ]
 }

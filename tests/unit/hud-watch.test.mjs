@@ -1626,22 +1626,41 @@ function runAgyHook(env) {
   return JSON.parse(ran.stdout);
 }
 
-test('agy watcher types when idle, injects while working, and flushes pending on the idle rescan', async (t) => {
+test('agy watcher types when idle, injects while working, and flushes pending on the idle rescan', { timeout: 15_000 }, async (t) => {
   const f = queueFixture(t, 'agy'), pane = f.env.HERDR_PANE_ID, file = agyPending(f);
   await promptFork(f, () => legacyPong);
   const create = (n, name) => writeJob(f.home, `j${String(n).padStart(16, '0')}`, pane, name, { state: 'idle_grace' }, true);
+  // The fake CLI logs before it exits, and the pending file appears while the
+  // mailbox is still locked. Neither observation alone means delivery is done.
+  const { openSync, closeSync } = fs;
+  let lockFd;
+  t.mock.method(fs, 'openSync', (path, ...args) => {
+    const fd = openSync(path, ...args);
+    if (path === `${file}.lock`) lockFd = fd;
+    return fd;
+  });
+  t.mock.method(fs, 'closeSync', fd => {
+    closeSync(fd);
+    if (fd === lockFd) lockFd = undefined;
+  });
+  syncBuiltinESMExports();
   const ac = new AbortController(), stderr = [];
-  t.after(() => ac.abort());
   create(1, 'idle event');
   const running = watchCommand(['--queue'], { env: f.env, stdout: (s) => assert.fail(s), stderr: (s) => stderr.push(s) },
     { signal: ac.signal, rescanMs: 80, settlementWindowMs: 30 });
-  await until(() => f.deliveries().length === 1, t.signal);
+  f.onCleanup(async () => {
+    try { ac.abort(); await running; }
+    finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  });
+  const published = () => fs.existsSync(file) && lockFd === undefined;
+  const typed = n => f.deliveries().length === n && lockFd === undefined;
+  await until(() => typed(1), t.signal);
   assert.deepEqual(f.deliveries()[0].args, ['agent', 'prompt', pane, `j0000000000000001 imp idle event: idle_grace | report | ${readHint('j0000000000000001')}`]);
   assert.deepEqual(runAgyHook(f.env), {});
 
   writeFixtureFile(f.statusFile, 'working');
   create(2, 'working "事件"');
-  await until(() => fs.existsSync(file), t.signal);
+  await until(published, t.signal);
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   assert.deepEqual(runAgyHook({ ...f.env, HERDR_PANE_ID: '' }), {});
   assert.deepEqual(runAgyHook({ ...f.env, HUD_HOME: '' }), {});
@@ -1650,10 +1669,10 @@ test('agy watcher types when idle, injects while working, and flushes pending on
   assert.equal(f.deliveries().length, 1);
 
   create(3, 'pending until idle');
-  await until(() => fs.existsSync(file), t.signal);
+  await until(published, t.signal);
   assert.equal(f.deliveries().length, 1);
   writeFixtureFile(f.statusFile, 'idle'); // Not under jobs/: only the safety rescan notices.
-  await until(() => f.deliveries().length === 2, t.signal);
+  await until(() => typed(2), t.signal);
   assert.deepEqual(f.deliveries()[1].args, ['agent', 'prompt', pane, `j0000000000000003 imp pending until idle: idle_grace | report | ${readHint('j0000000000000003')}`]);
   assert.deepEqual(runAgyHook(f.env), {});
   ac.abort();

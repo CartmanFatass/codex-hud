@@ -89,8 +89,8 @@ async function syntheticHerdr(t, f, holdSubscribe, opts = {}) {
     return new Promise(done => server.close(done));
   });
   return { endpoint, keys, prompts, reads: () => reads, update,
-    subscribeAck: () => subscribeAck, tabProbes: () => tabProbes, hideTab: () => { tabPresent = false; },
-    changeAfterRead: text => { afterRead = text; }, sendMode: mode => { sendMode = mode; },
+    subscribeAck: () => subscribeAck, subscribed: () => subscribers.size > 0, tabProbes: () => tabProbes, hideTab: () => { tabPresent = false; },
+    show: text => { visible = text; }, changeAfterRead: text => { afterRead = text; }, sendMode: mode => { sendMode = mode; },
     promptMode: mode => { promptMode = mode; } };
 }
 
@@ -179,8 +179,10 @@ test('one watcher pass approves only the proven worker cleanup; restart, handoff
 
   const permNotices = () => rows().flatMap(r => r.permission ? [permissionNotice(r.job, r.permission)] : []);
   await stopChild(watch.child, watch.exited);
-  startWatch();
-  await wait(() => permissionStatus(dir).active?.action === 'main');
+  // Drive subsequent permission checks with native events. A periodic check
+  // could revise an answered menu while the MCP reply is still in flight.
+  startWatch("process.env.HUD_WATCH_CLI_CHECK_MS = '60000';");
+  await wait(() => herdr.subscribed() && permissionStatus(dir).active?.action === 'main');
   assert.match(permNotices().join('\n'), /stayed blocked.*Open pane/);
   assert.deepEqual(jobChanges(autoRows, rows()), []);
   assert.deepEqual(herdr.keys, [['Enter']]);
@@ -259,6 +261,7 @@ test('one watcher pass approves only the proven worker cleanup; restart, handoff
     assert.equal((await respond(manual.id, 'approve')).code, 'option_unavailable');
     assert.equal(jobChanges(oldRows, rows()).length, 0);
     await wait(() => notice.includes(reason));
+    herdr.update('blocked'); // Reobserve the same menu and verify there was no duplicate notice.
     await wait(() => herdr.reads() > before + 1);
     assert.equal(notice.split(reason).length - 1, 1);
     assert.equal(permissionStatus(dir).active.id, manual.id);
@@ -280,7 +283,7 @@ test('one watcher pass approves only the proven worker cleanup; restart, handoff
 
   const id = await notify(timed('1:57'));
   // Tick after the notice and again before delivery's fresh capture.
-  herdr.update('blocked', timed('1:56'));
+  herdr.show(timed('1:56'));
   herdr.changeAfterRead(timed('1:55'));
   const approval = await respond(id, 'approve');
   assert.equal(approval.written, true, JSON.stringify(approval));
@@ -309,14 +312,14 @@ test('one watcher pass approves only the proven worker cleanup; restart, handoff
   }
 
   const wrappedFooterId = await notify(wrappedFooter80(prompt('npm run build'), '1:57'));
-  herdr.update('blocked', wrappedFooter80(prompt('npm run build'), '1:56'));
+  herdr.show(wrappedFooter80(prompt('npm run build'), '1:56'));
   herdr.changeAfterRead(wrappedFooter80(prompt('npm run build'), '1:55'));
   const wrappedFooterApproval = await respond(wrappedFooterId, 'approve');
   assert.equal(wrappedFooterApproval.written, true, JSON.stringify(wrappedFooterApproval));
   assert.equal(herdr.keys.length, 5);
 
   const wrappedInlineId = await notify(wrappedInline80(prompt('npm run build'), '1:57'));
-  herdr.update('blocked', wrappedInline80(prompt('npm run build'), '1:56'));
+  herdr.show(wrappedInline80(prompt('npm run build'), '1:56'));
   herdr.changeAfterRead(wrappedInline80(prompt('npm run build'), '1:55'));
   const wrappedInlineApproval = await respond(wrappedInlineId, 'approve');
   assert.equal(wrappedInlineApproval.written, true, JSON.stringify(wrappedInlineApproval));

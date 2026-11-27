@@ -148,15 +148,22 @@
         "gates": 4,
         "commit": "cad1caa69952d20737d4bcde11e5aab2895304c3"
       },
-      "comments": [],
+      "comments": [
+        {
+          "at": "2026-11-27T21:19:45.312Z",
+          "author": "main",
+          "text": "Landed by the gate, not accepted: live capture 2026-11-27 differs from C1 (see 10)."
+        }
+      ],
       "created_at": "2026-11-27T18:04:42.556Z",
-      "updated_at": "2026-11-27T19:43:44.150Z"
+      "updated_at": "2026-11-27T21:19:45.312Z"
     },
     {
       "number": 4,
       "title": "HUD Settings choose the folded sidebar form; Execution uses the sidebar's marks",
       "status": "ready-for-agent",
       "role": "imp",
+      "main_review": true,
       "owner_try": false,
       "live_try": "Main: toggle Settings → Folded sidebar both ways with a run active and idle.",
       "approved_removals": [],
@@ -185,7 +192,7 @@
       ],
       "comments": [],
       "created_at": "2026-11-27T18:04:42.556Z",
-      "updated_at": "2026-11-27T18:04:42.556Z"
+      "updated_at": "2026-11-27T21:19:45.372Z"
     },
     {
       "number": 5,
@@ -245,6 +252,7 @@
       "title": "HUD pages open in the center tab by default: /hud, prefix+d and the launcher",
       "status": "ready-for-agent",
       "role": "imp",
+      "main_review": true,
       "owner_try": true,
       "live_try": "Owner: from any client open the HUD with /hud or the launcher, click a run step into Execution, click a workspace in the sidebar and see the tab hide; fold the sidebar to rail and minimal.",
       "approved_removals": [],
@@ -286,7 +294,7 @@
         }
       ],
       "created_at": "2026-11-27T18:04:42.556Z",
-      "updated_at": "2026-11-27T20:01:44.304Z"
+      "updated_at": "2026-11-27T21:19:45.392Z"
     },
     {
       "number": 7,
@@ -294,6 +302,7 @@
       "status": "ready-for-agent",
       "role": "imp",
       "repo": "~/projects/herdr-hud",
+      "main_review": true,
       "owner_try": false,
       "live_try": "none",
       "approved_removals": [],
@@ -324,9 +333,15 @@
           "done": false
         }
       ],
-      "comments": [],
+      "comments": [
+        {
+          "at": "2026-11-27T21:19:45.412Z",
+          "author": "main",
+          "text": "bdd7789a landed and installed by the old auto-install step; live capture differs from C1 (two grouping paths), repaired by 10. From now on fork lands only build; main installs after a live capture matches the frames."
+        }
+      ],
       "created_at": "2026-11-27T20:00:29.242Z",
-      "updated_at": "2026-11-27T20:00:29.242Z"
+      "updated_at": "2026-11-27T21:19:45.412Z"
     },
     {
       "number": 8,
@@ -365,15 +380,22 @@
         "replay_base": "43fd672224379dd33884925c44d96c6423d36e6d",
         "gates": 5
       },
-      "comments": [],
+      "comments": [
+        {
+          "at": "2026-11-27T21:19:45.343Z",
+          "author": "main",
+          "text": "Landed by the gate, not accepted: live capture pending after 09/10."
+        }
+      ],
       "created_at": "2026-11-27T20:00:29.242Z",
-      "updated_at": "2026-11-27T20:52:47.349Z"
+      "updated_at": "2026-11-27T21:19:45.343Z"
     },
     {
       "number": 9,
       "title": "Projection: only ticket runs and workflows, one group per project, neutral role glyphs, one age format",
       "status": "ready-for-agent",
       "role": "imp",
+      "main_review": true,
       "owner_try": false,
       "live_try": "none",
       "approved_removals": [],
@@ -417,7 +439,48 @@
         }
       ],
       "created_at": "2026-11-27T20:28:48.285Z",
-      "updated_at": "2026-11-27T20:29:26.221Z"
+      "updated_at": "2026-11-27T21:19:45.436Z"
+    },
+    {
+      "number": 10,
+      "title": "fork: one agents tree per project from real inputs; delete the second grouping path",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "repo": "~/projects/herdr-hud",
+      "main_review": true,
+      "owner_try": false,
+      "live_try": "Main attaches a second client and compares the agents section with frame C1: one `▾ <project> N` group per project holding the main session, standalone workers and runs.",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "unified-left/07"
+      ],
+      "what": "Main's live capture after bdd7789a (herdr 0.9.5-hud.bdd7789a) still differs from frame C1 although the C1/C3/C5 goldens pass. Cause: the golden fixture feeds an idealised snapshot, while real panes carry /26 `hud_group`/`hud_subgroup` tags, and `src/client/shell/agent_sidebar.rs` still has two grouping paths: `partition_agent_groups` (tag groups) and `partition_agent_groups_with_runs` (projection runs). Live, one project then shows three headers:\n```\n ◐ MyHUD · 1            ← tag group for the main session\n   claude\n ○ MyHUD · imp 04: HUD …← tag group per standalone worker (subgroup = brief title)\n   j24b3eeb719ec3d66-pr… ← pane title as second line\n ▾ MyHUD               2 ← projection tree\n```\nC1 instead has one group per project: `▾ harbor-api  3` / `├ ○ claude` / `└─▾ run dock-ux  47m` + graph, and a standalone worker is one line `└ ✓⚖ bench-check` (state shape + role glyph + short label) inside its project group.\nBuild one path: group every agent by `hud_group` only (the project); the subgroup becomes the row's short label (ticket number + short title, as 08's step labels) instead of a group; one row per agent, no pane-title second line; runs nest in the same project group; folded groups show the strongest state shape. Delete the subgroup-as-group rendering and whatever of `partition_agent_groups` the single path no longer needs. A worker whose tracker differs from its dispatching project groups under `hud_group` as HUD sends it (09 fixes the tag).\nGolden fixture rule (owner 2026-11-27): build the C1/C3/C5 fixture input from the real input shapes, i.e. panes tagged exactly as HUD tags them today (main session with `hud_group` only; standalone workers with `hud_group` + `hud_subgroup` + `hud_role`; run members; a non-HUD agent), plus the projection; the rendered output must still equal the frames cell for cell. Out of scope: HUD-side projection (09). Size ~150 source lines, net negative.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Golden: with real-shape tagged panes (main session, standalone worker, run member, plain agent) the agents section equals frame C1 cell for cell; C3 and C5 likewise",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "A standalone tagged worker renders as one row `<state><role> <short label>` inside its project group, never as its own group or with a pane-title line",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Exactly one header per project in expanded, rail and minimal forms",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "Net source lines negative; fork gate shards pass",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-27T21:16:24.361Z",
+      "updated_at": "2026-11-27T21:19:45.452Z"
     }
   ]
 }
