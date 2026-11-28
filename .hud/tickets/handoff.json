@@ -194,7 +194,7 @@
       "number": 6,
       "title": "Citation check for oracle, reviewer, innovator and lead reports",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "owner_try": false,
       "live_try": "none",
       "approved_removals": [],
@@ -205,22 +205,123 @@
         {
           "id": 1,
           "text": "Test: a settled reviewer (and oracle) report citing a non-existent file:line records citations.failed > 0; a correct citation records failed 0",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Test: hud_read digest and the lead accept packet show the failed-citation count for a reviewer report",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Sonic behaviour unchanged (existing tests pass); the land gate passes",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-28T20:50:03.106Z",
+        "job": "j0ec22980bcb71e06",
+        "flow": "f0ec22980bcb71e06",
+        "replay_base": "1535d8b0fd3fbbd0685acfd1729fb05e3df99d44",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-28T20:25:21.913Z",
+      "updated_at": "2026-11-28T20:50:03.106Z"
+    },
+    {
+      "number": 7,
+      "title": "Tickets that name a design sample must carry a frame golden test; dispatched briefs say the frame wins",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "objective": "handoff",
+      "what": "Root cause record: tmp/tasks/UL-DEVIATION/README.md (unified-left/03 restated frames in words with behaviour-only acceptance; the worker followed the words, not frame C1). Make the 2026-11-27 golden-sample rule (docs/delegation.md ~100-109) mechanical in the ticket store, not dependent on main remembering it. (1) `hud_tickets` add/update: when a ticket's `what` names a sampled frame (a path under `docs/design/` together with a frame id like `C1`, or the words `frame`/`frames` next to such a path), require at least one acceptance item that names a golden test against those frames; otherwise refuse with one message naming the rule and the frames found. Keep the detector simple and documented; false positives are fixed by naming the golden or rewording, never by a bypass flag. (2) The rendered brief for such a ticket (ticket dispatch and queue runs) gets one fixed line: the named frames are the acceptance standard; where the ticket's words and a frame differ, the frame wins; any difference the worker cannot close goes on a `Frame gap:` line in the report. (3) A report with a `Frame gap:` line blocks auto-land like a scope assumption and reaches the lead/main. Update docs/reference.md. Budget ~90 source lines, 3 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: adding a ticket whose `what` names `docs/design/x/preview.mjs` frame C1 without a golden acceptance item is refused; with one it is accepted",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: the dispatched brief of such a ticket carries the frame-wins line; a report with `Frame gap:` blocks auto-land",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "docs/reference.md documents the check; the land gate passes",
           "done": false
         }
       ],
       "comments": [],
-      "created_at": "2026-11-28T20:25:21.913Z",
-      "updated_at": "2026-11-28T20:25:21.913Z"
+      "created_at": "2026-11-28T20:41:02.779Z",
+      "updated_at": "2026-11-28T20:41:02.779Z"
+    },
+    {
+      "number": 8,
+      "title": "Lead and reviewer treat a sample-frame mismatch as a repair, not a todo",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "handoff/05"
+      ],
+      "objective": "handoff",
+      "what": "Root cause record: tmp/tasks/UL-DEVIATION/README.md. The lead assumption check on unified-left/03 saw two mismatches with frame C1, judged them small because the escalation rule covers only scope/value/deletion/irreversible acts, and deferred them as milestone todos; the build then reached the owner live. Change packages/hud-mcp/instructions/lead.md and reviewer.md (after handoff/05 lands its golden-sample lines there) and the assumption-check / accept packet text in src/mcp/workflow-lead.ts: for a ticket that names sampled frames, any recorded difference between the result and a frame (including `Frame gap:` lines, see handoff/07) is a repair decision, not continue/finish with a todo, unless the owner already accepted that difference in writing (cite it). A reviewer finding of a frame mismatch is at least major. Keep wording short; update pinned digests/schema budget if affected.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "lead.md and reviewer.md carry the rule; the assumption-check and accept packets for a sampled-frame ticket state it",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: an accept packet for a run whose ticket names frames and whose report has a `Frame gap:` line lists it as requiring repair",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "The land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T20:41:02.779Z",
+      "updated_at": "2026-11-28T20:41:02.779Z"
+    },
+    {
+      "number": 9,
+      "title": "Fork docs: land only builds; sampled-screen installs wait for a matching live capture",
+      "kind": "task",
+      "status": "ready-for-agent",
+      "repo": "~/projects/herdr-hud",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "objective": "handoff",
+      "what": "Root cause record: ~/projects/MyHUD/tmp/tasks/UL-DEVIATION/README.md. HUD-FORK.md ('How to install', ~182-190) still says the land `after` step runs scripts/hud/install.sh, but .hud/project.json `after` now only builds (changed 2026-11-27 after unverified sidebar builds were auto-installed). Fix the text to match, and add the install condition: a merge that changes a screen drawn from a HUD design sample (sidebar, dock, rail) is installed by main only after a live capture (second client with HERDR_* and TERM_PROGRAM unset, `herdr pane read`) matches the named frames; other merges keep the existing install-without-asking rule (owner 2026-11-26). Docs only.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "HUD-FORK.md describes `after` as build-only and states the live-capture condition for sampled screens",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "No code change; fork fmt check passes",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T20:41:02.779Z",
+      "updated_at": "2026-11-28T20:41:02.779Z"
     }
   ]
 }

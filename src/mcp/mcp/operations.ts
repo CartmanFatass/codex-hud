@@ -318,12 +318,14 @@ function readGit(summary: GitSummary | undefined, full: boolean) {
   };
 }
 
-function reportDigest(report: NonNullable<ReturnType<typeof slice>>, job: string, state: string | null,
-  meta: ReportMetaFields | undefined, git: GitSummary | undefined, exitReason?: string | null) {
+function reportDigest(report: NonNullable<ReturnType<typeof slice>>, id: string, state: string | null,
+  meta: ReportMetaFields | undefined, git: GitSummary | undefined, exitReason: string | null, job: Job | null) {
   const verdict = report.text.match(/^[\t ]*(?:[-*] )?(?:\*\*)?verdict(?:\*\*)?:(?:\*\*)?[\t ]*([^\r\n]+)/im)?.[1].trim();
   const blockers = report.text.match(/^[\t ]*(?:[-*] )?(?:\*\*)?blockers?(?:\*\*)?:(?:\*\*)?[\t ]*([^\r\n]+)/im)?.[1].trim();
-  const facts = { state, read_hint: reportReadHint(job), report_bytes: report.bytes,
+  const citationsFailed = job?.role !== 'sonic' ? job?.citations?.failed.length : undefined;
+  const facts = { state, read_hint: reportReadHint(id), report_bytes: report.bytes,
     ...(git ? { changed_files: git.changed_files } : {}),
+    ...(citationsFailed && { citations_failed: citationsFailed }),
     ...(verdict ? { verdict: digestLine(verdict, 100) } : {}),
     ...(blockers ? { blockers: digestLine(blockers, 160) } : {}),
     ...(meta?.skip_checks_reason ? { skip_checks_reason: digestLine(meta.skip_checks_reason, 160) } : {}),
@@ -436,7 +438,7 @@ async function readColdJobObservation(id: string, full: boolean, detail: boolean
     report_exists: reportSlice !== undefined,
     ...(full && reportMeta ? { report_meta: reportMeta } : {}),
     ...(head ? {
-      digest: reportDigest(head, id, state, reportMeta, undefined, exit_reason),
+      digest: reportDigest(head, id, state, reportMeta, undefined, exit_reason, archivedJob),
     } : {
       ...(page ? {
         report_path: `${cold.path}#${jobFiles.report}`,
@@ -503,7 +505,7 @@ function observation(
       ...(checks ? { checks: full ? checks : { state: checks.state, stale: checks.stale,
         results: checks.results.map(({ command, passed }) => `${passed ? 'pass' : 'fail'}: ${digestLine(command.replace(/\s+/g, ' '), 120)}`) } } : {}),
       ...(row.report_present && !report ? { report_unchanged: true } : report && !full ? {
-        digest: reportDigest(report, currentJob.job, row.state ?? row.display_state, reportMeta, git, exit_reason),
+        digest: reportDigest(report, currentJob.job, row.state ?? row.display_state, reportMeta, git, exit_reason, currentJob),
       } : {
         ...(page ? {
           report_path: reportPath,

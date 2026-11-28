@@ -39,7 +39,7 @@ import {
   appendTodos, applyLeadQuestionAnswer, assumptionOwnerApproval, buildAcceptPacket, buildAssumptionPacket,
   buildQuestionPacket, buildRemovalAmbiguityPacket, buildReviewBrief, closeLeadJob, extractAssumedLines,
   extractRemovalsDeclaration, extractReportNotes, MAX_ANSWER_RETRIES, parseLeadReport,
-  recordDecision, WORKFLOW_WORKER_RULE, WORKFLOW_WORKER_RULE_NO_ASK,
+  recordDecision, reviewCitationFailures, WORKFLOW_WORKER_RULE, WORKFLOW_WORKER_RULE_NO_ASK,
 } from './workflow-lead.js';
 import { permissionRecheckMs as workerPermissionRecheckMs } from './worker-permissions.js';
 
@@ -1572,8 +1572,10 @@ function tickJobStep(
       const reviews = q.reviews ?? [];
       if (!reviews.some(r => r.job === job.job)) {
         const reviewed = job.reviewed ?? milestoneReviewRange(q);
+        const citations_failed = reviewCitationFailures(job, status);
         reviews.push({
           round, job: job.job,
+          ...(citations_failed !== undefined && { citations_failed }),
           ...(meta?.summary && { summary: meta.summary }),
           ...(job.findings && { findings: job.findings }),
           ...(reviewed && { reviewed }),

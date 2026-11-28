@@ -12,7 +12,7 @@ import { archiveJob, recordStopOrigin } from '../roles/job-archive.js';
 import { archiveJobCold, enforceColdRawCap } from '../roles/cold-archive.js';
 import { cliSession, cliStreamSession, piSessionHeader } from '../roles/job-sessions.js';
 import { recordJobUsage } from '../roles/job-usage.js';
-import { checkSonicReportCitations, shouldCheckSonicCitations } from '../roles/sonic-citations.js';
+import { checkJobReportCitations, shouldCheckReportCitations } from '../roles/sonic-citations.js';
 import { collectSonicReadFacts, shouldRecordSonicReads } from '../roles/sonic-reads.js';
 import { landAttempt, activeLand, isFlowId, readLand } from '../mcp/land-state.js';
 import { settleAutoLandFlakeJob, shouldEvaluateAutoLandFlakeJob } from '../mcp/land-flakes.js';
@@ -691,8 +691,8 @@ async function reapJob(entry: ActiveReap, input: ReapInput) {
     recordJobUsage(dir, job, settled);
     const latest = readJson<Job>(jobFile);
     let recorded = latest && recordSessions(dir, latest, settled, []);
-    if (recorded && !waiting && shouldCheckSonicCitations(recorded, settled)) {
-      const citations = checkSonicReportCitations(dir, recorded);
+    if (recorded && !waiting && shouldCheckReportCitations(recorded, settled)) {
+      const citations = checkJobReportCitations(dir, recorded);
       if (citations) {
         recorded = { ...recorded, citations };
         writeJsonAtomic(jobFile, recorded, 2);
@@ -791,8 +791,8 @@ async function reapJob(entry: ActiveReap, input: ReapInput) {
   if (receipt) {
     if (!receipt.reaped_at) {
       const finalStatus = readJson<JobStatus>(statusFile) ?? latest;
-      const citations = shouldCheckSonicCitations(receipt, finalStatus)
-        ? checkSonicReportCitations(dir, receipt)
+      const citations = shouldCheckReportCitations(receipt, finalStatus)
+        ? checkJobReportCitations(dir, receipt)
         : undefined;
       writeJsonAtomic(jobFile, { ...receipt, ...(citations ? { citations } : {}), reaped_at: new Date().toISOString() }, 2);
       log(message());
@@ -1225,11 +1225,12 @@ function scan(retryWatch = false) {
       const launchSettled = !job || job.dispatch_exit_code !== null ||
         !(job.launcher && isProcAlive(job.launcher.pid, job.launcher.start));
       if (!launchSettled) open = true;
-      if (job && launchSettled && shouldCheckSonicCitations(job, status)) {
-        const citations = checkSonicReportCitations(dir, job);
+      if (job && launchSettled && shouldCheckReportCitations(job, status)) {
+        const citations = checkJobReportCitations(dir, job);
         if (citations) {
           const latest = readJson<Job>(jobFile);
-          if (latest && (latest.dispatch_exit_code !== null || !(latest.launcher && isProcAlive(latest.launcher.pid, latest.launcher.start)))) {
+          if (latest && shouldCheckReportCitations(latest, status) &&
+              (latest.dispatch_exit_code !== null || !(latest.launcher && isProcAlive(latest.launcher.pid, latest.launcher.start)))) {
             job = { ...latest, citations };
             try { writeJsonAtomic(jobFile, job, 2); }
             catch (error) { warn(`citations ${id}`, `record citations ${id}: ${(error as NodeJS.ErrnoException).code ?? 'unknown'}`); }

@@ -1,4 +1,4 @@
-/** Mechanical citation verification for settled sonic reports. No model calls or network. */
+/** Mechanical citation verification for settled reports. No model calls or network. */
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -346,19 +346,20 @@ export function checkReportCitations(
   return { total, verified, failed };
 }
 
-export function shouldCheckSonicCitations(job: Partial<Job>, status: Partial<JobStatus>): boolean {
-  return job.role === 'sonic' &&
+export function shouldCheckReportCitations(job: Partial<Job>, status: Partial<JobStatus>): boolean {
+  const role = job.role;
+  return (role === 'sonic' || role === 'oracle' || role === 'reviewer' || role === 'innovator' || role === 'lead') &&
     !job.citations &&
     !job.reaped_at &&
-    (status.state === 'closed' || status.state === 'done') &&
+    (status.state === 'closed' || status.state === 'done' ||
+      (role !== 'sonic' && status.state === 'idle_grace' && status.output_written === true)) &&
     status.output_written !== false;
 }
 
-export function checkSonicReportCitations(
+export function checkJobReportCitations(
   dir: string,
-  job: Pick<Job, 'role' | 'cwd' | 'worktree' | 'project_root'>,
+  job: Pick<Job, 'cwd' | 'worktree' | 'project_root'>,
 ): JobCitations | undefined {
-  if (job.role !== 'sonic') return undefined;
   try {
     const { bytes, truncated } = readFileBounded(join(dir, jobFiles.report), MAX_CITATION_REPORT_BYTES);
     const body = truncated ? trimUtf8Prefix(bytes) : bytes.toString('utf8');

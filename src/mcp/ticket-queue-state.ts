@@ -132,7 +132,7 @@ export interface UnclosedLead {
   job: string; reason: string; at: string;
 }
 export interface ReviewRecord {
-  round: number; job: string; summary?: string; findings?: Job['findings']; reviewed?: Job['reviewed'];
+  round: number; job: string; summary?: string; findings?: Job['findings']; reviewed?: Job['reviewed']; citations_failed?: number;
 }
 export interface TicketQueueItem {
   ticket: string; path: string; role: TicketRole; job?: string; land?: string; landed?: true; base_moves?: number;

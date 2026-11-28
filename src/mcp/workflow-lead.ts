@@ -1,9 +1,10 @@
 /** Lead acceptance/question packets, report parsing, and normal HUD closure for workflow runs. */
 import * as fs from 'node:fs';
 import { join } from 'node:path';
+import { checkJobReportCitations, shouldCheckReportCitations } from '../roles/sonic-citations.js';
 import { readFileBounded } from '../utils/atomic-fs.js';
 import type { Step } from '../workflows/graph.js';
-import type { Job } from './job-contracts.js';
+import type { Job, JobStatus } from './job-contracts.js';
 import { answerWorkerQuestion, closeJob } from './mcp/operations.js';
 import type { AnswerResult } from '../collectors/panel-actions.js';
 import { storedTicket } from '../tickets/store.js';
@@ -177,6 +178,20 @@ export function buildReviewBrief(q: TicketQueue, stepTask: string) {
   return { task: lines.join('\n') + '\n', fromJobs: fromJobs.slice(-16) };
 }
 
+function settledCitations(job: Job, status: Partial<JobStatus> | null) {
+  return job.citations ?? (status && shouldCheckReportCitations(job, status)
+    ? checkJobReportCitations(directory(job.job), job) : undefined);
+}
+
+export function reviewCitationFailures(job: Job, status: JobStatus): number | undefined {
+  if (job.role !== 'reviewer') return undefined;
+  // The workflow can consume a settled review before the watcher scans it.
+  const current = findJob(job.job) ?? job;
+  const citations = settledCitations(current, status);
+  if (citations && !current.citations) save({ ...current, citations });
+  return citations?.failed.length;
+}
+
 export function buildAcceptPacket(q: TicketQueue, step: Extract<Step, { kind: 'handback' }>): string {
   const round = q.repair_rounds ?? 0;
   const escalationRule = step.escalation_rule ?? q.escalation_rule ?? DEFAULT_ESCALATION_RULE;
@@ -186,10 +201,19 @@ export function buildAcceptPacket(q: TicketQueue, step: Extract<Step, { kind: 'h
   const latestReview = q.reviews?.at(-1);
   const earlierReviews = q.reviews?.filter(review => review.round < round) ?? [];
   const choices = step.options;
+  const failedCitations = (q.reviews ?? []).reduce((sum, review) => {
+    if (review.citations_failed !== undefined) return sum + review.citations_failed;
+    // A run already in progress may lack a citation count in the review receipt.
+    try {
+      const job = findJob(review.job);
+      return sum + (job?.role === 'reviewer' ? job.citations?.failed.length ?? 0 : 0);
+    } catch { return sum; }
+  }, 0);
 
   const lines: string[] = [
     `# Workflow Acceptance Packet (${q.flow})`,
     '',
+    ...(failedCitations ? [`Reviewer citation check: ${failedCitations} failed in this run.`, ''] : []),
     q.unattended ? `Objective: ${q.unattended.objective}` : `Feature: ${q.feature}`,
     `Question: ${step.ask}`,
     `Declared choices: ${choices.join(', ')}`,
@@ -382,7 +406,10 @@ export async function closeLeadJob(job: Job): Promise<CloseLeadResult> {
   const result = await closeJob(latest);
   if (result.exit_code === 0) {
     const after = findJob(job.job);
-    if (after && !after.reaped_at) save({ ...after, reaped_at: new Date().toISOString() });
+    if (after && !after.reaped_at) {
+      const citations = settledCitations(after, readCachedStatus(after.job).status);
+      save({ ...after, ...(citations && { citations }), reaped_at: new Date().toISOString() });
+    }
     return { ok: true };
   }
   return { ok: false, reason: result.last_line || `close failed (exit ${result.exit_code})` };

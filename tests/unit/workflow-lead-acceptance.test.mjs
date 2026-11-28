@@ -1718,6 +1718,27 @@ test('hud_tickets run and unattended on refuse to start when a needed role is no
   await f.call('hud_tickets', { op: 'run', feature: 'sample', cwd: f.root, cancel: true });
 });
 
+test('failed reviewer citations appear in the report digest and at the top of the lead accept packet', { timeout: 30_000 }, async t => {
+  const f = await setupWorkflowProject(t, { count: 1 });
+  const { flow } = await f.call('hud_tickets', { op: 'run', feature: 'sample', cwd: f.root });
+  const [worker] = await f.jobs(flow, 1);
+  await f.settle(worker);
+  await until(() => f.flow(flow).review_job, t.signal);
+  const reviewer = f.flow(flow).review_job;
+  await f.settleReport(reviewer, 'Verdict: accept\n\nCheck `docs/spec.md:1`, `missing.ts:1` and `missing.ts:2`.\n');
+  await until(() => f.flow(flow).active_lead?.kind === 'accept', t.signal);
+
+  const lead = f.flow(flow).active_lead.job;
+  const packet = fs.readFileSync(join(f.dir(lead), 'brief.md'), 'utf8');
+  assert.match(packet, /# Workflow Acceptance Packet \([^\n]+\)\n\nReviewer citation check: 2 failed in this run\.\n/);
+  const { digest } = await f.call('hud_read', { job: reviewer });
+  assert.equal(digest.citations_failed, 2);
+
+  await f.settleLead(lead, 'Decision: finish\nReason: Checked `missing.ts:1`.\n');
+  assert.equal((await f.end(flow)).state, 'completed');
+  assert.equal(f.job(lead).citations.failed.length, 1);
+});
+
 test('lead admits third and fourth acceptance repairs and can escalate a repeated finding', { timeout: 60_000 }, async t => {
   const f = await setupWorkflowProject(t, { tickets: { '01-first.md': goodTicket(1) } });
   const { flow } = await f.call('hud_tickets', { op: 'run', feature: 'sample', max_parallel: 1, cwd: f.root });
@@ -1836,12 +1857,13 @@ test('lead instructions and acceptance packets explain the repair rule and packe
   const ordinaryPacket = buildAcceptPacket(baseQueue, step);
   assert.match(ordinaryPacket, /`repairs`[^.\n]*slice/);
   assert.match(ordinaryPacket, /Decision: repair/);
+  assert.doesNotMatch(ordinaryPacket, /Reviewer citation check:/);
   assert.match(ordinaryPacket, /escalate to main when the review repeats a kind of finding an earlier round already repaired/);
   const unattendedPacket = buildAcceptPacket({ ...baseQueue, unattended: { objective: 'obj-1' } }, step);
   assert.match(unattendedPacket, /unattended repair[^.\n]*`repairs`[^.\n]*slice/i);
 
   const history = buildAcceptPacket({ ...baseQueue, repair_rounds: 2, reviews: [
-    { round: 0, job: 'j0000000000000001', summary: 'Parsing needed a fix.', findings: { blocker: 0, major: 1, minor: 2 } },
+    { round: 0, job: 'j0000000000000001', summary: 'Parsing needed a fix.', findings: { blocker: 0, major: 1, minor: 2 }, citations_failed: 3 },
     { round: 1, job: 'j0000000000000002', summary: 'Parsing fixed; notices need work.', findings: { blocker: 1, major: 0, minor: 0 } },
     { round: 2, job: 'j0000000000000003', findings: { blocker: 0, major: 0, minor: 0 } },
   ], tickets: [
@@ -1849,6 +1871,7 @@ test('lead instructions and acceptance packets explain the repair rule and packe
     { round: 2, ticket: 'sample/03' }, { round: 2, ticket: 'sample/04' },
   ] }, step);
   assert.match(history, /Current repair round: 2\b/);
+  assert.match(history, /Reviewer citation check: 3 failed in this run\./);
   assert.match(history, /Round 0 review: Parsing needed a fix\. \| findings: blocker=0, major=1, minor=2[^\n]*\n  Repair tickets admitted in round 1: sample\/02\n/);
   assert.match(history, /Round 1 review: Parsing fixed; notices need work\. \| findings: blocker=1, major=0, minor=0[^\n]*\n  Repair tickets admitted in round 2: sample\/03, sample\/04\n/);
   assert.doesNotMatch(history, /Round 2 review:/);

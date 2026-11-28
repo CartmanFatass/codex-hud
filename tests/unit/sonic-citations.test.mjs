@@ -1,20 +1,22 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { archiveJob } from '../../dist/roles/job-archive.js';
 import {
   checkReportCitations,
-  checkSonicReportCitations,
+  checkJobReportCitations,
   MAX_CITATION_FAILURES,
   MAX_CITATION_REPORT_BYTES,
   MAX_CITATIONS,
-  shouldCheckSonicCitations,
+  shouldCheckReportCitations,
 } from '../../dist/roles/sonic-citations.js';
 import { git, initRepo } from '../fixtures/managed-worktree.mjs';
-import { cliState, fixture, until } from '../helpers/thin-mcp-harness.mjs';
+import { stopChild } from '../helpers/process-cleanup.mjs';
+import { cliState, fixture, until, waitFixtureJob } from '../helpers/thin-mcp-harness.mjs';
 import { writeFixtureFile as write } from '../helpers/thin-mcp-files.mjs';
 
 const workerTools = new URL('../../packages/hud-mcp/bin/worker-tools.mjs', import.meta.url).href;
@@ -170,7 +172,8 @@ await callWorkerTool('hud_report', { text });
   assert.deepEqual(readJson(join(sonic.task_dir, 'job.json')).citations, expected);
 
   // Reading the report stamps read_at without dropping citations.
-  await f.call('hud_read', { job: sonic.job });
+  const { digest } = await f.call('hud_read', { job: sonic.job });
+  assert.equal(digest.citations_failed, undefined);
   assert.deepEqual(readJson(join(sonic.task_dir, 'job.json')).citations, expected);
 
   // Removing the target file and triggering another watcher scan must NOT re-check the settled report.
@@ -190,6 +193,28 @@ await callWorkerTool('hud_report', { text });
   const archived = fs.readFileSync(join(f.env.HUD_HOME, 'archive', '2026-11.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
   assert.deepEqual(archived.find((row) => row.job === sonic.job).citations, expected);
   assert.deepEqual(archived.find((row) => row.job === second.job).citations, { total: 0, verified: 0, failed: [] });
+});
+
+test('watcher records valid and missing citations on settled decision-role jobs', async (t) => {
+  const f = await fixture(t);
+  write(join(f.root, 'target.ts'), sampleSourceLines());
+  const jobs = ['reviewer', 'oracle', 'innovator', 'lead'].flatMap((role, i) => [true, false].map((valid, j) => {
+    const { dir, receipt } = waitFixtureJob(f, i * 2 + j + 1);
+    const ref = valid ? 'target.ts:2' : 'missing.ts:1';
+    write(join(dir, 'job.json'), JSON.stringify({ ...receipt, role, dispatch_exit_code: 0 }));
+    write(join(dir, 'report.md'), `- \`${ref}\` sets \`const sum = a + b;\`\n`);
+    write(join(dir, 'STATUS.json'), JSON.stringify({ state: 'closed', output_written: true }));
+    return { dir, role, valid, ref };
+  }));
+  const watcherPath = fileURLToPath(new URL('../../packages/hud-mcp/bin/hud-watch.mjs', import.meta.url));
+  const watcher = spawn(process.execPath, [watcherPath], { env: f.env, stdio: 'ignore' });
+  t.after(() => stopChild(watcher));
+  await until(() => jobs.every(({ dir }) => readJson(join(dir, 'job.json')).citations), t.signal);
+  for (const { dir, role, valid, ref } of jobs) {
+    assert.deepEqual(readJson(join(dir, 'job.json')).citations, {
+      total: 1, verified: valid ? 1 : 0, failed: valid ? [] : [{ ref, reason: 'missing_file' }],
+    }, `${role} ${ref}`);
+  }
 });
 
 function gitInitAndTrack(repo, files) {
@@ -251,8 +276,7 @@ test('checkReportCitations resolves unique tracked basenames/partial paths, fail
   ].join('\n'));
   const missingWorktree = join(base, 'repo-wt', 'imp-missing');
   assert.deepEqual(
-    checkSonicReportCitations(jobDir, {
-      role: 'sonic',
+    checkJobReportCitations(jobDir, {
       cwd: missingWorktree,
       project_root: repo,
     }),
@@ -264,8 +288,8 @@ test('checkReportCitations resolves unique tracked basenames/partial paths, fail
   );
 
   // Already-reaped sonic jobs are never checked retroactively.
-  assert.equal(shouldCheckSonicCitations({ role: 'sonic', reaped_at: '2026-11-24T00:00:00.000Z' }, { state: 'closed', output_written: true }), false);
-  assert.equal(shouldCheckSonicCitations({ role: 'sonic' }, { state: 'closed', output_written: true }), true);
+  assert.equal(shouldCheckReportCitations({ role: 'sonic', reaped_at: '2026-11-24T00:00:00.000Z' }, { state: 'closed', output_written: true }), false);
+  assert.equal(shouldCheckReportCitations({ role: 'sonic' }, { state: 'closed', output_written: true }), true);
 });
 
 test('prewalk scout verifies unique basename and repo-root files at settlement and flags ambiguous_path', async (t) => {
