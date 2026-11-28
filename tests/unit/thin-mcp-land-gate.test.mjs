@@ -34,7 +34,8 @@ for (const kind of ['gate', 'after']) test(`land bounds a hung ${kind} and kills
     assert.equal(fs.readFileSync(done.reruns[0].output_path, 'utf8'), done.tail.join('\n'));
   } else assert.equal(done.reruns, undefined);
   assert.equal(isProcAlive(pid, start), false);
-  assert.equal((await f.call('hud_lease', { name: 'main-checkout', wait_s: 2 })).granted, true);
+  for (const name of ['land-queue', 'main-checkout'])
+    assert.equal((await f.call('hud_lease', { name, wait_s: 2 })).granted, true);
   assert.equal(f.git(f.remote, 'rev-parse', 'base'), f.base_head);
   assert.equal(!!done.landed_sha, kind === 'after');
 });

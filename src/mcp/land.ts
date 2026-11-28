@@ -118,7 +118,7 @@ export async function startLand(
       ...(ticketQueue && ownerQueue?.unattended && { protected_spec: true, single: true }),
       ...(approval && { approval }), ...(repairs && { repairs }), ...(approvalRepairs && { approval_repairs: approvalRepairs }),
       wt, config: c, source_sha, pid, start,
-      state: loaded ? 'queued' : 'failed', step: loaded ? 'main-checkout lease' : 'load land helper', created_at: now, updated_at: now,
+      state: loaded ? 'queued' : 'failed', step: loaded ? 'land-queue lease' : 'load land helper', created_at: now, updated_at: now,
       workflow: { flow, pane: pane ?? '', ...(autoLand && { project_root: wt.main_root }), state: 'working', epoch: 0, streak: 0, settled: 0, failures: 0,
         steps: { land: { state: 'waiting' } }, notices: {} } };
     if (!loaded) f.error = 'HUD was rebuilt; retry the land';

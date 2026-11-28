@@ -6,7 +6,9 @@ import { isActiveProcState, listProcPids, readProcStat } from '../utils/proc.js'
 import { binScript } from './paths.js';
 
 export type Payload = { bin: string; argv: string[]; nodeOptions?: string };
-export type Launch = Payload & { lease: LandLease };
+export type Launch = Payload & { land: LandLease; kind: 'gate' | 'after' };
+// An already-running helper from before the lease split owns only main-checkout.
+type LegacyLaunch = Payload & { lease: LandLease };
 export type CommandResult = { code: number | null; signal: NodeJS.Signals | null } | { error: string };
 const CLEANUP_WAIT_MS = 4_000;
 const TERM_GRACE_MS = 100;
@@ -27,10 +29,15 @@ function activeGroup(pid: number, start: string): boolean {
   });
 }
 
-async function observe({ lease, ...payload }: Launch, stop: Promise<void>, stopping: () => boolean) {
-  const settle = await registerLandCustodian(lease, process.ppid);
+async function observe(launch: Launch | LegacyLaunch, stop: Promise<void>, stopping: () => boolean) {
+  const { bin, argv, nodeOptions } = launch;
+  const helper = process.ppid;
+  const settle = ['land' in launch ? await registerLandCustodian(launch.land, helper, 'land-queue')
+    : await registerLandCustodian(launch.lease, helper, 'main-checkout')];
   let cleanupError: string | undefined;
   try {
+    // Before authorizing an after command, fence both the next gate and non-land checkout users.
+    if ('land' in launch && launch.kind === 'after') settle.push(await registerLandCustodian(launch.land, helper, 'main-checkout'));
     if (stopping()) return;
     const leader = fork(binScript('land-custodian'), ['group'], { detached: true, execArgv: [], silent: true });
     leader.stdout!.pipe(process.stdout, { end: false });
@@ -45,7 +52,7 @@ async function observe({ lease, ...payload }: Launch, stop: Promise<void>, stopp
       if (message !== 'ready') { result = message as CommandResult; return; }
       if (stopping() || !leader.connected) return;
       authorized = true;
-      leader.send(payload, error => { if (error && leader.connected) leader.disconnect(); });
+      leader.send({ bin, argv, nodeOptions }, error => { if (error && leader.connected) leader.disconnect(); });
     });
     const closed = new Promise<void>(done => {
       leader.once('error', error => { result = { error: error.message }; done(); });
@@ -85,7 +92,7 @@ async function observe({ lease, ...payload }: Launch, stop: Promise<void>, stopp
     if (result) return result;
     if (!stopping()) throw Error('Land payload group leader exited without a command result');
   } finally {
-    await settle(cleanupError);
+    await Promise.all(settle.map(finish => finish(cleanupError)));
   }
 }
 

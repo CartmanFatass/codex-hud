@@ -442,6 +442,11 @@ for (const moves of [2, 3]) test(`land ${moves === 2 ? 'absorbs another move dur
   const { flow } = await f.call('hud_land', { job });
   for (const run of [1, 2, 3]) {
     await until(() => fs.existsSync(join(f.env.HOME, `gate-${run}`)), t.signal);
+    // Including re-gates: no gate runs behind the checkout lease.
+    const start = performance.now();
+    assert.equal((await f.call('hud_lease', { name: 'main-checkout', wait_s: 1 })).granted, true);
+    assert.equal((await f.call('hud_lease', { name: 'main-checkout', release: true })).released, true);
+    assert.ok(performance.now() - start < 5000);
     if (run <= moves) {
       fs.writeFileSync(join(f.main, `unrelated-${run}`), `Synthetic ${run}\n`);
       f.git(f.main, 'add', `unrelated-${run}`);

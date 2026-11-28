@@ -190,12 +190,12 @@ function addSecondJob(f, id = 'j0000000000000456', file = 'second-file') {
   return id;
 }
 
-function leaseFile(f) {
+function leaseFile(f, name) {
   const project = fs.realpathSync(f.main);
-  const entry = createHash('sha256').update(JSON.stringify([project, 'main-checkout'])).digest('hex') + '.json';
+  const entry = createHash('sha256').update(JSON.stringify([project, name])).digest('hex') + '.json';
   return join(f.home, 'leases', entry);
 }
-const readLease = f => JSON.parse(fs.readFileSync(leaseFile(f), 'utf8'));
+const readLease = (f, name) => JSON.parse(fs.readFileSync(leaseFile(f, name), 'utf8'));
 const alive = ({ pid, start }) => isProcAlive(pid, start);
 function identity(pid) {
   const stat = procStat(pid);
@@ -222,7 +222,9 @@ for (const kind of ['gate', 'after']) test(`SIGKILL during ${kind}: next land wa
   await until(() => fs.existsSync(join(f.env.HOME, 'started')), t.signal);
   const shell = identity(markerPid(f, 'shell'));
   const child = identity(markerPid(f, 'watcher'));
-  const lease = readLease(f);
+  const lease = readLease(f, 'land-queue');
+  if (kind === 'after') assert.deepEqual(readLease(f, 'main-checkout').custodian, lease.custodian);
+  else assert.equal(fs.existsSync(leaseFile(f, 'main-checkout')), false);
   assert.equal(lease.holder, flow1);
   assert.equal(lease.custodian.boot_id, readBootId());
   const group = identity(procStat(shell.pid).pgrp);
@@ -235,6 +237,7 @@ for (const kind of ['gate', 'after']) test(`SIGKILL during ${kind}: next land wa
 
   const { flow: flow2 } = await f.call('hud_land', { job: job2 });
   await until(() => f.flowState(flow2).step.startsWith('waiting for '), t.signal);
+  assert.equal(f.flowState(flow2).step, kind === 'gate' ? `waiting for ${flow1} (gate step 1, 0 min)` : `waiting for ${flow1}`);
   killRunner(f, flow1);
   await until(() => ['completed', 'failed'].includes(f.flowState(flow2).state), 15_000);
   assert.equal(f.flowState(flow2).state, 'completed', JSON.stringify(f.flowState(flow2)));
@@ -253,7 +256,7 @@ test('a reused custodian PID is not treated as active during lease acquisition',
   const dead = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore' });
   const owner = identity(dead.pid);
   await once(dead, 'exit');
-  const file = leaseFile(f);
+  const file = leaseFile(f, 'main-checkout');
   fs.mkdirSync(join(f.home, 'leases'), { recursive: true, mode: 0o700 });
   fs.writeFileSync(file, JSON.stringify({
     project: fs.realpathSync(f.main), name: 'main-checkout', holder: 'f0000000000000999',
@@ -277,7 +280,7 @@ test('SIGKILL after the gate shell exits: recovery waits for its background watc
   const shell = identity(markerPid(f, 'shell'));
   const child = identity(markerPid(f, 'watcher'));
   const group = identity(procStat(shell.pid).pgrp);
-  const { custodian } = readLease(f);
+  const { custodian } = readLease(f, 'land-queue');
   fs.writeFileSync(join(f.env.HOME, 'exit-shell'), '');
   await until(() => !alive(shell), t.signal);
   assert.ok([custodian, group, child].every(alive));
@@ -291,13 +294,14 @@ test('SIGKILL after the gate shell exits: recovery waits for its background watc
   assert.ok([custodian, group, child].every(process => !alive(process)));
 });
 
-test('an observer that cannot confirm cleanup records its refusal before exiting', { timeout: 15_000 }, async t => {
-  const f = await checkout(t, ['echo $$ > "$HOME/shell"; touch "$HOME/started"; sleep 60']);
+for (const kind of ['gate', 'after']) test(`an observer that cannot confirm ${kind} cleanup records its refusal before exiting`, { timeout: 15_000 }, async t => {
+  const hung = ['echo $$ > "$HOME/shell"; touch "$HOME/started"; sleep 60'];
+  const f = await checkout(t, kind === 'gate' ? hung : [], { after: kind === 'after' ? hung : [] });
   const { flow } = await f.call('hud_land', { job });
   await until(() => fs.existsSync(join(f.env.HOME, 'started')), t.signal);
   const shell = identity(markerPid(f, 'shell'));
   const group = identity(procStat(shell.pid).pgrp);
-  const { custodian } = readLease(f);
+  const { custodian } = readLease(f, 'land-queue');
   assert.ok(alive(group));
   process.kill(group.pid, 'SIGSTOP'); // Synthetic group leader only; prevent it from handling EOF.
   await until(() => procStat(group.pid)?.state === 'T', t.signal);
@@ -305,10 +309,12 @@ test('an observer that cannot confirm cleanup records its refusal before exiting
   await until(() => !alive(custodian), t.signal);
   assert.ok(alive(shell));
   const expected = `Land custodian PID ${custodian.pid} could not confirm payload group ${group.pid} stopped`;
-  assert.ok(readLease(f).custodian_error.startsWith(expected));
   await assert.rejects(f.call('hud_read', { job: flow }), error => error.message.includes(expected));
-  await assert.rejects(
-    takeLease({ name: 'main-checkout', wait_s: 0 }, { home: f.home, cwd: f.main, holder: 'f0000000000000999' }),
-    error => error.message.startsWith(expected),
-  );
+  for (const name of kind === 'after' ? ['land-queue', 'main-checkout'] : ['land-queue']) {
+    assert.ok(readLease(f, name).custodian_error.startsWith(expected));
+    await assert.rejects(
+      takeLease({ name, wait_s: 0 }, { home: f.home, cwd: f.main, holder: 'f0000000000000999' }),
+      error => error.message.startsWith(expected),
+    );
+  }
 });

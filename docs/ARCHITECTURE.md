@@ -203,7 +203,9 @@ Job directory enumeration/stat/ranking still grows with retained history; the bo
 
 `hud_land` runs in a detached helper.
 The watcher uses the job's latest land attempt to protect its worktree and receipt while queued or running.
-A retry before fast-forward keeps the old attempt readable under its own flow ID and removes its scratch worktree under the `main-checkout` lease.
+Land lock order (per project): `land-queue` → `main-checkout` → `tickets` → `objective`. The named `land-queue` lease serializes prepare, train boarding, gates and publication; the short receipt mutex only coordinates queued step writes with boarding. A repair releases the queue lease and re-queues after settlement.
+Only publication also takes `main-checkout`: the final checks, fast-forward, records/sweep, `after`, push and worktree cleanup. A replay re-gate drops `main-checkout` and reacquires it before rechecking paths and tip. Gate custodians register on `land-queue`; `after` custodians register on both leases before authorizing the command. A dead helper's protected lease cannot be reclaimed until that custodian exits with confirmed cleanup.
+A retry before fast-forward keeps the old attempt readable under its own flow ID and removes its detached scratch worktree under `land-queue`.
 Integration tests the source commit directly when possible, otherwise picking only commits not on the current base.
 The landing records `done` when `Owner try` is omitted or `no`; only `yes` lands `ready-for-human`.
 A red gate gets one immediate rerun of the reported Node.js test files (or of the whole command when no files are reported); recovery is stored in the flow and reported with the flaky test names when available.

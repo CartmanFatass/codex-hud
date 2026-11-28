@@ -80,7 +80,7 @@ export function flowStepDetail(step: string, waitsOn?: string): string {
     const [, id, n, m] = wait, flow = holderName(id, waitsOn);
     return n === undefined ? t('waiting for {flow}', { flow }) : t('waiting for {flow} (gate step {n}, {m} min)', { flow, n, m });
   }
-  if (safe === 'main-checkout lease') return t('queued');
+  if (safe === 'land-queue lease' || safe === 'main-checkout lease') return t('queued');
   if (safe === 'prepare' || safe === 'cherry-pick' || safe === 'records' || safe === 'fast-forward' || safe === 'cleanup')
     return t(safe);
   if (safe === 'push' || safe === 'done') return '';

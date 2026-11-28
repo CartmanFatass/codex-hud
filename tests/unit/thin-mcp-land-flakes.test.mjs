@@ -301,7 +301,7 @@ test('fourth distinct case dispatches one job, enforces one-at-a-time, and dispa
 });
 
 test('flake collection runs after land completes and writes JSON store without taking the main-checkout lease', { timeout: 30_000 }, async t => {
-  // Part A: land holds main-checkout during gate[2] after gate[1] passed on immediate rerun.
+  // Part A: land holds land-queue during gate[2] after gate[1] passed on immediate rerun.
   const f = await checkout(t, [
     'npm run test:sample',
     'touch "$HOME/gate2-started"; while test ! -f "$HOME/release-gate2"; do sleep .05; done',
@@ -318,7 +318,7 @@ test('flake collection runs after land completes and writes JSON store without t
 
   const { flow } = await f.call('hud_land', { job: jobId });
   await until(() => fs.existsSync(join(f.env.HOME, 'gate2-started')), t.signal);
-  // gate[1] already passed on immediate rerun, while land still holds main-checkout in gate[2].
+  // gate[1] already passed on immediate rerun, while land still holds land-queue in gate[2].
   assert.equal(f.flowState(flow).reruns?.[0]?.rerun_ok, true);
   assert.equal(listFlakeRecords(f).length, 0, 'must not edit flake ticket while land is still running');
 

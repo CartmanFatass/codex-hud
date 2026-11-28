@@ -12,14 +12,14 @@ import { writeFixtureFile } from '../helpers/thin-mcp-files.mjs';
 import { entry, rpcClient, taskCall, taskJob, taskRpc, until } from '../helpers/thin-mcp-harness.mjs';
 import { checkout, job, settle } from '../helpers/thin-mcp-land.mjs';
 
-test('land queues for the checkout lease; watcher restart during the gate yields one tested push and one notice', async t => {
+test('land queues for the land-queue lease; watcher restart during the gate yields one tested push and one notice', async t => {
   const f = await checkout(t, ['test "$WRAPPED" = yes && test "$(tail -1 tracked)" = second', 'while test ! -f "$HOME/release"; do sleep .05; done']);
-  assert.equal((await f.call('hud_lease', { name: 'main-checkout' })).granted, true);
+  assert.equal((await f.call('hud_lease', { name: 'land-queue' })).granted, true);
   const { flow, state } = await f.call('hud_land', { job });
   assert.equal(state, 'queued');
-  assert.equal((await f.call('hud_read', { job: flow })).step, 'main-checkout lease');
+  assert.equal((await f.call('hud_read', { job: flow })).step, 'land-queue lease');
   assert.equal((await f.call('hud_land', { job })).flow, flow);
-  assert.equal((await f.call('hud_lease', { name: 'main-checkout', release: true })).released, true);
+  assert.equal((await f.call('hud_lease', { name: 'land-queue', release: true })).released, true);
   await until(() => f.flowState(flow).step.startsWith('gate[2]'), t.signal);
   // Run a fresh watcher against the same receipt while the helper owns the gate.
   const pidFile = join(f.home, 'watch.pid');
@@ -144,7 +144,7 @@ test('MCP reconnect polls a create and land, re-fences follow-ups, and preserves
 test('hud_read names the land holding the lease and how long its gate step has run', async t => {
   const f = await checkout(t, ['true']);
   const holder = 'f0000000000000456', lease = { home: f.home, cwd: f.main, holder };
-  assert.equal((await takeLease({ name: 'main-checkout', wait_s: 0 }, lease)).granted, true);
+  assert.equal((await takeLease({ name: 'land-queue', wait_s: 0 }, lease)).granted, true);
   fs.mkdirSync(join(f.home, 'flows'));
   fs.writeFileSync(join(f.home, 'flows', `${holder}.json`), JSON.stringify({
     state: 'running', step: 'gate[2]: npm test', pid: process.pid, start: procStat(process.pid).start,
@@ -155,7 +155,7 @@ test('hud_read names the land holding the lease and how long its gate step has r
   const queued = await f.call('hud_read', { job: flow });
   assert.equal(queued.state, 'queued');
   assert.equal(queued.step, `waiting for ${holder} (gate step 2, 2 min)`);
-  await takeLease({ name: 'main-checkout', release: true }, lease);
+  await takeLease({ name: 'land-queue', release: true }, lease);
   await until(() => f.flowState(flow).state === 'completed', 15000);
 });
 
@@ -196,6 +196,21 @@ for (const scenario of ['dirty touched path', 'moved base on overlapping path'])
     assert.deepEqual(f.flowState(task.taskId), old);
     assert.equal(fs.existsSync(scratch), false);
   }
+});
+
+test('cancelling while waiting to publish releases the queue without moving main', async t => {
+  const f = await checkout(t, ['echo gated > "$HOME/gated"']);
+  const rpc = taskRpc(f.rpc); await rpc('server/discover');
+  assert.equal((await f.call('hud_lease', { name: 'main-checkout', wait_s: 0 })).granted, true);
+  const { taskId: flow } = await taskCall(rpc, 'hud_land', { job });
+  await until(() => f.flowState(flow).step === 'main-checkout lease', t.signal);
+  assert.equal(fs.existsSync(join(f.env.HOME, 'gated')), true);
+  assert.equal((await f.call('hud_lease', { name: 'land-queue', wait_s: 0 })).held_by.holder, flow);
+  await rpc('tasks/cancel', { taskId: flow });
+  await until(() => f.flowState(flow).state === 'cancelled', t.signal);
+  assert.equal(f.flowState(flow).publish_pending, undefined);
+  assert.equal(f.git(f.main, 'rev-parse', 'HEAD'), f.base_head);
+  assert.equal((await f.call('hud_lease', { name: 'land-queue', wait_s: 2 })).granted, true);
 });
 
 test('a cancelled attempt can be retried with a new task and no stale cancel marker or scratch worktree', async t => {

@@ -133,7 +133,7 @@ test('land census records one oldest detail, ignores terminal/queue receipts, an
     count: 2, oldest: { project: 'first', step: 'gate[2]', step_started_at: start, gate: [2, 3] },
   });
   land.state = 'queued';
-  setLandStep(land, 'main-checkout lease', new Date(now).toISOString());
+  setLandStep(land, 'land-queue lease', new Date(now).toISOString());
   writeLand(home, land);
   setLandStep(land, 'waiting for f1111111111111111 (gate step 1, 2 min)');
   writeLand(home, land);

@@ -37,6 +37,7 @@ exit 1
   f.git(f.main, 'add', 'upstream'); f.git(f.main, 'commit', '-qm', 'advance base');
   const { flow } = await f.call('hud_land', { job });
   assert.equal(await repair(f, flow, 0), job);
+  assert.equal((await f.call('hud_lease', { name: 'land-queue', wait_s: 0 })).granted, true);
   const prompt = f.commands().find(({ args }) => args[0] === 'agent' && args[1] === 'prompt').args.at(-1);
   assert.match(prompt, /Rebase onto the current base base/);
   const evidence = prompt.split('Log tail:\n').at(-1).trimEnd();
@@ -47,6 +48,8 @@ exit 1
   for (const path of [rerun.output_path, rerun.rerun_output_path]) assert.equal(fs.readFileSync(path, 'utf8'), evidence);
   f.git(f.worktree, 'rebase', 'base'); fs.appendFileSync(join(f.worktree, 'tracked'), 'fixed\n');
   f.git(f.worktree, 'commit', '-qam', 'repair'); settle(f, job, 'Fixed.');
+  await until(() => f.flowState(flow).step === 'land-queue lease', t.signal);
+  assert.equal((await f.call('hud_lease', { name: 'land-queue', release: true })).released, true);
   await until(() => ['failed', 'completed'].includes(f.flowState(flow).state), 15000);
   const done = await f.call('hud_read', { job: flow });
   assert.equal(done.state, 'completed', JSON.stringify(done)); assert.equal(done.repairs[0].outcome, 'gate passed');

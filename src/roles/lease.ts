@@ -32,6 +32,7 @@ type WaitOptions = {
   onCheck?: (reason: FsWaitCheckContext['reason'], done: boolean) => void;
   stopWaitingFor?: (holder: HeldBy) => boolean;
 };
+type LandLeaseName = 'land-queue' | 'main-checkout';
 export type LandLease = { home: string; cwd: string; holder: string };
 const heldBy = ({ holder, since }: LeaseRecord) => ({ holder, since });
 
@@ -89,8 +90,8 @@ async function waitForCustodian(raw: LeaseCustodian, signal?: AbortSignal) {
 }
 
 /** The observer registers itself under the same mutex as acquisition, before it authorizes any payload. */
-export async function registerLandCustodian({ home, cwd, holder }: LandLease, helperPid: number) {
-  const { file } = leaseLocation(home, cwd, 'main-checkout', false);
+export async function registerLandCustodian({ home, cwd, holder }: LandLease, helperPid: number, name: LandLeaseName) {
+  const { file } = leaseLocation(home, cwd, name, false);
   const self = readProcStat(process.pid, { strict: true });
   if (!file || self?.pgrp !== process.pid || self.session !== process.pid) throw Error('Land custodian could not verify its launch');
   const custodian: LeaseCustodian = { pid: process.pid, start: self.start, boot_id: bootIdentity() };
@@ -99,7 +100,7 @@ export async function registerLandCustodian({ home, cwd, holder }: LandLease, he
     const helper = readProcStat(helperPid, { strict: true });
     if (!lease || lease.kind !== 'main' || lease.holder !== holder || lease.pid !== helperPid ||
         !helper || lease.pid_start_time !== helper.start || !isActiveProcState(helper.state)) {
-      throw Error('Land custodian could not verify the helper owns the main-checkout lease');
+      throw Error(`Land custodian could not verify the helper owns the ${name} lease`);
     }
     assertCustodianClean(lease);
     // Fail closed if the observer exits before publishing the outcome of cleanup.
@@ -131,8 +132,9 @@ async function clearDeadCustodianLease(file: string, lease: LeaseRecord, home: s
 export async function awaitDeadLandCustodian(
   { home, cwd, holder }: LandLease,
   deadOwner: { pid: number; start: string },
+  name: LandLeaseName,
 ) {
-  const { file } = leaseLocation(home, cwd, 'main-checkout', false);
+  const { file } = leaseLocation(home, cwd, name, false);
   if (!file) return;
   const lease = await withAbstractLock('lease', file, () => readLease(file));
   if (!lease || lease.kind !== 'main' || lease.holder !== holder || lease.pid !== deadOwner.pid ||

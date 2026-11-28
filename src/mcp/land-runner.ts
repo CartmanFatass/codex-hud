@@ -36,7 +36,7 @@ class CustodianError extends Error {}
 const MAX_BASE_MOVES = 2; // Independent of the engine's worker repair bound.
 const CUSTODIAN_START_TIMEOUT_MS = 20_000;
 const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
-function command(cwd: string, bin: string, argv: string[], tracked?: { deadlineMs: number; env: NodeJS.ProcessEnv; lease: LandLease }) {
+function command(cwd: string, bin: string, argv: string[], tracked?: { deadlineMs: number; env: NodeJS.ProcessEnv; lease: LandLease; kind: 'gate' | 'after' }) {
   return new Promise<string[]>((ok, fail) => {
     const env = safeGitEnv(tracked?.env ?? process.env);
     // Apply user preloads to the command, not the control processes that enforce its deadline.
@@ -84,7 +84,7 @@ function command(cwd: string, bin: string, argv: string[], tracked?: { deadlineM
       if (message !== 'ready') { result = message as CommandResult; return; }
       if (!tracked || timedOut) return;
       ready = true;
-      send({ bin, argv, nodeOptions, lease: tracked.lease });
+      send({ bin, argv, nodeOptions, land: tracked.lease, kind: tracked.kind });
     });
     child.once('close', (code, signal) => {
       if (settled) return;
@@ -128,7 +128,8 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
   const scratch = (id: string) => join(dirname(wt.root), `land-${id}`);
   let f = own, members = [own], integration = scratch(own.flow), publishing = false;
   const ref = `refs/heads/${c.base}`, lease = { home, cwd: main, holder: own.flow };
-  // A queued helper can update its receipt without the checkout lease; serialize that with boarding.
+  // Project lock order: land-queue -> main-checkout -> tickets -> objective.
+  // Separate short receipt mutex: waiters can update their step without racing train boarding.
   const queueLock = <T>(run: () => T, timeoutMs?: number) =>
     withAbstractLock('land-queue', `${home}\0${main}`, run, timeoutMs === undefined ? undefined : { timeoutMs });
   const cancelled = (row: LandFlow) => stopRequested(home, row.flow);
@@ -205,8 +206,8 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
         HUD_NATIVE_REUSE_DIR: join(kind === 'gate' ? main : integration, 'dist/native'),
       } : process.env;
       const invoke = (script: string) => c.wrapper
-        ? command(cwd, resolve(main, c.wrapper), ['sh', '-c', script], { deadlineMs, env, lease })
-        : command(cwd, 'sh', ['-c', script], { deadlineMs, env, lease });
+        ? command(cwd, resolve(main, c.wrapper), ['sh', '-c', script], { deadlineMs, env, lease, kind })
+        : command(cwd, 'sh', ['-c', script], { deadlineMs, env, lease, kind });
       const t0 = performance.now();
       try {
         const output = await invoke(script);
@@ -251,8 +252,7 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
     for (const row of members) { row.tested_sha = sha; row.tested_tree = treeId; }
   }
   let acquired = false;
-  let custodianFailed = false;
-  const acquire = async () => {
+  const acquireQueue = async () => {
     const checkQueue = (r: { granted: true } | { granted: false; held_by: { holder: string } }) => queueLock(() => {
       const latest = readLand(home, own.flow);
       if (!latest || !activeLand(latest)) return false;
@@ -267,7 +267,7 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
       const blocker = isFlowId(holder) ? readLand(home, holder) : null;
       const gate = blocker && /^gate\[(\d+)\]:/.exec(blocker.step);
       const since = blocker ? Date.parse(blocker.step_started_at ?? blocker.updated_at) : NaN;
-      const waiting = !blocker ? 'main-checkout lease' : gate && Number.isFinite(since)
+      const waiting = !blocker ? 'land-queue lease' : gate && Number.isFinite(since)
         ? `waiting for ${holder} (gate step ${gate[1]}, ${Math.max(0, Math.floor((Date.now() - since) / 60000))} min)`
         : `waiting for ${holder}`;
       if (own.step !== waiting) step(waiting);
@@ -275,7 +275,7 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
     });
     while (!acquired) {
       let r: Awaited<ReturnType<typeof takeLease>>;
-      try { r = await takeLease({ name: 'main-checkout', wait_s: 1 }, lease); }
+      try { r = await takeLease({ name: 'land-queue', wait_s: 1 }, lease); }
       catch (e) { if (e instanceof AbstractLockTimeoutError) continue; throw e; }
       if (!('granted' in r)) continue;
       acquired = r.granted;
@@ -317,8 +317,7 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
     await checkSource(f);
     await clearPrevious(cleanup);
     cleanup.length = 0;
-    f.base_sha = (await git(main, ['rev-parse', '--verify', `${ref}^{commit}`])).trim();
-    await checkMain(f.base_sha);
+    f.base_sha = await mainTip();
     const groups = prepareLandRecords(main, home, [f]);
     for (const [tracker, entries] of groups) {
       if (!entries.length) continue;
@@ -344,7 +343,35 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
     await gate(tested, await tree(tested));
     return who;
   }
+  async function releaseLease(name: 'land-queue' | 'main-checkout') {
+    for (;;) {
+      try {
+        const r = await takeLease({ name, release: true }, lease);
+        return 'released' in r && r.released;
+      } catch (e) { if (!(e instanceof AbstractLockTimeoutError)) throw e; }
+    }
+  }
+  let checkoutHeld = false;
+  async function acquireCheckout() {
+    step('main-checkout lease');
+    for (;;) {
+      checkCancel();
+      try {
+        const r = await takeLease({ name: 'main-checkout', wait_s: 1 }, lease);
+        if ('granted' in r && r.granted) { checkoutHeld = true; return; }
+      } catch (e) { if (!(e instanceof AbstractLockTimeoutError)) throw e; }
+    }
+  }
+  async function releaseCheckout() {
+    if (checkoutHeld && await releaseLease('main-checkout')) checkoutHeld = false;
+  }
   async function publish(who: string[], trainTips?: Map<LandFlow, string>) {
+    await acquireCheckout();
+    try { await publishCandidate(who, trainTips); }
+    finally { await releaseCheckout(); }
+    if (checkoutHeld) throw new CustodianError('Main checkout lease could not be released');
+  }
+  async function publishCandidate(who: string[], trainTips?: Map<LandFlow, string>) {
     checkCancel(); await checkSources();
     const tested = f.tested_sha!, base = f.base_sha!;
     let landed = tested;
@@ -353,7 +380,7 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
       ...fields(await git(main, ['diff', '--name-only', '--no-renames', '-z', from, to, '--'])),
       ...fields(await git(main, ['log', '--format=', '--name-only', '--no-renames', '-m', '--first-parent', '-z', `${from}..${to}`, '--'])),
     ])];
-    const filters = await neutralizeFilters(git, main);
+    let filters = await neutralizeFilters(git, main);
     const checkClean = async (paths: string[]) => {
       for (let i = 0; i < paths.length; i += 128) {
         const batch = paths.slice(i, i + 128);
@@ -406,8 +433,12 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
       for (const row of members) row.published_tree = published;
       const regate = published !== f.tested_tree && !await gateNeutralOnly(main, f.tested_tree!, published, c.neutral);
       if (regate) {
-        // Disjoint paths can still interact. Gate the exact candidate.
+        // Disjoint paths can still interact. Gate without main-checkout, then recheck paths and tip under it.
+        await releaseCheckout();
+        if (checkoutHeld) throw new CustodianError('Main checkout lease could not be released');
         await gate(landed, published);
+        await acquireCheckout();
+        filters = await neutralizeFilters(git, main);
         step('fast-forward');
       }
       if (target !== base || regate) await checkClean(landedPaths);
@@ -441,8 +472,9 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
       : undefined;
     // Opposite-direction lands may need the same locks, even though their checkout leases differ.
     const roots = [...groups.keys()].sort();
+    const locks = [withTicketStoreLock, withObjectiveLock].flatMap(lock => roots.map(root => (run: () => Promise<void>) => lock(root, run)));
     const withRecordLocks = (run: () => Promise<void>, i = 0): Promise<void> =>
-      i < roots.length ? withTicketStoreLock(roots[i], () => withObjectiveLock(roots[i], () => withRecordLocks(run, i + 1))) : run();
+      i < locks.length ? locks[i](() => withRecordLocks(run, i + 1)) : run();
     await withRecordLocks(async () => {
       for (const [tracker, entries] of groups) {
         const records = tracker === mainRoot ? entries : entries.map(entry => ({ ...entry, commit: trainTips?.get(entry.row) ?? landed }));
@@ -585,18 +617,17 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
     const ids = fs.readdirSync(join(home, 'flows')).filter(file => file.endsWith('.json')).map(file => file.slice(0, -5))
       .filter(id => id !== own.flow && isFlowId(id) && eligible(readLand(home, id)));
     if (!ids.length) return false;
-    const base = await head(main);
-    await checkMain(base);
+    const base = await mainTip();
     const queue = [...ids.map(id => readLand(home, id)).filter(eligible), own]
       .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.flow.localeCompare(b.flow));
     if (queue.length < 2) return false;
     const claimed: { row: LandFlow; boarded: LandFlow }[] = [];
-    // Keep land-queue short: acquire per-flow runLock outside queueLock so nested waits never stall waiters.
+    // Take per-flow runLock outside the receipt mutex so nested waits never stall waiters.
     try {
       for (const candidate of queue) await runLock(home, candidate.flow, () => queueLock(() => {
         const row = readLand(home, candidate.flow);
         if (!eligible(row)) return;
-        // Point at the checkout owner before the train can touch Git. Retain the
+        // Point at the queue owner before the train can touch Git. Retain the
         // original cursor for a live, pre-publish fallback to singles.
         const boarded: LandFlow = { ...row, boarded: { flow: own.flow, pid: own.pid, start: own.start }, base_sha: base, state: 'running' };
         if (row.workflow) {
@@ -653,10 +684,9 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
         await publish(who, tips);
       }
     } catch (e) {
-      cleanupBlocked = e instanceof CustodianError;
-      if (cleanupBlocked) custodianFailed = true;
+      cleanupBlocked = e instanceof CustodianError || checkoutHeld;
+      if (cleanupBlocked) throw e; // Do not start a single or clean a checkout whose group may still be running.
       if (publishing) fail(e);
-      else if (cleanupBlocked) throw e; // Do not touch a checkout whose group may still be running.
       // Nothing reached main: no train gate rerun or repair. Original helpers take the single path.
       else endStep(false);
     } finally {
@@ -680,7 +710,7 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
   }
   try {
     for (;;) {
-      if (!await acquire()) return;
+      if (!await acquireQueue()) return;
       if (await train()) break;
       checkCancel();
       let who: string[];
@@ -697,7 +727,8 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
         f.error = e.message; f.tail = e.tail;
         // Only the helper-created scratch checkout is disposable, never the source or main.
         await git(main, ['worktree', 'remove', '--force', '--', integration], 120000);
-        await takeLease({ name: 'main-checkout', release: true }, lease); acquired = false;
+        if (!await releaseLease('land-queue')) throw new CustodianError('Land queue lease could not be released');
+        acquired = false;
         await repairLand(home, f, checkCancel);
         checkCancel();
         if (f.approval) {
@@ -708,7 +739,7 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
         }
         f.source_sha = await head(wt.root);
         delete f.error; delete f.tail;
-        f.state = 'queued'; step('main-checkout lease');
+        f.state = 'queued'; step('land-queue lease');
         continue;
       }
       const prior = f.repairs?.at(-1);
@@ -717,12 +748,9 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
       break;
     }
   } catch (e) {
-    if (e instanceof CustodianError) custodianFailed = true;
     fail(e);
   } finally {
-    if (acquired) {
-      await takeLease({ name: 'main-checkout', release: true }, lease);
-    }
+    if (acquired) await releaseLease('land-queue'); // A custodian refusal deliberately retains the interlock.
   }
   const landedTickets = members.flatMap(row => {
     if (row.state !== 'completed' || row.unfinished_acceptance?.length) return [];

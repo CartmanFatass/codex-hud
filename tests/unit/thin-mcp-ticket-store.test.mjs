@@ -198,7 +198,7 @@ test('a synced GitHub JSON mirror is visible to the collector, hud board and hud
   assert.equal(fs.existsSync(join(f.main, '.hud/tickets/local.json')), false);
 });
 
-test('an add and an update after a sweep prunes the digest succeed while land holds main-checkout', { timeout: 20_000 }, async t => {
+test('an add and an update after a sweep prunes the digest succeed while land gates and another caller holds main-checkout', { timeout: 20_000 }, async t => {
   const release = 'release-gate';
   const f = await checkout(t, [`while test ! -f "$HOME/${release}"; do sleep .05; done`], { after: [] });
   const { tickets: [existing] } = await f.call('hud_tickets', { op: 'add', feature: 'swept', tickets: [draft('Existing ticket')] });
@@ -208,11 +208,10 @@ test('an add and an update after a sweep prunes the digest succeed while land ho
   const head = f.git(f.main, 'rev-parse', 'HEAD');
   const { flow } = await f.call('hud_land', { job });
   await until(() => f.flowState(flow).step.startsWith('gate[1]'), t.signal);
+  const probe = { cwd: f.main, home: f.home, holder: 'synthetic-contender' };
+  assert.equal((await takeLease({ name: 'land-queue', wait_s: 0 }, probe)).held_by.holder, flow);
+  assert.deepEqual(await takeLease({ name: 'main-checkout', wait_s: 0 }, probe), { granted: true });
   try {
-    const probe = { cwd: f.main, home: f.home, holder: 'synthetic-contender' };
-    const lease = await takeLease({ name: 'main-checkout', wait_s: 0 }, probe);
-    if (lease.granted) await takeLease({ name: 'main-checkout', release: true }, probe);
-    assert.equal(lease.granted, false, 'land must be holding the lease during the gate');
 
     const add = await fast(() => f.call('hud_tickets', { op: 'add', feature: 'sample', tickets: [draft('Gate-time ticket')] }));
     assert.deepEqual(add.tickets, [{ number: 1, path: join(f.main, '.hud/tickets/sample.json') }]);
@@ -225,6 +224,7 @@ test('an add and an update after a sweep prunes the digest succeed while land ho
     assert.ok(f.flowState(flow).step.startsWith('gate[1]'));
     assert.deepEqual(fs.readdirSync(join(f.home, 'flows')).filter(name => /^te/.test(name)), []);
   } finally {
+    assert.deepEqual(await takeLease({ name: 'main-checkout', release: true }, probe), { released: true });
     fs.writeFileSync(join(f.env.HOME, release), '');
   }
   await until(() => ['completed', 'failed'].includes(f.flowState(flow).state), t.signal);

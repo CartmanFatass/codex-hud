@@ -64,7 +64,7 @@ export const isFlowId = (id: unknown): id is string => typeof id === 'string' &&
 export const retryableLand = (f: LandFlow) => !f.landed_sha && !f.publish_pending && (f.state === 'failed' || f.state === 'cancelled');
 export const activeLand = (f: LandFlow) => f.state === 'queued' || f.state === 'running';
 export const landFile = (home: string, id: string) => join(home, 'flows', `${id}.json`);
-export const isLandWait = (step: string) => step === 'main-checkout lease' || step.startsWith('waiting for ');
+export const isLandWait = (step: string) => step === 'land-queue lease' || step === 'main-checkout lease' || step.startsWith('waiting for ');
 export function setLandStep(f: LandFlow, step: string, at = new Date().toISOString()) {
   // Changes to the blocking flow's progress are still the same lease wait.
   if (!isLandWait(f.step) || !isLandWait(step)) f.step_started_at = at;
@@ -110,7 +110,8 @@ export async function recoverLand(home: string, id: string, f?: LandFlow | null)
         const owner = initial.boarded ?? initial;
         const holder = initial.boarded?.flow ?? initial.flow;
         // Recovery must not settle the interruption until the custodian confirms cleanup.
-        await awaitDeadLandCustodian({ home, cwd: initial.wt.main_root, holder }, owner);
+        for (const name of ['land-queue', 'main-checkout'] as const)
+          await awaitDeadLandCustodian({ home, cwd: initial.wt.main_root, holder }, owner, name);
       }
       return runLock(home, id, () => recordInterruption(home, id));
     })().finally(() => recovering.delete(key));
