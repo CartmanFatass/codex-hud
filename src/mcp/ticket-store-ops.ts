@@ -68,7 +68,7 @@ export function getTickets(cwd: string, args: Record<string, unknown>) {
 }
 
 export async function commitTickets(cwd: string, home: string) {
-  return commitTicketWrites(cwd, home);
+  return commitTicketWrites(cwd, home, { deferOnLand: true });
 }
 
 export async function editTickets(cwd: string, args: Record<string, unknown>, home: string, author: 'main' | 'lead') {

@@ -298,7 +298,12 @@
       "status": "needs-info",
       "owner_try": false,
       "live_try": "After main has migrated every registered project: Home, Project, band, sidebar and board show the same requests and goals as before the cutover on a typed project, and a project that still carries `.hud/objectives.md` shows the `migrate first` diagnostic instead of stale data.",
-      "approved_removals": [],
+      "approved_removals": [
+        "the hand-editable `.hud/objectives.md`",
+        "replaced by `.hud/objectives.json` edited through `hud_objective` (owner approved 2026-11-28)",
+        "the `## waiting for the owner` section of state.md as the place owner requests live",
+        "a bullet written there by hand is no longer picked up (owner approved 2026-11-28)"
+      ],
       "blocked_by": [
         "record-store/02",
         "record-store/03",
@@ -335,9 +340,15 @@
           "done": false
         }
       ],
-      "comments": [],
+      "comments": [
+        {
+          "at": "2026-11-28T21:41:52.218Z",
+          "author": "main",
+          "text": "Owner approved both removals and the direction of the spec sentences in design §6 on 2026-11-28 (D-2026-11-28-05). Still needs-info for condition (b): main migrates each registered project one at a time and records Go, with record-store/06 released; main shows the owner the exact spec wording at cutover."
+        }
+      ],
       "created_at": "2026-11-28T21:38:21.277Z",
-      "updated_at": "2026-11-28T21:38:21.277Z"
+      "updated_at": "2026-11-28T21:41:52.218Z"
     }
   ]
 }

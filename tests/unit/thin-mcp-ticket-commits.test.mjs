@@ -9,7 +9,7 @@ import { collectGateFlakes } from '../../dist/mcp/land-flakes.js';
 import { retryableLand } from '../../dist/mcp/land-state.js';
 import { recordUnattendedAcceptance } from '../../dist/mcp/local-tickets.js';
 import { takeLease } from '../../dist/roles/lease.js';
-import { commitArchiveFiles, sweepTicketWrites } from '../../dist/tickets/commit.js';
+import { commitArchiveFiles, commitTicketWrites, sweepTicketWrites } from '../../dist/tickets/commit.js';
 import { MAX_TICKET_BYTES, readJsonTicketFeature, readTicketWrites, serializeTicketFeature, ticketFeaturePath, ticketWritesPath } from '../../dist/tickets/store.js';
 import { until } from '../helpers/thin-mcp-harness.mjs';
 import { checkout, job, jobDir, settle } from '../helpers/thin-mcp-land.mjs';
@@ -515,8 +515,8 @@ test('a cap-crossing write moves every eligible ticket and the next small write 
   assert.deepEqual(Object.keys(rawWrites), ['sample']);
 });
 
-test('gate-time hud_tickets edits fold with the landing into one commit; dirty HUD writes never block land; hand edits are never swept', { timeout: 30_000 }, async t => {
-  const f = await checkout(t, ['while test ! -f "$HOME/release"; do sleep .05; done'], { after: [] });
+test('gate-time ticket commits defer; pending HUD writes fold into the land and hand edits are never swept', { timeout: 30_000 }, async t => {
+  const f = await checkout(t, ['while test ! -f "$HOME/release"; do sleep .05; done'], { after: [], timeout_s: 20 });
   f.git(f.worktree, 'reset', '--soft', f.base_head);
   f.git(f.worktree, 'commit', '-qm', 'slice with concurrent edits');
 
@@ -541,6 +541,26 @@ test('gate-time hud_tickets edits fold with the landing into one commit; dirty H
   await f.call('hud_tickets', { op: 'add', feature: 'other', tickets: [draft('Gate-time other')] });
   assert.deepEqual(fs.readdirSync(join(f.home, 'flows')).filter(name => /^te/.test(name)), [], 'no receipt queue files');
 
+  const paths = ['.hud/tickets/other.json', '.hud/tickets/sample.json'];
+  const untouched = [...paths.map(rel => join(f.main, rel)), ticketWritesPath(f.home, f.main)];
+  const before = untouched.map(path => fs.readFileSync(path));
+  let out = '', err = '';
+  const start = performance.now();
+  const [deferred, code] = await Promise.all([
+    f.call('hud_tickets', { op: 'commit', cwd: f.worktree }),
+    cliMain(['tickets', 'commit', '--cwd', f.worktree], {
+      env: f.env, stdout: text => { out += text; }, stderr: text => { err += text; },
+    }),
+  ]);
+  assert.ok(performance.now() - start < 10_000, 'explicit commits must not wait for the running gate');
+  const message = `Ticket writes stay pending for the next land that publishes or a later ticket commit: ${paths.join(', ')}.`;
+  assert.deepEqual(deferred, { ok: true, committed: false, deferred: true, held_by: flow, paths, message });
+  assert.equal(code, 0, err);
+  assert.equal(err, '');
+  assert.equal(out, `${message}\n`);
+  assert.deepEqual(untouched.map(path => fs.readFileSync(path)), before);
+  assert.equal(f.git(f.main, 'rev-parse', 'HEAD'), baseBeforeLand);
+
   fs.writeFileSync(join(f.env.HOME, 'release'), 'go');
   await until(() => ['completed', 'failed'].includes(f.flowState(flow).state), t.signal);
   const done = f.flowState(flow);
@@ -561,6 +581,21 @@ test('gate-time hud_tickets edits fold with the landing into one commit; dirty H
   assert.equal(fs.readFileSync(handPath, 'utf8'), handBytes);
   assert.match(f.git(f.main, 'status', '--porcelain', '--', '.hud/tickets/hand.json'), /^\?\?/);
   assert.equal(f.git(f.main, 'status', '--porcelain', '--', '.hud/tickets/sample.json', '.hud/tickets/other.json'), '');
+});
+
+test('an explicit ticket commit still waits and fails for a non-land holder', { timeout: 15_000 }, async t => {
+  const f = await checkout(t, ['true'], { after: [] });
+  // A flow-shaped holder without a live land receipt is not enough to defer.
+  const lease = { home: f.home, cwd: f.main, holder: 'f0000000000000099' };
+  assert.deepEqual(await takeLease({ name: 'main-checkout', wait_s: 0 }, lease), { granted: true });
+  try {
+    const start = performance.now();
+    await assert.rejects(() => commitTicketWrites(f.main, f.home, { wait_s: 4, deferOnLand: true }),
+      { message: 'main-checkout lease is busy; try again after the active land finishes' });
+    assert.ok(performance.now() - start >= 3900, 'must wait for the original lease deadline');
+  } finally {
+    await takeLease({ name: 'main-checkout', release: true }, lease);
+  }
 });
 
 test('landing with a valid or malformed hand edit in the landing feature refuses before main moves and stays retryable', { timeout: 35_000 }, async t => {

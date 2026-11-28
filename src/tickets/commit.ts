@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { worktreeGit } from '../collectors/worktrees.js';
 import { withObjectiveLock } from '../mcp/local-objectives.js';
+import { readJobFlow } from '../roles/job-land.js';
 import { takeLease } from '../roles/lease.js';
 import { localProjectRoots } from '../roles/projects.js';
 import { writeFileAtomic } from '../utils/atomic-fs.js';
@@ -29,6 +30,8 @@ export interface CommitTicketWritesResult {
   commit?: string;
   skipped?: string[];
   deferred?: boolean;
+  held_by?: string;
+  message?: string;
 }
 
 const headOf = (git: GitRunner) =>
@@ -182,15 +185,22 @@ async function gitMainRoot(cwd: string): Promise<string | undefined> {
   return top ? fs.realpathSync(top.trimEnd()) : undefined;
 }
 
-/** Acquire `main-checkout` lease and run `fn(root)`. Returns undefined only when `wait_s === 0` and `deferOnBusy` is true. */
+/** Acquire `main-checkout` lease before running `fn(root)`, unless the caller opts to defer. */
 export async function withMainCheckoutLease<T>(
-  cwd: string, home: string, opts: { wait_s: number; holderPrefix: string; deferOnBusy?: boolean }, fn: (root: string) => Promise<T>,
+  cwd: string, home: string, opts: { wait_s: number; holderPrefix: string; deferOnBusy?: boolean; onBusy?: (root: string, holder: string) => T | undefined },
+  fn: (root: string) => Promise<T>,
 ): Promise<T | undefined> {
   const root = await gitMainRoot(cwd);
   if (!root) throw new Error('not a git repository');
   const lease = { home, cwd: root, holder: `${opts.holderPrefix}-${randomUUID()}` };
-  const res = await takeLease({ name: 'main-checkout', wait_s: opts.wait_s }, lease);
+  const { onBusy } = opts;
+  const deferAt = performance.now() + 3000;
+  let deferred: T | undefined;
+  const res = await takeLease({ name: 'main-checkout', wait_s: opts.wait_s }, lease, undefined, onBusy && {
+    stopWaitingFor: ({ holder }) => performance.now() >= deferAt && (deferred = onBusy(root, holder)) !== undefined,
+  });
   if (!('granted' in res && res.granted)) {
+    if (deferred !== undefined) return deferred;
     if (opts.wait_s === 0 && opts.deferOnBusy) return undefined;
     throw new Error('main-checkout lease is busy; try again after the active land finishes');
   }
@@ -198,10 +208,26 @@ export async function withMainCheckoutLease<T>(
   finally { await takeLease({ name: 'main-checkout', release: true }, lease); }
 }
 
+function deferForLand(home: string, root: string, holder: string): CommitTicketWritesResult | undefined {
+  try {
+    const flow = readJobFlow(home, `${holder}.json`);
+    if (flow.project !== root || (flow.state !== 'running' && flow.state !== 'queued')) return;
+  } catch { return; } // A live lease without a matching active land receipt is not enough to defer.
+  const paths = Object.entries(readTicketWrites(home, root)).flatMap(([key, sha]) => {
+    const rel = ticketWriteRelPath(key);
+    return ticketWriteSha(root, rel) === sha ? [rel] : [];
+  }).sort();
+  const message = `Ticket writes stay pending for the next land that publishes or a later ticket commit${paths.length ? `: ${paths.join(', ')}` : ''}.`;
+  return { ok: true, committed: false, deferred: true, held_by: holder, paths, message };
+}
+
 /** Commit all dirty/untracked HUD-written ticket files under `main-checkout` → `tickets` lock order. */
-export async function commitTicketWrites(cwd: string, home: string, opts?: { wait_s?: number; message?: string }): Promise<CommitTicketWritesResult> {
+export async function commitTicketWrites(cwd: string, home: string, opts?: { wait_s?: number; message?: string; deferOnLand?: boolean }): Promise<CommitTicketWritesResult> {
   const wait_s = opts?.wait_s ?? 300;
-  const result = await withMainCheckoutLease(cwd, home, { wait_s, holderPrefix: 'tickets-commit', deferOnBusy: wait_s === 0 }, (root) =>
+  const result = await withMainCheckoutLease<CommitTicketWritesResult>(cwd, home, {
+    wait_s, holderPrefix: 'tickets-commit', deferOnBusy: wait_s === 0,
+    onBusy: opts?.deferOnLand ? (root, holder) => deferForLand(home, root, holder) : undefined,
+  }, (root) =>
     withTicketStoreLock(root, () => withObjectiveLock(root, async () => {
       const filters = await neutralizeFilters(worktreeGit, root);
       const res = await sweepTicketWrites(root, home, (args) => worktreeGit(root, [...filters, ...args]), { mode: 'commit', message: opts?.message });

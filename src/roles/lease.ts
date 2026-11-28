@@ -30,6 +30,7 @@ type Caller = { home: string; cwd: string; holder: string | null; worker?: boole
 type WaitOptions = {
   fallbackIntervalMs?: number;
   onCheck?: (reason: FsWaitCheckContext['reason'], done: boolean) => void;
+  stopWaitingFor?: (holder: HeldBy) => boolean;
 };
 export type LandLease = { home: string; cwd: string; holder: string };
 const heldBy = ({ holder, since }: LeaseRecord) => ({ holder, since });
@@ -215,7 +216,7 @@ export async function takeLease(
     fallbackIntervalMs: waitOptions?.fallbackIntervalMs ?? LEASE_FALLBACK_MS, // An exited process need not change any watched file.
     check: async ({ timedOut, reason }) => {
       const value = await attempt();
-      const done = !('granted' in value && !value.granted && !timedOut);
+      const done = !('granted' in value && !value.granted && !timedOut && !waitOptions?.stopWaitingFor?.(value.held_by));
       waitOptions?.onCheck?.(reason, done);
       return done ? { done: true, value } : { done: false };
     },

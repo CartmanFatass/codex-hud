@@ -120,10 +120,10 @@ export async function ticketsCommand(args: readonly string[], io: HudIO, runGh: 
     const cwd = parseCwdArgs(rest, COMMIT_USAGE);
     const home = getHudHome(io.env);
     let res;
-    try { res = await commitTicketWrites(cwd, home); }
+    try { res = await commitTicketWrites(cwd, home, { deferOnLand: true }); }
     catch (err) { throw new CliError(err instanceof Error ? err.message : String(err), 1); }
     if (!res.committed) {
-      await io.stdout('nothing to commit\n');
+      await io.stdout(res.message ? `${res.message}\n` : 'nothing to commit\n');
       return 0;
     }
     const count = res.paths.length;

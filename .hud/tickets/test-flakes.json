@@ -686,7 +686,7 @@
       "number": 31,
       "title": "Gate flakes collected after test-flakes/30",
       "kind": "flake-list",
-      "status": "needs-triage",
+      "status": "ready-for-agent",
       "owner_try": false,
       "live_try": "none",
       "approved_removals": [],
@@ -716,6 +716,14 @@
           "flow": "fe4828e373aee43d8",
           "log": "~/.hud/flows/fe4828e373aee43d8.json.gate-1.log",
           "recorded_at": "2026-11-28T21:03:08.848Z"
+        },
+        {
+          "step": "gate[3]: TZ=UTC node tests/run-mjs.mjs 8",
+          "test": "tests/unit/thin-mcp-batch.test.mjs",
+          "case_name": "MCP tasks: batch responses deliver per-job compact notices with check-wait, changes fallback and disconnect fallback",
+          "flow": "f7e3c81b0bf41d3e2",
+          "log": "~/.hud/flows/f7e3c81b0bf41d3e2.json.gate-1.log",
+          "recorded_at": "2026-11-28T21:41:45.790Z"
         }
       ],
       "acceptance": [
@@ -732,7 +740,7 @@
       ],
       "comments": [],
       "created_at": "2026-11-28T20:50:17.083Z",
-      "updated_at": "2026-11-28T21:03:08.848Z"
+      "updated_at": "2026-11-28T21:41:45.790Z"
     }
   ]
 }
