@@ -7,8 +7,8 @@ import test from 'node:test';
 import { markExhausted } from '../../dist/roles/roster.js';
 import { projectJobFacts } from '../../dist/roles/job-archive.js';
 import { defaultSettings, loadSettings } from '../../dist/settings.js';
-import { SETTING_ROWS, resetSettingsGroup } from '../../dist/render/settings-page.js';
-import { cardText, configureFakeDecision, fakeDecisionServer, fallbackRole, fixture, until, waitFixtureJob, workerFor, writeFrontierRole } from '../helpers/thin-mcp-harness.mjs';
+import { SETTING_ROWS, handleSettingsInput, renderSettingsPage, resetSettingsGroup } from '../../dist/render/settings-page.js';
+import { cardText, configureFakeDecision, fakeDecisionServer, fallbackRole, fixture, until, waitFixtureJob, workerFor, writeRepairPreset } from '../helpers/thin-mcp-harness.mjs';
 import { writeFixtureFile as write } from '../helpers/thin-mcp-files.mjs';
 import { goodTicket, setupWorkflowProject } from '../helpers/workflow-ticket-project.mjs';
 
@@ -56,7 +56,14 @@ test('Imp placement defaults and resets to fixed; legacy switches migrate withou
   const f = await fixture(t);
   assert.equal(defaultSettings().impPlacement, 'fixed');
   assert.ok(SETTING_ROWS.some(row => row.group === 'Models' && row.key === 'impPlacement'));
-  const reset = resetSettingsGroup({ ...defaultSettings(), impPlacement: 'even', impEvenPool: ['small'] }, 'Models');
+  const draft = defaultSettings(), selected = SETTING_ROWS.findIndex(row => row.key === 'repairPreset' && row.group === 'Models');
+  const state = { draft, selected, impPresets: ['frontier', 'deep'], offset: 0, message: '' };
+  const frame = renderSettingsPage(state, 80, 40);
+  assert.equal(draft.repairPreset, 'frontier');
+  const change = handleSettingsInput(state, { type: 'key', key: 'right' }, frame);
+  assert.equal(change.state.draft.repairPreset, 'deep');
+  const reset = resetSettingsGroup({ ...change.state.draft, impPlacement: 'even', impEvenPool: ['small'] }, 'Models');
+  assert.equal(reset.repairPreset, 'frontier');
   assert.equal(reset.impPlacement, 'fixed');
   assert.deepEqual(reset.impEvenPool, []);
   for (const [raw, expected] of [[{ impRouting: true }, 'auto'], [{ impRouting: false }, 'fixed'],
@@ -120,35 +127,44 @@ const repairTickets = {
 };
 const evenPool = { impPlacement: 'even', impEvenPool: ['small'] };
 
-test('Owner-configured Frontier Imp is listed and can start a worktree job only when allowed', async t => {
-  const f = await setupWorkflowProject(t);
-  const findFrontier = async () => (await f.call('hud_roster', { detail: true })).roles.find(({ role }) => role === 'frontier-imp');
-  assert.equal(await findFrontier(), undefined, 'there is no shipped Frontier Imp role');
-  writeFrontierRole(f);
-  const file = join(f.root, '.hud/project.json'), config = read(file);
-  write(file, JSON.stringify({ ...config, roles: ['imp'] }));
-  assert.equal(await findFrontier(), undefined, 'the project allowlist still applies');
-  write(file, JSON.stringify({ ...config, roles: ['imp', 'frontier-imp'] }));
-  const frontier = await findFrontier();
-  assert.equal(frontier.model, astra);
-  assert.equal(frontier.thinking, 'xhigh');
-  const started = await f.call('hud_create', { role: 'frontier-imp', task: 'Synthetic repair.', isolation: 'worktree' });
-  const job = receipt(started);
-  assert.equal(job.role, 'frontier-imp');
-  assert.equal(job.place.harness, 'pi');
-  assert.equal(job.model, astra);
-  assert.equal(job.thinking, 'xhigh');
-  assert.ok(job.worktree?.root);
+test('Legacy stored roles and create requests use the replacement roles and presets', { timeout: 20_000 }, async t => {
+  const f = await setupWorkflowProject(t, { count: 3, secondBlocker: 'none' });
+  const aliases = [['frontier-imp', 'imp', 'frontier'], ['prototyper', 'imp', 'neon'], ['innovator', 'oracle', 'carbon']];
+  const file = join(f.root, '.hud/tickets/sample.json'), doc = read(file);
+  doc.tickets.forEach((ticket, i) => { ticket.role = aliases[i][0]; });
+  const raw = JSON.stringify(doc);
+  write(file, raw);
+  role(f, undefined);
+  writeRepairPreset(f);
+  writeRepairPreset(f, 'neon', [pi('neon')]);
+  fallbackRole(f, 'oracle', [pi('daily')], [{ name: 'carbon', run: [pi('carbon')] }]);
+  settings(f, evenPool);
+  const started = await f.call('hud_tickets', { op: 'run', feature: 'sample', max_parallel: 3 });
+  assert.ok(started.flow, JSON.stringify(started));
+  const jobs = (await f.jobs(started.flow, 3)).map(f.job);
+  for (const [i, [alias, canonical, preset]] of aliases.entries()) {
+    const stored = jobs.find(job => job.ticket === `sample/0${i + 1}`);
+    assert.equal(stored.role, canonical);
+    assert.equal(stored.route.preset, preset);
+    const direct = await f.call('hud_create', { role: alias, task: `Synthetic ${alias} request.` });
+    assert.equal(direct.role, canonical, JSON.stringify(direct));
+    assert.equal(direct.route.preset, preset);
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), raw);
+  const batch = await f.call('hud_create', { role: 'prototyper', items: [{ task: 'Synthetic batch.' }] });
+  assert.equal(batch.scale?.role, 'imp', JSON.stringify(batch));
+  assert.deepEqual(batch.scale.presets, ['neon']);
 });
 
 test('Main Imp repair tickets escalate ahead of even placement, but retry and land repair keep the source', async t => {
   const f = await setupWorkflowProject(t, { tickets: repairTickets });
-  writeFrontierRole(f);
   role(f, undefined);
+  writeRepairPreset(f);
   settings(f, evenPool);
   const main = await f.call('hud_create', { role: 'imp', ticket: 'sample/02' });
-  assert.equal(main.role, 'frontier-imp');
+  assert.equal(main.role, 'imp');
   assert.equal(main.route.source, 'repair-route');
+  assert.equal(main.route.preset, 'frontier');
   const first = receipt(main);
   assert.equal(first.thinking, 'xhigh');
   assert.match(cardText(workerFor(f, main.job)), /Route: repair/);
@@ -156,38 +172,38 @@ test('Main Imp repair tickets escalate ahead of even placement, but retry and la
   assert.equal(fs.existsSync(join(f.home, 'even-imp.json')), false);
   write(join(main.task_dir, 'STATUS.json'), JSON.stringify({ state: 'failed', exit_reason: 'Synthetic exit' }));
   const retry = await f.call('hud_create', { retry_of: main.job });
-  assert.equal(retry.role, 'frontier-imp');
+  assert.equal(retry.role, 'imp');
+  assert.equal(retry.route.preset, 'frontier');
   assert.equal(receipt(retry).model, astra);
   write(join(retry.task_dir, 'STATUS.json'), JSON.stringify({ state: 'closed' }));
   const gateRepair = await landRepair(f, retry);
-  assert.equal(gateRepair.role, 'frontier-imp');
+  assert.equal(gateRepair.role, 'imp');
   assert.equal(gateRepair.model, astra);
 });
 
 test('Ticket queue escalates Imp repairs, but not Frontend Imp repairs', { timeout: 15_000 }, async t => {
   const f = await setupWorkflowProject(t, { tickets: repairTickets });
-  writeFrontierRole(f);
   role(f, undefined);
+  writeRepairPreset(f, 'repair-model');
   fallbackRole(f, 'frontend-imp', [pi('frontend')]);
-  settings(f, evenPool);
+  settings(f, { ...evenPool, repairPreset: 'repair-model' });
   const launched = await f.call('hud_tickets', { op: 'run', feature: 'sample', max_parallel: 2, cwd: f.root });
   assert.ok(launched.flow, JSON.stringify(launched));
   const run = () => f.flow(launched.flow);
   await until(() => run().tickets.filter(item => item.job).length >= 2, 5_000)
     .catch(error => assert.fail(`${error}: ${JSON.stringify(run())}`));
   const jobs = run().tickets.map(item => f.job(item.job));
-  assert.equal(jobs.find(job => job.ticket === 'sample/02').role, 'frontier-imp');
+  assert.equal(jobs.find(job => job.ticket === 'sample/02').role, 'imp');
   assert.equal(jobs.find(job => job.ticket === 'sample/02').route.source, 'repair-route');
+  assert.equal(jobs.find(job => job.ticket === 'sample/02').route.preset, 'repair-model');
   assert.equal(jobs.find(job => job.ticket === 'sample/03').role, 'frontend-imp');
   assert.equal(jobs.find(job => job.ticket === 'sample/03').model, 'synthetic/frontend');
 });
 
-test('Missing Frontier configuration, quota, trust and cap fall back to Imp placement with a reason', async t => {
+test('Missing, exhausted or untrusted repair presets fall back to Imp placement with a reason', async t => {
   const f = await setupWorkflowProject(t, { tickets: repairTickets });
   role(f, undefined);
-  settings(f, { ...evenPool, roleCaps: { imp: 0, 'frontier-imp': 1 } });
-  const blocker = waitFixtureJob(f, 1);
-  write(join(blocker.dir, 'job.json'), JSON.stringify({ ...blocker.receipt, role: 'frontier-imp' }));
+  settings(f, evenPool);
   const dispatch = async (label, reason) => {
     const input = { role: 'imp', ticket: 'sample/02', request_key: label };
     const job = await f.call('hud_create', input);
@@ -197,17 +213,15 @@ test('Missing Frontier configuration, quota, trust and cap fall back to Imp plac
     assert.equal(receipt(job).model, 'synthetic/small');
     assert.equal((await f.call('hud_create', input)).job, job.job);
   };
-  await dispatch('missing', /Skipped frontier-imp:.*not configured or is hidden/);
-  writeFrontierRole(f);
-  await dispatch('cap', /Skipped frontier-imp: role is at capacity/);
-  settings(f, evenPool);
+  await dispatch('missing', /Skipped repair preset frontier:.*no longer configured/);
+  writeRepairPreset(f);
   write(join(f.env.HOME, 'quota-pi-model'), astra);
-  await dispatch('startup quota', /Skipped frontier-imp:.*HTTP 429/);
+  await dispatch('startup quota', /Skipped repair preset frontier:.*HTTP 429/);
   markExhausted(f.home, `pi:${astra}`, 'HTTP 429 synthetic quota');
-  await dispatch('quota', /Skipped frontier-imp:.*exhausted/);
-  fallbackRole(f, 'frontier-imp', [{ harness: 'cli', agent: 'claude', model: 'synthetic/untrusted' }]);
+  await dispatch('quota', /Skipped repair preset frontier:.*exhausted/);
+  writeRepairPreset(f, 'frontier', [{ harness: 'cli', agent: 'claude', model: 'synthetic/untrusted' }]);
   write(join(f.env.CLAUDE_CONFIG_DIR, '.claude.json'), '{}');
-  await dispatch('trust', /Skipped frontier-imp:.*trusted/);
+  await dispatch('trust', /Skipped repair preset frontier:.*trusted/);
 });
 
 test('Queued Imp even launch rotates from its pinned preset on quota refusal', async t => {

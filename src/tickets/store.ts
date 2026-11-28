@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { ticketFileEvidence, ticketHeading } from '../collectors/ticket-evidence.js';
+import { readRepairPreset } from '../settings.js';
 import { withAbstractLock } from '../utils/abstract-lock.js';
 import { readFileBounded, writeFileAtomic } from '../utils/atomic-fs.js';
 import { FILTER_CONFIG_ARGS, filterOverrides, SAFE_GIT_ARGS, safeGitEnv } from '../utils/git-safety.js';
@@ -15,10 +16,25 @@ const MAX_WRITE_RECORD_BYTES = 128 * 1024;
 export const TICKET_FEATURE = /^[a-z0-9-]+$/;
 export const TICKET_STATUSES = ['needs-triage', 'needs-info', 'ready-for-agent', 'ready-for-human', 'claimed', 'done', 'wontfix'] as const;
 export const TICKET_KINDS = ['impl', 'flake-list', 'research', 'prototype', 'grilling', 'task'] as const;
-export const TICKET_ROLES = ['imp', 'frontend-imp', 'frontier-imp'] as const;
+export const TICKET_ROLES = ['imp', 'frontend-imp'] as const;
+const LEGACY_ROLE_NAMES = ['frontier-imp', 'prototyper', 'innovator'] as const;
 export type TicketStatus = typeof TICKET_STATUSES[number];
 export type TicketKind = typeof TICKET_KINDS[number];
-export type TicketRole = typeof TICKET_ROLES[number];
+export type TicketRole = typeof TICKET_ROLES[number] | 'oracle'; // Canonical role of old innovator tickets.
+
+export function legacyRolePlacement(role: string | undefined): { role: TicketRole; preset: string } | undefined {
+  switch (role) {
+    case 'frontier-imp': return { role: 'imp', preset: readRepairPreset() };
+    case 'prototyper': return { role: 'imp', preset: 'neon' };
+    case 'innovator': return { role: 'oracle', preset: 'carbon' };
+  }
+}
+
+export function markdownTicketRole(rawRole: string | undefined): Pick<TicketRecord, 'role' | 'preset'> {
+  const role = rawRole?.toLowerCase().match(/^[\w-]+/)?.[0];
+  return legacyRolePlacement(role) ?? (role === 'oracle' ? { role }
+    : role === 'frontend-imp' || role === 'frontend-implementer' ? { role: 'frontend-imp' } : {});
+}
 
 export interface AcceptanceItem { id: number; text: string; done: boolean }
 export interface FlakeCaseRecord { step: string; test?: string; case_name?: string; flow?: string; log?: string; recorded_at: string }
@@ -164,7 +180,7 @@ const object = (fields: Record<string, Check>): Check => (x, field) => {
 const text = check(string), timestamp = check(date), positive = check(ticketNumber);
 const record = object({
   number: positive, title: text, kind: optional(choice(...TICKET_KINDS)), status: choice(...TICKET_STATUSES),
-  claimed_at: optional(timestamp), role: optional(choice(...TICKET_ROLES)), preset: optional(text), repo: optional(text), main_review: optional(check(bool)),
+  claimed_at: optional(timestamp), role: optional(choice(...TICKET_ROLES, 'oracle', ...LEGACY_ROLE_NAMES)), preset: optional(text), repo: optional(text), main_review: optional(check(bool)),
   owner_try: check(bool), live_try: text, approved_removals: array(text), blocked_by: array(check(canonicalTicketRef)),
   repairs: optional(array(check(canonicalTicketRef))),
   objective: optional(text), what: text,
@@ -188,6 +204,7 @@ export function validateTicketFeature(value: unknown, feature?: string): TicketF
   if (feature !== undefined && doc.feature !== feature) invalid('feature (does not match filename)');
   const numbers = new Set<number>();
   for (const ticket of doc.tickets) {
+    Object.assign(ticket, legacyRolePlacement(ticket.role));
     const id = ticketRef(doc.feature, ticket.number);
     if (numbers.has(ticket.number)) invalid(`${id} (duplicate ticket number)`);
     numbers.add(ticket.number);
@@ -456,12 +473,9 @@ export function readLegacyTicket(path: string, number: number, feature: string) 
     ?? (status && Object.hasOwn(legacyStatuses, status) ? legacyStatuses[status] : 'needs-triage');
   const repairs = parseMarkdownRepairRefs(evidence.repairs, feature);
   const repo = legacyTicketRepo(brief);
-  const rawRole = field('(?:Role|Who)') ?? '';
-  const role = /^frontier-imp\b/i.test(rawRole) ? 'frontier-imp'
-    : /^(?:frontend-imp|frontend-implementer)\b/i.test(rawRole) ? 'frontend-imp' : undefined;
   const ticket: TicketRecord = {
     number, title: heading.title, status: label, ...(repo !== undefined && { repo }),
-    ...(role && { role }),
+    ...markdownTicketRole(field('(?:Role|Who)')),
     ...(/^yes$/i.test(field('Main review') ?? '') && { main_review: true }),
     owner_try: evidence.ownerTry, live_try: field('(?:Live try|How to try|Try)') || 'none',
     approved_removals: splitRemovals(evidence.approvedRemovals),

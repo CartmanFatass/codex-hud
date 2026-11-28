@@ -18,8 +18,10 @@ export function sidebarText(raw: string, limit = 128): string {
 }
 
 const known = (role: string) => role !== 'other' && Object.hasOwn(ROLE_GLYPHS, role);
+const legacyIconRole = (role: string) => role === 'frontier-imp' || role === 'prototyper' ? 'imp'
+  : role === 'innovator' ? 'oracle' : undefined;
 export function sidebarRoleIcon(role: string, icons: IconMode = iconSet()): string {
-  const key = role === 'implementer' ? 'imp' : role === 'architect' ? 'oracle' : role;
+  const key = legacyIconRole(role) ?? (role === 'implementer' ? 'imp' : role === 'architect' ? 'oracle' : role);
   return known(key) ? roleIcon(key, icons) : icons === 'text' ? '.' : '▫';
 }
 
@@ -29,7 +31,7 @@ export function sidebarWorkerIcons(home: string, icons?: IconMode) {
   return (role: string, job?: Job) => {
     role = job?.role || role;
     const borrowed = job?.borrowed_instructions?.name ?? job?.instructions_from ?? job?.overflow_from;
-    if (borrowed || known(role)) return sidebarRoleIcon(borrowed ?? role, icons);
+    if (borrowed || known(role) || legacyIconRole(role)) return sidebarRoleIcon(borrowed ?? role, icons);
     const root = job?.project_root ?? job?.worktree?.main_root ?? job?.cwd;
     if (!root) return sidebarRoleIcon(role, icons);
     let projectRoles = roles.get(root);

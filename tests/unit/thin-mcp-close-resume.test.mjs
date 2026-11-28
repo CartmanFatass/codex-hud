@@ -8,7 +8,7 @@ import { judge, procStat, REPORT_SETTLED_EXIT } from '../../dist/mcp/cli-judge.j
 import { sonicState } from '../../dist/worker/sonic-jobs.js';
 import {
   cliState, cliToken, fakeCliWithChild, fixture, publishPiGrace, readCloseReaped, resultValue,
-  taskCall, taskRpc, until, workerClient, writeCliRole, writeFrontierRole,
+  taskCall, taskRpc, until, workerClient, writeCliRole, writeRepairPreset,
 } from '../helpers/thin-mcp-harness.mjs';
 import { writeFixtureFile as write } from '../helpers/thin-mcp-files.mjs';
 
@@ -36,7 +36,7 @@ async function cliFixture(t, agent = 'claude', resume_s, role = 'resumable') {
 
 test('Imp closes without a read, resumes the exact Claude session, and escalates a repair after expiry', async (t) => {
   const { f, job, worker, report } = await cliFixture(t, 'claude', undefined, 'imp');
-  writeFrontierRole(f);
+  writeRepairPreset(f);
   const dir = job.task_dir;
   const objective = { id: 'delivery', title: 'Synthetic delivery' };
   write(join(dir, 'job.json'), JSON.stringify({ ...json(dir, 'job.json'), objective }));
@@ -73,7 +73,8 @@ test('Imp closes without a read, resumes the exact Claude session, and escalates
   assert.notEqual(repair.continued_as, job.job);
   assert.equal(repair.job, repair.continued_as);
   const replacement = json(repair.task_dir, 'job.json');
-  assert.equal(replacement.role, 'frontier-imp');
+  assert.equal(replacement.role, 'imp');
+  assert.equal(replacement.route.preset, 'frontier');
   assert.equal(replacement.route.source, 'repair-route');
   assert.equal(replacement.model, 'openai/gpt-6.2-astra');
   assert.equal(replacement.thinking, 'xhigh');

@@ -11,7 +11,7 @@ import type { JobIndexCache } from '../roles/job-index-cache.js';
 import { projectJobFilter } from '../roles/job-project.js';
 import { localProjectRoots, projectList, projectRoot } from '../roles/projects.js';
 import {
-  compactHomePath, expandHomePath, legacyTicketRepo, LEGACY_TICKET_HEADER_END, normalizeHomePaths, parseMarkdownRepairRefs, parseTicketRef, readJsonTicketFeature,
+  compactHomePath, expandHomePath, legacyTicketRepo, LEGACY_TICKET_HEADER_END, markdownTicketRole, normalizeHomePaths, parseMarkdownRepairRefs, parseTicketRef, readJsonTicketFeature,
   renderTicketBrief, sampledFrames, splitRemovals, storedTicket, ticketFeaturePath, ticketFeatureSlugs,
   TicketFeatureFull, type AcceptanceItem, type TicketFeatureDoc, type TicketRecord, type TicketRole,
 } from '../tickets/store.js';
@@ -127,7 +127,8 @@ export function ticketBrief(cwd: string, ticket: unknown, legacy: boolean, targe
   const { bytes, truncated } = readFileBounded(path, STATE_BYTES);
   if (truncated) throw Error('Ticket brief exceeds 64 KiB');
   const brief = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  return matches(target ? legacyTicketRepo(brief) : undefined) ? { task: brief } : undefined;
+  if (!matches(target ? legacyTicketRepo(brief) : undefined)) return;
+  return { task: brief, preset: markdownTicketRole(LEGACY_ROLE_RE.exec(ticketHeader(brief))?.[1]).preset };
 }
 
 /** Only the ticket's declared repair links count, not mentions in its brief or comments. */
@@ -349,7 +350,7 @@ function supersession(body: string, comments: string) {
 type LocalTicket = ProjectTicket & ReturnType<typeof supersession> & {
   what: string; objective?: string; role: TicketRole; runningList: boolean; repairs?: string[]; repo?: string;
 };
-const IMPLEMENTER_ROLE_RE = /(?:^|·)[ \t]*\*\*(?:Role|Who):\*\*[ \t]*(frontend-(?:imp|implementer)|frontier-imp)(?=[ \t\r\n·(]|$)/im;
+const LEGACY_ROLE_RE = /(?:^|·)[ \t]*\*\*(?:Role|Who):\*\*[ \t]*([\w-]+)/im;
 const declaredReady = (t: LocalTicket) => /^ready-for-agent$/i.test(t.status);
 const readinessRef = (slug: string, t: LocalTicket) => `${slug}/${nn(Number(t.number))}`;
 const parsedTicketMemo = new Map<string, { stamp: string; ticket: LocalTicket | null }>();
@@ -374,8 +375,7 @@ function parseTicketForReadiness(path: string, num: number, slug: string): Local
         ?.replace(/\s+/g, ' ').trim() ?? '';
       const objective = objectiveField.exec(ticketHeader(text))?.[2]?.trim() || undefined;
       const repo = legacyTicketRepo(text);
-      const match = IMPLEMENTER_ROLE_RE.exec(body)?.[1]?.toLowerCase();
-      const role = match === 'frontier-imp' ? match : match ? 'frontend-imp' : 'imp';
+      const role = markdownTicketRole(LEGACY_ROLE_RE.exec(ticketHeader(body))?.[1]).role ?? 'imp';
       const repairs = parseMarkdownRepairRefs(rawRepairs, slug);
       parsed = { ...heading, path, what, role, repo, runningList: isRunningListTicket(body), ...(objective && { objective }),
         ...(repairs.length && { repairs }), status, at: 0, items, checked,

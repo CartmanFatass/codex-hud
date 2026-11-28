@@ -10,7 +10,7 @@ import { readFileBounded } from '../utils/atomic-fs.js';
 import { writeTicketEdit } from './archive.js';
 import { isRunningListTicket, parseFlakeCaseLine, parseFlakeCases } from './flake-cases.js';
 import {
-  legacyTicketRepo, LEGACY_TICKET_HEADER_END, MAX_TICKET_BYTES, TICKET_FEATURE, TICKET_KINDS, TICKET_STATUSES, readJsonTicketFeature,
+  legacyTicketRepo, LEGACY_TICKET_HEADER_END, markdownTicketRole, MAX_TICKET_BYTES, TICKET_FEATURE, TICKET_KINDS, TICKET_STATUSES, readJsonTicketFeature,
   renderTicketBrief, serializeTicketFeature, splitRemovals, ticketNumber, ticketRef, validateTicketFeature,
   withTicketStoreLock,
   type AcceptanceItem, type AcceptanceReceipt, type FlakeCaseRecord, type LandingRecord,
@@ -232,11 +232,10 @@ export function parseMarkdownTicket(
   const review = field('main review');
   if (review && !/^(yes|no)$/i.test(review)) return { error: `unknown Main review value: ${review}` };
   const rawRole = field('role', 'who');
-  const role = /^frontier-imp\b/i.test(rawRole ?? '') ? 'frontier-imp'
-    : /^(?:frontend-imp|frontend-implementer)\b/i.test(rawRole ?? '') ? 'frontend-imp' : undefined;
+  const placement = markdownTicketRole(rawRole);
   const repo = legacyTicketRepo(body);
   const notes = [
-    ...(rawRole && !/^(?:frontend-imp|frontend-implementer|frontier-imp|imp)$/i.test(rawRole) ? [`Legacy role: ${rawRole}`] : []),
+    ...(rawRole && !placement.role && !/^imp$/i.test(rawRole) ? [`Legacy role: ${rawRole}`] : []),
     ...(blockedBy.annotation ? [`Legacy Blocked by: ${blockers}`] : []),
     ...(repairs.annotation ? [`Legacy Repairs: ${rawRepairs}`] : []),
   ];
@@ -270,7 +269,7 @@ export function parseMarkdownTicket(
   const record: TicketRecord = {
     number, title: identity.title, status,
     ...(kind && kind !== 'impl' && { kind }), ...(status === 'claimed' && { claimed_at: fallbackIso }),
-    ...(role && { role }), ...(repo !== undefined && { repo }), ...(/^yes$/i.test(review ?? '') && { main_review: true }),
+    ...placement, ...(repo !== undefined && { repo }), ...(/^yes$/i.test(review ?? '') && { main_review: true }),
     owner_try: rawOwnerTry ? /^yes$/i.test(rawOwnerTry) : label === 'try' || !!parsed.landing,
     live_try: tryField || trySection || 'none', approved_removals: splitRemovals(field('approved removals')),
     blocked_by: blockedBy.refs, ...(repairs.refs.length > 0 && { repairs: repairs.refs }), ...(objective && { objective }),

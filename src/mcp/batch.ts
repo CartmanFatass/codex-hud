@@ -10,6 +10,7 @@ import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { capForRole, loadConcurrencySettings } from '../roles/concurrency.js';
 import { currentPreset } from '../roles/roster.js';
+import { legacyRolePlacement } from '../tickets/store.js';
 import { withAbstractLock } from '../utils/abstract-lock.js';
 import { writeJsonPrivate } from '../utils/atomic-fs.js';
 import { assembleContext, jobCwd, measureInput, readBriefFile, required, type Args } from './dispatch/context.js';
@@ -75,7 +76,8 @@ export async function startBatch(home: string, pane: string | null, args: Args, 
   if (request_key !== undefined) required(args, 'request_key');
   const extra = Object.keys(shared).find(k => !['role','cwd','isolation','mode','prewalk','scouts','package','context_files','checks','experiment','arm'].includes(k));
   if (extra) throw Error(`invalid_arguments: unsupported batch option ${extra}`);
-  const cwd = fs.realpathSync(jobCwd(args)), role = required(args, 'role');
+  const cwd = fs.realpathSync(jobCwd(args)), asked = required(args, 'role'), legacy = legacyRolePlacement(asked);
+  const role = legacy?.role ?? asked;
   const key = createHash('sha256').update(JSON.stringify([pane, cwd, request_key ?? args])).digest('hex');
   return withAbstractLock('batch-create', `${home}\0${key}`, async () => {
     for (const id of batchIds(home)) {
@@ -88,7 +90,7 @@ export async function startBatch(home: string, pane: string | null, args: Args, 
     if (cap && cap < 3) throw Error(`invalid_arguments: ${role} cap ${cap} leaves no batch slots after reserving two`);
     const limit = Math.min(max_parallel ?? (cap || items.length), cap ? cap - 2 : Infinity);
     const settings = impPlacementSettings(home), routing = found.routing(), mode = args.mode === 'headless' ? 'headless' : 'tab';
-    const pool = role === 'sonic' && settings?.sonicPlacement === 'even' ? settings.sonicEvenPool
+    const pool = legacy ? undefined : role === 'sonic' && settings?.sonicPlacement === 'even' ? settings.sonicEvenPool
       : role === 'imp' && settings?.impPlacement === 'even' ? settings.impEvenPool : undefined;
     // Snapshot the available cycle once. Interactive creates rotating the global cursor
     // during submission cannot remove a preset from this batch's pilot coverage.
@@ -110,7 +112,7 @@ export async function startBatch(home: string, pane: string | null, args: Args, 
       const { task } = loaded;
       if (Buffer.byteLength(task) > 256 * 1024) throw Error('invalid_arguments: batch task exceeds 256 KiB');
       const size = measureInput({ brief: task, files: context.metadata.context_files ?? [] }, cwd, [project.root], brief);
-      const route = seed ? { ...seed, preset: cycle[(first + inputs.length) % cycle.length] ?? seed.preset } : role === 'imp' && settings?.impPlacement === 'auto' && chain.routing
+      const route = legacy ? { ...defaultImpRoute('One-job placement', mode), source: 'caller' as const, preset: legacy.preset } : seed ? { ...seed, preset: cycle[(first + inputs.length) % cycle.length] ?? seed.preset } : role === 'imp' && settings?.impPlacement === 'auto' && chain.routing
         ? await pickImpRoute(home, settings, chain.routing, task, args.mode === undefined ? undefined : mode, () => ({ context_files: context.contextInputs }))
         : defaultImpRoute('Batch placement', role === 'sonic' ? 'headless' : mode);
       if (!route) throw Error('no_available_place');
@@ -145,7 +147,7 @@ export async function startBatch(home: string, pane: string | null, args: Args, 
     const dir = batchDir(home, flow);
     fs.mkdirSync(dir, { mode: 0o700, recursive: true });
     freezeGraph(home, flow, graph);
-    if (['imp', 'frontend-imp', 'frontier-imp'].includes(role) && shared.isolation === undefined) shared.isolation = 'worktree';
+    if (['imp', 'frontend-imp'].includes(role) && shared.isolation === undefined) shared.isolation = 'worktree';
     writeJsonPrivate(join(dir, 'manifest.json'), { shared, items: inputs } satisfies Manifest);
     await batchLock(home, flow, () => saveBatch(home, b, inputs.map((i, k) => ({ item: k+1, state: 'waiting', preset: i.route.preset ?? null, pilot: i.pilot, brief_file: i.brief_file }))));
     return b;

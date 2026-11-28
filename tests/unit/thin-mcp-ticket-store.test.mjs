@@ -275,12 +275,15 @@ test('hud_tickets add/update validates and stores repairs on JSON features and r
   await call('add', { feature: 'sample', tickets: [draft('Slice A'), draft('Slice B')] });
   const addRepair = await call('add', {
     feature: 'sample',
-    tickets: [{ ...draft('Fix B'), repairs: ['sample/02'], role: 'frontier-imp' }],
+    tickets: [{ ...draft('Fix B'), repairs: ['sample/02'], role: 'imp' }],
   });
   assert.equal(addRepair.ok, true);
   const explicit = (await call('get', { ticket: 'sample/03' })).ticket;
   assert.deepEqual(explicit.repairs, ['sample/02']);
-  assert.equal(explicit.role, 'frontier-imp');
+  assert.equal(explicit.role, 'imp');
+  for (const role of ['frontier-imp', 'prototyper', 'innovator']) {
+    assert.match(await rpcErr('add', { feature: 'sample', tickets: [{ ...draft('Legacy role'), role }] }), /invalid_arguments: role/);
+  }
   assert.equal((await call('get', { ticket: 'sample/01' })).ticket.repairs, undefined);
 
   // Update repairs to another valid ref (including cross-feature legacy Markdown reader fallback) and clear with [].

@@ -19,7 +19,7 @@ import {
   cardText,
   legacyFixture as fixture,
   workerClient,
-  writeFrontierRole,
+  writeRepairPreset,
   resultValue,
   until,
   fakeCliWithChild,
@@ -119,7 +119,7 @@ test('hud_close during the initial Pi prompt records stopped without relying on 
 test('read-close: hud_read closes settled CLI and pi workers within one tick', { timeout: 35000 }, async (t) => {
   const f = await fixture(t);
   writeCliRole(f, 'read-close-cli', 30);
-  writeFrontierRole(f);
+  writeRepairPreset(f);
   for (const role of ['read-close-cli', 'imp']) {
     const job = await f.call('hud_create', { role, request_key: `close-on-read-${role}`, task: 'Synthetic task.', package: 'Original package' });
     if (role === 'imp') await publishPiGrace(t, job); // Fake pi settles only after the initial prompt.
@@ -147,7 +147,7 @@ test('read-close: hud_read closes settled CLI and pi workers within one tick', {
     const repair = await f.call('hud_send', send);
     assert.equal(repair.continued_as, repair.job);
     assert.notEqual(repair.job, job.job);
-    assert.equal(repair.role, role === 'imp' ? 'frontier-imp' : role);
+    assert.equal(repair.role, role);
     assert.equal(repair.route?.source, role === 'imp' ? 'repair-route' : undefined);
     assert.equal(repair.package, 'Original package');
     const brief = fs.readFileSync(join(repair.task_dir, 'brief.md'), 'utf8');

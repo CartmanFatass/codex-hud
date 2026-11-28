@@ -130,6 +130,8 @@ export const SETTING_ROWS: readonly SettingRow[] = [
     help: 'Fixed: active preset. Even: spread starts across the pool. Auto: send the Imp brief, ticket and context file names and sizes to the Decision API' },
   { key: 'impEvenPool', group: 'Models', label: 'Even pool', values: [],
     help: 'Choose an Imp preset with ←→; Enter includes or excludes it', get: settings => settings.impEvenPool.join(', ') },
+  { key: 'repairPreset', group: 'Models', label: 'Repair preset', values: [], literal: true,
+    help: 'Imp preset for repairs; falls back to normal placement if unavailable', format: value => monitorText(String(value)) },
   { key: 'sonicPlacement', group: 'Models', label: 'Sonic placement', values: ['fixed', 'even'],
     help: 'Fixed: active preset. Even: spread starts across the pool' },
   { key: 'sonicEvenPool', group: 'Models', label: 'Sonic even pool', values: [],
@@ -245,7 +247,7 @@ export function settingsDirty(state: Pick<SettingsPageState, 'draft' | 'original
 const RESET_FIELDS: Record<SettingGroup, readonly (keyof HudSettings)[]> = {
   Display: ['theme', 'barStyle', 'icons', 'language'],
   Panel: ['treeWidth', 'dockHeight', 'dockMode', 'dockSide', 'notify', 'notifyDesktop', 'refreshMs', 'mouse', 'openPreviews'],
-  Models: ['decisionCallsPerHour', 'quietJobDecision', 'sonicAutoThinking', 'autoPrewalk', 'poolPick', 'advisorShadow', 'impPlacement', 'impEvenPool', 'sonicPlacement', 'sonicEvenPool'],
+  Models: ['decisionCallsPerHour', 'quietJobDecision', 'sonicAutoThinking', 'autoPrewalk', 'poolPick', 'advisorShadow', 'impPlacement', 'impEvenPool', 'repairPreset', 'sonicPlacement', 'sonicEvenPool'],
   Workers: ['roleCaps', 'impOverflow'],
   Codex: ['statusline'],
   'Herdr pane strips': ['claudePaneStrip', 'piPaneStrip', 'agyPaneStrip'],
@@ -504,7 +506,9 @@ export function handleSettingsInput(
       next.message = '';
       return { state: next };
     }
-    const values = row.values, current = rowValue(row, next.draft);
+    const values = row.key === 'repairPreset' ? next.impPresets ?? [] : row.values;
+    if (!values.length) return { state: next };
+    const current = rowValue(row, next.draft);
     let index = values.indexOf(current);
     if (index < 0 && typeof current === 'number') {
       const descending = Number(values[0]) > Number(values[1]);

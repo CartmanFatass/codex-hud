@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { fixture, rolePlacesFixture, cliState, resultValue, taskCall, taskJob, taskRpc, until, workerFor, writeFrontierRole } from '../helpers/thin-mcp-harness.mjs';
+import { fixture, rolePlacesFixture, cliState, resultValue, taskCall, taskJob, taskRpc, until, workerFor, writeRepairPreset } from '../helpers/thin-mcp-harness.mjs';
 import { writeFixtureFile as write } from '../helpers/thin-mcp-files.mjs';
 import { checkout, job as sourceJob, jobDir, repair } from '../helpers/thin-mcp-land.mjs';
 import { isProcAlive } from '../../dist/utils/proc.js';
@@ -171,7 +171,7 @@ test('question, follow-up and land repair reopen the same tabless pi session; ex
   const repair = await f.call('hud_send', { job: job.job, text: 'Expired follow-up.' });
   assert.equal(repair.continuation, 'repair');
   assert.equal(repair.role, 'imp');
-  assert.match(repair.route.fallback, /Skipped frontier-imp:.*not configured or is hidden/);
+  assert.match(repair.route.fallback, /Skipped repair preset frontier:.*no longer configured/);
   assert.notEqual(repair.job, job.job);
   assert.equal(repair.mode, 'headless');
   await until(() => cliState(repair.task_dir)?.state === 'waiting_orchestrator', t.signal);
@@ -501,7 +501,7 @@ test('the panel Answer action resumes the paused session and records who answere
 
 test('queued headless Imp keeps its chain on overflow, then escalates an expired repair', async t => {
   const f = await fixture(t);
-  writeFrontierRole(f);
+  writeRepairPreset(f);
   const roles = join(f.env.HUD_HOME, 'roles');
   fs.mkdirSync(roles, { recursive: true });
   write(join(roles, 'general.json'), JSON.stringify({ role: 'general', instructions: 'general', can_continue: false,
@@ -520,9 +520,11 @@ test('queued headless Imp keeps its chain on overflow, then escalates an expired
   assert.equal(receipt.headless, true);
   assert.equal(receipt.model, 'openai/gpt-6.2-sol');
   write(join(queued.task_dir, 'STATUS.json'), JSON.stringify({ ...cliState(queued.task_dir), ended_at: new Date(0).toISOString() }));
+  write(f.env.HUD_SETTINGS_PATH, JSON.stringify({ ...settings, roleCaps: { imp: 0 } }));
   const replacement = await f.call('hud_send', { job: queued.job, text: 'Expired overflow follow-up.' });
   assert.equal(replacement.continuation, 'repair');
-  assert.equal(replacement.role, 'frontier-imp', JSON.stringify(replacement));
+  assert.equal(replacement.role, 'imp', JSON.stringify(replacement));
+  assert.equal(replacement.route.preset, 'frontier');
   assert.equal(replacement.route.source, 'repair-route');
   assert.equal(replacement.overflow_from, undefined);
   await closed(replacement, t.signal);

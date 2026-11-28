@@ -47,14 +47,15 @@ test('Settings folds the 8 rarely changed rows under Advanced by default and sho
     assert.doesNotMatch(narrowText, /Model text|Call cap/);
     assert.match(narrowText, /Sonic auto-thinking/);
 
-    // At 40x36 and 100x36, both the pane strips and Advanced (8) are visible and exact width.
+    // A tall frame fits the Repair preset row, pane strips and Advanced (8) at both widths.
     for (const width of [40, 100]) {
-      const tall = renderSettingsPage(state, width, 36);
+      const tall = renderSettingsPage(state, width, 37);
       for (const line of tall.lines) assert.equal(visualLength(line), width, `${width}: ${stripAnsi(line)}`);
       const text = plain(tall);
       assert.match(text, /Herdr pane strips ─+.*\n.*Claude Code\s+off\n.*pi\s+off\n.*Antigravity\s+off/);
       assert.match(text, /Advanced \(8\)/);
       assert.match(text, /Models ─+/);
+      assert.match(text, /Repair preset\s+frontier/);
       for (const row of advancedRows) assert.doesNotMatch(text, new RegExp(`\\b${row.label}\\b`), `${width}:${row.label}`);
     }
 

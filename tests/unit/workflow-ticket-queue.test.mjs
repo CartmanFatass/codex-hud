@@ -24,7 +24,7 @@ import { pruneLandFlows } from '../../dist/runtime/work-retention.js';
 import { MAX_TICKET_BYTES, readJsonTicketFeature, serializeTicketFeature, ticketFeaturePath } from '../../dist/tickets/store.js';
 import { pinnedQueueJobs, readOpenHolds } from '../../dist/unattended/state.js';
 import { stopChild } from '../helpers/process-cleanup.mjs';
-import { fallbackRole, paneList, resultValue, rpcClient, until, writeFrontierRole } from '../helpers/thin-mcp-harness.mjs';
+import { fallbackRole, paneList, resultValue, rpcClient, until, writeRepairPreset } from '../helpers/thin-mcp-harness.mjs';
 import { writeFixtureFile } from '../helpers/thin-mcp-files.mjs';
 import { collectDeliveredNotices, goodTicket, readJson, setupWorkflowProject } from '../helpers/workflow-ticket-project.mjs';
 
@@ -981,7 +981,7 @@ test('unattended repair admits a third repair in the same run, holds on lead esc
   const flow = await u.findRun('selected');
   const w1 = await u.ticketJob(flow, 'sample/01');
   const w2 = await u.ticketJob(flow, 'sample/02');
-  writeFrontierRole(f);
+  writeRepairPreset(f);
 
   // Ticket 01 lands cleanly; ticket 02 fails operationally -> ticket 03 shows in blocked!
   await f.settle(w1);
@@ -1009,7 +1009,8 @@ test('unattended repair admits a third repair in the same run, holds on lead esc
     const repairTicket = `sample/0${round + 4}`;
     const rw = await u.ticketJob(flow, repairTicket);
     assert.equal(f.flow(flow).tickets.find(x => x.job === rw).round, round + 1);
-    assert.equal(f.job(rw).role, 'frontier-imp');
+    assert.equal(f.job(rw).role, 'imp');
+    assert.equal(f.job(rw).route.preset, 'frontier');
     assert.equal(f.job(rw).route.source, 'repair-route');
     await f.settle(rw);
   }

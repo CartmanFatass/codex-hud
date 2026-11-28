@@ -266,6 +266,8 @@ const ZH: Record<string, string> = {
   'Sonic placement': 'Sonic 运行位置',
   fixed: '固定', even: '均衡',
   'Even pool': '均衡预设池',
+  'Repair preset': '修复预设',
+  'Imp preset for repairs; falls back to normal placement if unavailable': '用于修复的 Imp 预设；不可用时按常规方式分配',
   'Sonic even pool': 'Sonic 均衡预设池',
   empty: '空', included: '已加入', excluded: '未加入',
   'No Imp presets': '无 Imp 预设',

@@ -644,11 +644,11 @@ export function fallbackRole(f, role, run = fallbackPlaces, presets) {
   fs.writeFileSync(join(root, `${role}.json`), JSON.stringify({ role, instructions: 'implementer', can_continue: false, run, presets }));
 }
 
-export function writeFrontierRole(f) {
-  const root = join(f.env.HUD_HOME, 'roles');
+export function writeRepairPreset(f, name = 'frontier', run = [{ harness: 'pi', pi_role: 'implementer', model: 'openai/gpt-6.2-astra', thinking: 'xhigh' }]) {
+  const root = join(f.env.HUD_HOME, 'roles'), path = join(root, 'imp.json');
   fs.mkdirSync(root, { recursive: true });
-  writeFixtureFile(join(root, 'frontier-imp.json'), JSON.stringify({ role: 'frontier-imp', instructions: 'implementer', can_continue: true,
-    run: [{ harness: 'pi', pi_role: 'implementer', model: 'openai/gpt-6.2-astra', thinking: 'xhigh' }] }));
+  const imp = JSON.parse(fs.readFileSync(fs.existsSync(path) ? path : new URL('../../packages/hud-mcp/roles/imp.json', import.meta.url), 'utf8'));
+  writeFixtureFile(path, JSON.stringify({ ...imp, presets: [...(imp.presets ?? []).filter(p => p.name !== name), { name, run }] }));
 }
 
 export function waitFixtureJob(f, n, state = 'working', herdr_pane = 'w4E:p1', cwd = f.root) {

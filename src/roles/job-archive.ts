@@ -50,9 +50,9 @@ export function projectJobFacts(home: string, dir: string, id: string, job: Part
     harness, model: text(job.model) ?? text(status.model), used_place: text(job.used_place),
     ticket: text(job.ticket), objective: objectiveLink(job.objective), package: text(job.package), parent_job: text(job.parent_job),
     route: tier || mode ? { tier: text(tier), mode: text(mode), ...(placement === 'even' && { placement }),
-      ...(source === 'caller' || placement === 'even' ? { preset: text(preset) } : {}),
+      ...(source === 'caller' || source === 'repair-route' || placement === 'even' ? { preset: text(preset) } : {}),
       ...((source === 'repair-route' || source === 'caller') && { source }),
-      ...(fallback?.startsWith('Skipped frontier-imp:') && { fallback: publicJobLine(fallback) }),
+      ...(fallback && /^(?:Skipped frontier-imp:|Skipped repair preset )/.test(fallback) && { fallback: publicJobLine(fallback) }),
     } : undefined,
     mode: job.headless || ['headless', 'sonic'].includes(status.slot ?? '') ? 'headless'
       : job.headless === false || status.slot === 'primary' ? 'tab' : undefined,

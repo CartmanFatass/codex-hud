@@ -44,6 +44,7 @@ export interface HudSettings extends Omit<HudDisplayConfig, 'density' | 'glyphs'
   advisorRulesFile: string;
   impPlacement: 'fixed' | 'even' | 'auto';
   impEvenPool: string[];
+  repairPreset: string;
   sonicPlacement: 'fixed' | 'even';
   sonicEvenPool: string[];
   /** Panel UI language; auto follows the locale. */
@@ -62,6 +63,7 @@ export interface HudSettings extends Omit<HudDisplayConfig, 'density' | 'glyphs'
   impOverflow: boolean;
 }
 
+const DEFAULT_REPAIR_PRESET = 'frontier';
 export const DEFAULT_ROLE_CAPS: Readonly<Record<string, number>> = Object.freeze({ imp: 3, general: 3 });
 
 /** Built-in defaults; callers apply environment or runtime display overrides. */
@@ -94,6 +96,7 @@ export function defaultSettings(): HudSettings {
     advisorRulesFile: '',
     impPlacement: 'fixed',
     impEvenPool: [],
+    repairPreset: DEFAULT_REPAIR_PRESET,
     sonicPlacement: 'fixed',
     sonicEvenPool: [],
     decisionCallsPerHour: 0,
@@ -115,8 +118,8 @@ const oneOf =
   (value: unknown): boolean =>
     typeof value === 'string' && allowed.includes(value);
 
-const validEvenPool = (value: unknown): boolean =>
-  Array.isArray(value) && value.every((name) => typeof name === 'string' && /^[A-Za-z0-9._-]{1,32}$/.test(name));
+const validPreset = (name: unknown): boolean => typeof name === 'string' && /^[A-Za-z0-9._-]{1,32}$/.test(name);
+const validEvenPool = (value: unknown): boolean => Array.isArray(value) && value.every(validPreset);
 
 const validators: Record<keyof HudSettings, (value: unknown) => boolean> = {
   statusline: isBoolean,
@@ -150,6 +153,7 @@ const validators: Record<keyof HudSettings, (value: unknown) => boolean> = {
     typeof value === 'string' && value.length <= 4096 && !value.includes('\0') && (value === '' || path.isAbsolute(value)),
   impPlacement: oneOf('fixed', 'even', 'auto'),
   impEvenPool: validEvenPool,
+  repairPreset: validPreset,
   sonicPlacement: oneOf('fixed', 'even'),
   sonicEvenPool: validEvenPool,
   language: oneOf('auto', 'en', 'zh'),
@@ -219,6 +223,11 @@ function readSettings(file: string, absentBase?: Partial<HudSettings>): HudSetti
     }
     throw error;
   }
+}
+
+export function readRepairPreset(env = process.env): string {
+  try { return readSettings(settingsPath(env)).repairPreset; }
+  catch { return DEFAULT_REPAIR_PRESET; }
 }
 
 function decisionApi(env = process.env): DecisionProviderId {

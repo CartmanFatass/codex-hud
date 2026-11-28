@@ -143,6 +143,7 @@ function seedComprehensiveFixture(project: string) {
       '# 03: Demonstrate journey',
       '',
       '**Status:** done (accepted by the owner; see STATE ledger)',
+      '**Role:** innovator',
       '**Blocked by:** 01, 02, OTHER-PROJECT landed',
       '',
       '**What to demonstrate:** Show synthetic end-to-end flow without polling.',
@@ -248,6 +249,8 @@ test('hud tickets migrate converts all header/section variants losslessly, keeps
   assert.ok(t2.comments.some((c) => c.author === 'orchestrator' && c.text === 'Plain bullet without date.'));
 
   assert.equal(t3.status, 'done');
+  assert.equal(t3.role, 'oracle');
+  assert.equal(t3.preset, 'carbon');
   assert.deepEqual(t3.blocked_by, ['feat-alpha/01', 'feat-alpha/02']);
   assert.match(t3.what, /OTHER-PROJECT landed/);
   assert.equal(t3.accepted?.by, 'owner');

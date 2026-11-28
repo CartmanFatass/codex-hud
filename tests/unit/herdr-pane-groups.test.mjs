@@ -277,16 +277,14 @@ test('worker metadata tokens resolve registered project groups and task subgroup
   assert.equal(workerSubgroup(cycleA, findParent), undefined);
 });
 
-test('sidebar glyphs follow custom and borrowed role instructions; an unmapped worker gets the neutral square', (t) => {
+test('sidebar glyphs cover legacy roles and follow custom or borrowed instructions', (t) => {
   const root = fs.mkdtempSync(join(tmpdir(), 'hud-sidebar-icons-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const roles = join(root, 'roles');
   fs.mkdirSync(roles);
-  for (const [role, instructions] of [['frontier-imp', 'implementer'], ['prototyper', 'implementer'], ['innovator', 'oracle']]) {
-    fs.writeFileSync(join(roles, `${role}.json`), JSON.stringify({ role, instructions, can_continue: true, run: [{ harness: 'pi' }] }));
-  }
+  fs.writeFileSync(join(roles, 'custom.json'), JSON.stringify({ role: 'custom', instructions: 'oracle', can_continue: true, run: [{ harness: 'pi' }] }));
   const icon = sidebarWorkerIcons(root, 'unicode');
-  for (const [role, expected] of [['frontier-imp', '⚒'], ['prototyper', '⚒'], ['innovator', '◈'], ['reviewer', '⚖'], ['unmapped', '▫']]) {
+  for (const [role, expected] of [['frontier-imp', '⚒'], ['prototyper', '⚒'], ['innovator', '◈'], ['custom', '◈'], ['reviewer', '⚖'], ['unmapped', '▫']]) {
     assert.equal(icon(role, { role, cwd: root }), expected, role);
   }
   assert.equal(icon('general', { role: 'general', cwd: root, borrowed_instructions: { name: 'implementer' } }), '⚒');
