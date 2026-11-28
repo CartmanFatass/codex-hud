@@ -34,6 +34,22 @@ separately attested owner decision. Short refs `DD.NN` expand to `D-2026-11-DD-N
   browser file index and two-report minimum, the batch slot reservation, the costly-run thresholds (50 Sonic items, 2
   MiB, 12 other items), the three-assumption trigger, the failure-policy parts and the lead packet and closing
   mechanics. The 25.08 deferral note is history kept here (D-2026-11-25-08, D-2026-11-26-07).
+- **D-2026-11-28-05** (§2.2 Project, §2.3; supersedes the file syntax of D-2026-11-23-04 at cutover): Owner, after
+  MyHUD's own Objectives were found stale (`herdr-fork` said "build the fork" two days after the install): HUD's
+  maintained records become typed data like tickets. One committed `.hud/objectives.json` per project holds stance
+  and priority, declared Objectives and unresolved `rN` requests, written only through `hud_objective` and the ticket
+  hooks. Progress, latest landing, last activity and a per-field "possibly stale" mark are derived at read time and
+  never stored. Approved removals: the hand-editable `.hud/objectives.md` and the STATE Waiting section as the home
+  of requests. Rejected by the owner: converting worker reports ("临时文件没有维护负担"); they stay Markdown.
+  Migration is per project, preview then apply, and refuses rather than guesses. The spec text changes at cutover
+  (record-store/07); design in `docs/design/record-store/README.md`.
+- **D-2026-11-28-06** (§2.1 land; *recorded*): Land holds `main-checkout` only while publishing; a separate
+  land-queue lock keeps lands serial; a project may list gate-neutral paths (`land.neutral`); a ticket commit during
+  a land reports deferred. Cause: the lease was held through a 5-7 minute gate, so ticket commits timed out and docs
+  commits forced second gates (land-lock/01-03).
+- **D-2026-11-28-07** (§1, §2.4): Owner: publish as its own repository named `crewhud` under an own MIT licence, with
+  no statement of descent from codex-hud. Commands `codex-hud`/`codex-hud-fonts` become `hud-codex`/`hud-fonts`;
+  `CODEX_HUD_*` variables, the `hud` command, the local directory and the Git history stay (standalone/01-02).
 
 ## 2026-11-27
 

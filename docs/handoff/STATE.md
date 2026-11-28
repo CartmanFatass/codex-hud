@@ -13,12 +13,15 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
   in two days; `frontier-imp` jd7bfd58249fc8363 finds the root cause and fixes it (brief
   `tmp/tasks/GATE-ROOT/brief.md`; land it when settled). Run q1e2ded9961b7dc8f covers land-lock/01-03 (ticket commit
   reports deferred during a land; `land.neutral` paths skip a re-gate; `main-checkout` held only while publishing,
-  03 has main review). Until 02 lands, a main commit outside STATE/objectives/tickets during a gate re-runs the gate:
-  wait for the land to finish first.
-- Objective `records`: Objectives and owner requests move to typed JSON with derived progress and a deterministic
-  stale mark (owner 2026-11-28; worker reports stay Markdown). Oracle j8103926f6e85e80e designs it (brief
-  `tmp/tasks/RECORD-STORE/brief.md`); then write `docs/design/record-store/README.md`, tell the owner the spec
-  sentences to change (§2.2, D-2026-11-23-04) and cut tickets.
+  03 has main review). 01 and 02 landed (1570cb93, 57a441fa); `land.neutral` covers spec, decisions-log,
+  delegation, `docs/handoff/` and `docs/reviews/`. Any other main commit during a gate still re-runs it.
+- Objective `records`: Objectives and owner requests move to one typed `.hud/objectives.json` per project with
+  derived progress and a per-field stale mark (owner 2026-11-28; worker reports stay Markdown). Design:
+  `docs/design/record-store/README.md` (oracle j8103926f6e85e80e). Tickets record-store/01-07: 01 first; 02 also
+  waits on land-lock/03; 06 lands in toktrack; 05 has main review. 07 is needs-info until the owner approves the two
+  removals (hand-editable `.hud/objectives.md`; the STATE Waiting section as the home of requests) and the spec
+  sentences in the design §6, and main has migrated each registered project one at a time (preview, then apply).
+  Before migrating MyHUD, move the explanatory prose under "Waiting for the owner" to another section.
 - Objective `standalone` (owner 2026-11-28): publish as its own repository `CartmanFatass/crewhud`, own MIT licence
   (`Copyright (c) 2026 crewhud contributors`), no statement of descent from codex-hud. standalone/01 (code,
   commands `hud-codex`/`hud-fonts`, packaging, LICENSE) and 02 (documents) wait on land-lock/03; when the records
