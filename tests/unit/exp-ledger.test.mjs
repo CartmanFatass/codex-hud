@@ -4,8 +4,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { stopChild } from '../helpers/process-cleanup.mjs';
 import { appendExpEvent, readExpBalance } from '../../dist/collectors/exp-ledger.js';
 import { readExpData, readExpGrantBalance, saveExpEdit } from '../../dist/collectors/exp-store.js';
 import { expCycle } from '../../dist/exp-cycle.js';
@@ -132,22 +133,38 @@ test('four concurrent JSONL writers persist one intact line per ID and double-co
   const at = '2026-11-20T10:31:00.000Z';
   const record = cost('example', at, 10_000);
   const url = new URL('../../dist/collectors/exp-ledger.js', import.meta.url).href;
-  await Promise.all(
-    Array.from({ length: 4 }, (_, writer) =>
-      promisify(execFile)(process.execPath, [
-        '--input-type=module',
-        '-e',
-        `import { appendExpEvent } from ${JSON.stringify(url)};
+  const writers = Array.from({ length: 4 }, (_, writer) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e',
+      `import { appendExpEvent } from ${JSON.stringify(url)};
       const record = ${JSON.stringify(record)};
-      for (let i = 0; i < 20; i++) {
+      process.on('message', async (i) => {
         await appendExpEvent(process.argv[1], 'openai-api', { ...record, id: 'shared-' + i });
         await appendExpEvent(process.argv[1], 'openai-api', { ...record, id: process.argv[2] + '-' + i });
-      }`,
-        f.hud,
-        String(writer),
-      ])
-    )
-  );
+        process.send(i);
+      });
+      process.send('ready');`, f.hud, String(writer)], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+    const exited = once(child, 'exit');
+    const earlyExit = exited.then(([code, signal]) => { throw new Error(`writer ${writer} exited early: ${signal ?? code}`); });
+    const receive = async () => (await Promise.race([once(child, 'message', { signal: t.signal }), earlyExit]))[0];
+    return { child, exited, receive };
+  });
+  try {
+    const ready = await Promise.all(writers.map(({ receive }) => receive()));
+    assert.deepEqual(ready, ['ready', 'ready', 'ready', 'ready']);
+    // Race the four processes in each round, but do not let a fast writer
+    // repeatedly retake the lock across rounds while another is still waiting.
+    for (let i = 0; i < 20; i++) {
+      await Promise.all(writers.map(async ({ child, receive }) => {
+        const ack = receive();
+        child.send(i);
+        assert.equal(await ack, i);
+      }));
+    }
+    for (const { child } of writers) child.disconnect();
+    for (const { exited } of writers) assert.deepEqual(await exited, [0, null]);
+  } finally {
+    await Promise.all(writers.map(({ child, exited }) => stopChild(child, exited)));
+  }
   const lines = fs.readFileSync(f.path, 'utf8').trimEnd().split('\n').map(JSON.parse);
   assert.equal(lines.length, 101);
   assert.equal(new Set(lines.map(({ id }) => id)).size, lines.length);

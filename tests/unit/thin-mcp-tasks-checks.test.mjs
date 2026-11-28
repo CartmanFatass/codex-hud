@@ -450,7 +450,7 @@ test('HUD checks: CLI declaration starts ordered checks and announces results af
   const rpc = taskRpc(f.rpc);
   await rpc('server/discover');
   const task = await taskCall(rpc, 'hud_create', { role: 'hud-check-cli', task: 'Synthetic check job.', checks: [
-    'echo "$BASHPID" > check-shell; for ((i=0; i<300; i++)); do [[ -f release-check ]] && break; sleep .05; done; test -f release-check',
+    'echo "$BASHPID" > check-shell.tmp && mv check-shell.tmp check-shell || exit 1; while [[ ! -f release-check ]]; do sleep .05; done',
     'test -f check-shell || exit 9; printf "%4096s failure tail" x >&2; exit 7',
   ] });
   const job = taskJob(f, task), get = () => rpc('tasks/get', { taskId: task.taskId });
@@ -511,7 +511,11 @@ test('HUD checks: CLI declaration starts ordered checks and announces results af
     await until(() => lines.some((line) => line.endsWith(' | checks 1/2')), t.signal);
     assert.equal(lines.filter((line) => line.includes(' | checks ')).length, 1);
     assert.equal(reapAttempts(f, job), 1);
-    assert.ok([helper, shell, watchPid, worker.pid].every((pid) => !procStat(pid) || procStat(pid)?.state === 'Z'));
+    // The receipt, notice and pidfile cleanup can all precede actual process exit.
+    await until(() => [helper, shell, watchPid, worker.pid].every((pid) => {
+      const stat = procStat(pid);
+      return !stat || stat.state === 'Z';
+    }), t.signal, 'check helper, shell, watcher and worker did not all exit');
   } finally {
     writeFixtureFile(join(f.root, 'release-check'), '');
     ac.abort(); await watching;

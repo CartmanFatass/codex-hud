@@ -393,21 +393,23 @@ test('MCP tasks: batch responses deliver per-job compact notices with check-wait
   assert.equal(checkedRec.via, 'push');
   assert.equal(panePrompts().filter((m) => m.includes(checked.job)).length, 1);
 
-  // 3. Batch hud_respond resumes turn; when push fails, notice falls back to changes once and is recorded.
+  // 3. A definite refusal (not a timeout with unknown delivery) allows the changes fallback.
   writeFixtureFile(join(plain.task_dir, 'qa', 'q2.md'), 'Synthetic follow-up question?');
-  const failPrompt = join(f.env.HOME, 'fail-prompt');
-  fs.writeFileSync(failPrompt, '');
+  const rejectedPrompt = join(f.env.HOME, 'rejected-prompt');
+  writeFixtureFile(rejectedPrompt, '');
+  writeFixtureFile(join(f.env.HOME, 'release-prompt-result'), '');
   const respRes = await taskCall(rpc, 'hud_respond', {
     answers: [{ job: plain.job, request_id: 'q2', answer: 'Proceed.' }],
   });
   assert.equal(respRes.resultType, 'complete');
   assert.deepEqual(resultValue(respRes).answers, [{ job: plain.job, request_id: 'q2', ok: true, written: true }]);
   writeFixtureFile(join(plain.task_dir, 'qa', 'q3.md'), 'Another question?');
+  await until(() => panePrompts().some((m) => m.includes(plain.job) && m.includes('Question q3: Another question?')), t.signal);
   const withFallback = resultValue(await taskCall(rpc, 'hud_roster'));
   assert.ok(withFallback.changes?.some((line) => line.includes(plain.job) && line.includes('Question q3: Another question?')));
   assert.equal(resultValue(await taskCall(rpc, 'hud_roster')).changes, undefined, 'changes fallback delivered once');
   assert.equal(JSON.parse(fs.readFileSync(join(plain.task_dir, 'batch-notice.json'), 'utf8')).via, 'changes');
-  fs.unlinkSync(failPrompt);
+  fs.unlinkSync(rejectedPrompt);
 
   // 4. Connection ends task mode before `disc` settles -> mcp-task.json released, normal non-task changes delivers settlement.
   await rpc('initialize');

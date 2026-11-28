@@ -210,7 +210,7 @@ test('watcher records valid and missing citations on settled decision-role jobs'
   const watcherPath = fileURLToPath(new URL('../../packages/hud-mcp/bin/hud-watch.mjs', import.meta.url));
   const watcher = spawn(process.execPath, [watcherPath], { env: f.env, stdio: 'ignore' });
   const exited = once(watcher, 'exit');
-  t.after(() => stopChild(watcher, exited));
+  f.onCleanup(() => stopChild(watcher, exited));
   await until(() => jobs.every(({ dir }) => readJson(join(dir, 'job.json')).citations), t.signal);
   for (const { dir, role, valid, ref } of jobs) {
     const job = readJson(join(dir, 'job.json'));
