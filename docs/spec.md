@@ -79,61 +79,56 @@ delegation). (new, 26.02)
   conflicts land separately, a red train falls back to individual lands. Preserve dirty or unintegrated work.
   Checks are evidence, not owner acceptance. (18.03, 21.08, 22.19, 22.26)
 - Keep `hud_tickets`, dependencies, acceptance criteria and ready work. Main may authorize a fixed scouted dispatch,
-  ticket batch or land flow; hand back at the first judgement point or after two failed repairs. Prewalk is the one
-  automatic step before a job: the owner switches it on or off per role file; the dispatching session then names 0–3
-  Sonic scouts, each with a kind (code, project docs, web sources) and its own question, and the Decision API picks
-  pool entries; their results are attached as references and recorded, nothing chains after the target (24.05, 25.01).
-  Council is a fixed flow the main session starts only on the owner's explicit request: one brief goes to the members
-  (default Fable, Astra and Carbon, all high, with oracle instructions, independent and read-only); when they settle, a
-  synthesizer (default the main session, which also accepts the plan; `pro` or Fable high on request) writes one converged plan that lists the
-  members' disagreements and how each was resolved; `pro` gets a file index, not bodies. Members and synthesizer are
-  named presets in the council role file, overridable per council, so a model is added by adding a preset. Fewer than
-  two member reports fails the council; nothing chains after it. Because it is costly, HUD refuses a council without a
-  fresh one-time grant that only an owner action creates (25.02, 25.04).
-  A batch is a fixed flow for many independent jobs of one role: one call submits all items, HUD runs at most the role
-  cap minus two reserved slots at a time, and non-batch jobs of that role always go first. Main gets one notice when
-  the batch ends, plus failures and questions as they happen; it can stop, pause or resume the batch as a whole. Each
-  item is an ordinary job; nothing chains after the batch (25.03).
-  Workflows are how HUD runs any ordered set of steps: one deterministic runner (no model coordinates) executes a
-  declarative graph of steps (job, batch, council, land, check, and hand-back for any judgement), passes each
-  step's reports on by reference, applies one failure policy (circuit breaker, bounded repairs, failures grouped by
-  reason) and sends one notice per run. Prewalk, land, the ticket queue, council and batch become shipped templates
-  with unchanged behaviour. Templates live in `$HUD_HOME` or the project's `.hud/`; main may also compose a graph at
-  call time, which HUD validates before it runs. A run using only cheap steps (Sonic, imp, land, checks) starts on
-  main's confirmation; a run with council, `pro`, browser roles or a large batch (more than 50 Sonic items or 2 MiB of
-  Sonic input, or more than 12 items of another role) needs a fresh one-time owner grant like council. Fan-out steps
-  confirm scale and run a pilot first (25.05, 25.06). The engine is a free composition engine: step kinds and the
-  interaction protocols (who answers a hand-back, whether jobs may ask) are building blocks, and a template or main
-  may combine them in any valid graph; the defaults below are policies of the shipped templates, not engine limits.
-  Default (test version, owner 2026-11-25): the aim is that jobs in a run rarely ask and are sure of their task.
-  Before a run starts HUD checks each ticket for missing parts (goal, acceptance, dependencies, how to try it) and
-  refuses to start with the list of gaps. Jobs proceed on the ticket, spec and their own default and record each
-  assumption as an `Assumed:` line that goes to the run's todo; a job with more than three assumptions, or one about
-  scope, pauses the run like a failed pilot. A job asks only when no reasonable default is safe; its question goes to
-  a temporary lead (the fallback), never to main. Owner matters are reported as a blocker; the lead judges it, and an escalated one holds only that ticket and its dependents while the rest keeps running. A pending live or owner try is a note, never a blocker (26.08).
-  Branches between steps follow rules (checks pass → continue; a failed land gate gets at most two automatic repairs,
-  which nobody judges → pause). Repair rounds after acceptance have no fixed count: the lead or main decides each
-  round, and escalates when a review repeats a kind of finding an earlier round already repaired (27.03). A run ends with
-  one lead acceptance. A hand-back goes by
-  default to a project-lead acceptance session (role `lead`: a fresh Claude Code session on Claude Opus 5.5 at high with the HUD tools, the same model and
-  powers as the main session; a template may name another preset), not to main. It accepts the way the main session
-  does today, not as a code review: it reads the reports and checks (including the independent `reviewer` step the
-  template runs where the convention calls for one), tries the result live, judges it against the ticket or feature
-  goal, chooses one of the declared branches (finish, repair, continue) and states why. A lead lives for one decision
-  only: it starts with a compact packet built from the run record, answers, and is closed through herdr; no lead
-  stays alive between decisions, and the run record, not a session, carries the run's memory. Anything it is
-  unsure of goes to a todo list on the run, not a wake. It escalates to main only what blocks on the owner (scope,
-  value trade-offs, visible deletions, irreversible acts). Main is the
-  owner's discussion session and is decoupled from runs: it starts them and receives the one end notice. A run does
-  not depend on main staying alive: notices and
-  escalations wait on the run record for whichever main session reads next, and main (or the owner in the panel) can
-  look at any run at any time (25.07).
-  The 2026-11-25 deferral (25.08) is lifted (26.07): the ticket queue runs on the engine with lead acceptance, and
-  main may compose its own graphs (check and hand-back steps; costly runs need a fresh owner grant bound to the run).
-  Outside workflows there is no automatic role chaining. Job access stays project-scoped, with same-project orphan adoption. (17.07, 20.03, 21.09, 22.19, 22.26)
+  ticket batch or land flow; hand back at the first judgement point or after two failed repairs. Outside workflows
+  there is no automatic role chaining. Job access stays project-scoped, with same-project orphan adoption.
+  (17.07, 20.03, 21.09, 22.19, 22.26)
+- Workflows are how HUD runs any ordered set of steps: one deterministic runner (no model coordinates) executes a
+  declarative graph of steps (job, batch, council, land, check, and hand-back for any judgement), passes each step's
+  reports on by reference, applies one failure policy and sends one notice per run. The engine composes freely: step
+  kinds and interaction protocols (who answers a hand-back, whether jobs may ask) are building blocks, and what the
+  shipped templates do by default is policy, not an engine limit. Templates live in `$HUD_HOME` or the project's
+  `.hud/`; main may also compose a graph at call time, which HUD validates before it runs. (25.05, 25.06, 26.07)
+- Prewalk, council, batch, land and the ticket queue are shipped templates with unchanged behaviour; nothing chains
+  after any of them.
+  - Prewalk is the one automatic step before a job. The owner switches it on or off per role file; the dispatching
+    session names 0–3 Sonic scouts, the Decision API picks pool entries, and the results are attached as references
+    and recorded. (24.05, 25.01)
+  - Council starts only on the owner's explicit request: independent read-only members (default Fable, Astra and
+    Carbon), then one converged plan that lists their disagreements and how each was resolved (synthesized and
+    accepted by main by default). Members and synthesizer are presets in the council role file, overridable per
+    council. (25.02, 25.04)
+  - A batch submits many independent jobs of one role in one call. It stays below the role cap so non-batch jobs go
+    first, sends one notice at the end plus failures and questions as they happen, and is stopped, paused or resumed
+    as a whole. (25.03)
+- Cost: a run using only cheap steps (Sonic, imp, land, checks) starts on main's confirmation. A council, `pro`, a
+  browser role or a large fan-out needs a fresh one-time grant that only an owner action creates, bound to that run;
+  HUD refuses without it. Fan-out steps confirm scale and run a pilot first. (25.04, 25.05, 25.06)
+- Jobs in a run rarely ask and are sure of their task (test version, owner 2026-11-25). HUD refuses to start a run
+  whose tickets lack a goal, acceptance, dependencies or a way to try the result, and lists the gaps. Jobs proceed on
+  the ticket, the spec and their own default, and record each assumption on the run's todo; too many assumptions, or
+  one about scope, pauses the run. A job asks only when no reasonable default is safe; its question goes to a
+  temporary lead, never to main. Owner matters are reported as a blocker the lead judges, and an escalated one holds
+  only that ticket and its dependents while the rest keeps running. A pending live or owner try is a note, never a
+  blocker. (26.08)
+- Repairs: a failed land gate gets at most two automatic repairs, which nobody judges, then the run pauses. Repair
+  rounds after acceptance have no fixed count: the lead or main decides each round, and escalates when a review
+  repeats a kind of finding an earlier round already repaired. (27.03)
+- A run ends with one lead acceptance. A hand-back goes by default to role `lead` (a fresh Claude Code session on
+  Claude Opus 5.5 at high with the HUD tools; a template may name another preset), not to main. The lead accepts the
+  way the main session does, not as a code review: it reads the reports and checks (including the independent
+  `reviewer` step where the convention calls for one), tries the result live, judges it against the ticket or
+  feature goal, chooses one of the declared branches (finish, repair, continue) and states why. A lead lives for one
+  decision only; the run record, not a session, carries the run's memory. Anything it is unsure of goes to the run's
+  todo, not a wake. It escalates to main only what blocks on the owner (scope, value trade-offs, visible deletions,
+  irreversible acts). (25.07)
+- Main is the owner's discussion session and is decoupled from runs: it starts them and receives the one end notice.
+  A run does not depend on main staying alive: notices and escalations wait on the run record for whichever main
+  session reads next, and main (or the owner in the panel) can look at any run at any time. (25.07)
 
 Detail: [reference — CLI and MCP](reference.md#universal-cli-and-mcp) and [Claude Code mod](reference.md#claude-code-mod)
-for tool contracts, role defaults, launches, wake, checks, trains, repairs and cleanup; ARCHITECTURE §4.5 for job collection.
+for tool contracts, role defaults, launches, wake, checks, trains, repairs and cleanup;
+[composed workflows](reference.md#composed-workflows) for templates, cost thresholds, grants, batch limits, council
+and lead mechanics; ARCHITECTURE §4.5 for job collection.
 
 ### 2.2 What the owner sees
 

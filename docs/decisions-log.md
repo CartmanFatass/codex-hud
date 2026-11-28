@@ -27,6 +27,13 @@ separately attested owner decision. Short refs `DD.NN` expand to `D-2026-11-DD-N
   Claude), 5 each by default and configurable; a full pool queues the job rather than switching models (switching
   put imp on Neon in the unified-left deviation). Machine-wide cap 6 on running workers. Sonic is pay-per-use and
   keeps its own cap (9), outside both. Per-role caps stay optional; the old imp cap of 3 is superseded.
+- **D-2026-11-28-04** (§2.1 workflows; *recorded*): Owner agreed to slim the workflow clause. The single 53-line
+  bullet became nine bullets (tickets, engine, shipped templates, cost, asking, repairs, lead acceptance, main). No
+  capability or authority changed. Moved out of the spec, already stated in `reference.md` (Fixed batches, Composed
+  workflows) or carried by the shipped role files: scout kinds, the council member effort, synthesizer alternatives,
+  browser file index and two-report minimum, the batch slot reservation, the costly-run thresholds (50 Sonic items, 2
+  MiB, 12 other items), the three-assumption trigger, the failure-policy parts and the lead packet and closing
+  mechanics. The 25.08 deferral note is history kept here (D-2026-11-25-08, D-2026-11-26-07).
 
 ## 2026-11-27
 
