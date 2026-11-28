@@ -654,7 +654,7 @@ export async function call(name: string, args: Args, scan: JobScan, by?: Request
       if (!detail) return compactAssignment(assignment);
       return role.role === 'imp' && assignment.routing ? {
         ...assignment,
-        routing_hint: 'Auto-route chooses these presets; do not pass them to hud_create.',
+        routing_hint: 'Auto-route chooses these presets when no one-job placement is supplied.',
       } : assignment;
     });
     if (!session.taskClient && !session.callerHarness && callerPane) rememberCallerHarness((await paneInfo(callerPane))?.agent);

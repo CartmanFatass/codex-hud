@@ -33,6 +33,7 @@ export interface TicketRecord {
   status: TicketStatus;
   claimed_at?: string;
   role?: TicketRole;
+  preset?: string;
   repo?: string;
   main_review?: boolean;
   owner_try: boolean;
@@ -163,7 +164,7 @@ const object = (fields: Record<string, Check>): Check => (x, field) => {
 const text = check(string), timestamp = check(date), positive = check(ticketNumber);
 const record = object({
   number: positive, title: text, kind: optional(choice(...TICKET_KINDS)), status: choice(...TICKET_STATUSES),
-  claimed_at: optional(timestamp), role: optional(choice(...TICKET_ROLES)), repo: optional(text), main_review: optional(check(bool)),
+  claimed_at: optional(timestamp), role: optional(choice(...TICKET_ROLES)), preset: optional(text), repo: optional(text), main_review: optional(check(bool)),
   owner_try: check(bool), live_try: text, approved_removals: array(text), blocked_by: array(check(canonicalTicketRef)),
   repairs: optional(array(check(canonicalTicketRef))),
   objective: optional(text), what: text,

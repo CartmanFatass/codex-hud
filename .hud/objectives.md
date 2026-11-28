@@ -76,6 +76,7 @@
 **Evidence:** tmp/tasks/GATE-ROOT/brief.md
 
 ## records: HUD 自己的记录是类型化数据：Objective 和 owner 请求存 JSON，进度从工单和落地记录派生，不会因为没人更新而过期
+**Features:** record-store
 
 **State:** active
 **Next:** oracle 出设计（schema、派生字段、过期标记、迁移、toktrack 读取），之后拆工单

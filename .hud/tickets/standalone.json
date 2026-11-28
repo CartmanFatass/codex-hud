@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "feature": "standalone",
+  "tickets": [
+    {
+      "number": 1,
+      "title": "Rename the project to crewhud in code, commands, packaging and CI, and add its MIT licence",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "In a temporary HOME and HUD_HOME (tmp/env.sh): build a release archive, extract it, run ./install, run `hud --version` and `hud-codex --self-check`, then `hud uninstall`; all succeed and no installed file or printed line carries the old project name.",
+      "approved_removals": [
+        "the command names `codex-hud` and `codex-hud-fonts` (replaced by `hud-codex` and `hud-fonts`",
+        "owner approved the rename to crewhud on 2026-11-28)"
+      ],
+      "blocked_by": [
+        "land-lock/03",
+        "record-store/02",
+        "record-store/03",
+        "record-store/04",
+        "record-store/05"
+      ],
+      "objective": "standalone",
+      "what": "Serves docs/spec.md §2.4 (one ./install, one hud uninstall) and the owner's decision of 2026-11-28: the project is published as its own repository named `crewhud`, with its own MIT licence and no statement of descent from codex-hud. The product is still called HUD in the interface; the command stays `hud`; `$HUD_HOME`, `~/.hud`, `hud_*` tools and the MCP name do not change.\n\nRename (code, packaging, tests; documents are standalone/02):\n- `package.json` name `codex-hud` -> `crewhud`; `packages/hud-mcp` `@myhud/hud-mcp` -> `@crewhud/hud-mcp`; lock files regenerated, not hand-edited. Add `repository`, `homepage` and `bugs` pointing at `https://github.com/CartmanFatass/crewhud`.\n- `bin/codex-hud` -> `bin/hud-codex` and `bin/codex-hud-fonts` -> `bin/hud-fonts`, with every caller: `package.json` `bin`, install.d scripts, `hud setup`/`hud uninstall`/`hud doctor`, the Codex launch path, self-check output, tests and fixtures. No compatibility alias for the old names. `hud uninstall` and a re-run of `./install` remove links or wrappers the old names left in the places the installer itself wrote.\n- Add `LICENSE` at the root: the standard MIT text, `Copyright (c) 2026 crewhud contributors`. Make sure the release archive contains it (`scripts/release.sh` uses `git archive`, so tracking it is enough; add a line to the release-archive test).\n- Strings in `src/`, `scripts/`, `install.d/`, `.github/workflows/`, `tests/` that name the project (`codex-hud`, `MyHUD`, `CartmanFatass/codex-hud`): replace with `crewhud` or the new URL. Synthetic fixture paths such as `/synthetic/home/dev/codex/codex-hud` become `/synthetic/home/dev/crewhud`.\n\nKeep unchanged, on purpose:\n- Environment variables `CODEX_HUD_*` (about 40 names): they are the owner's live configuration for the Codex bar and panel; renaming them is a behaviour change with no gain here. Do not touch them or their tests.\n- `bin/codex-with-herdr-context` and every other name where `codex` means the Codex client.\n- History: `docs/archive/`, `docs/reviews/`, `docs/handoff/archive/`, `docs/neon-proposal/`, `docs/fable-proposal/`, `docs/llm/`, `docs/decisions-log.md`, `.hud/tickets/` and commit messages are records and stay as written.\n- The local directory name and the Git branch names; main renames the branch and the remote when it publishes.\n\nOut of scope: documents and READMEs (standalone/02), creating the GitHub repository, pushing, version bump and release (main does these), any behaviour change beyond the two command names.\n\nSize budget: mostly mechanical; about 150 changed source lines outside tests and lock files. If a rename needs a behaviour change (for example a client registration that stores the old command path in the owner's real config), stop and report it instead of migrating real config. The report lists every user-visible name that changed (commands, package names, archive contents, printed strings) in one table, and every place where the old name was left on purpose with the reason. No self-review.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "`git grep -i -e codex-hud -e CartmanFatass/codex-hud -e '@myhud'` finds nothing outside the history paths listed in the ticket, standalone/02's document paths, and `CODEX_HUD_*` environment variable names",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "`bin/hud-codex` and `bin/hud-fonts` exist and work; `bin/codex-hud` and `bin/codex-hud-fonts` are gone; install, setup, doctor and uninstall use the new names",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "`LICENSE` is the MIT text with `Copyright (c) 2026 crewhud contributors`, is in the release archive, and `package.json` still declares MIT",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "The live try passes in a temporary home; `hud uninstall` leaves no link or wrapper under either the old or the new command names",
+          "done": false
+        },
+        {
+          "id": 5,
+          "text": "The land gate passes; the report carries the rename table and the list of names kept on purpose",
+          "done": false
+        }
+      ],
+      "comments": [
+        {
+          "at": "2026-11-28T21:38:23.703Z",
+          "author": "main",
+          "text": "Blocked on the record-store build slices (02-05) so the project-wide rename does not collide with them. record-store/06 (toktrack) and 07 (cutover, waits on owner sign-off and per-project migration) do not block publishing: 0.3.0 ships as the transition release with dual read and the migrate command."
+        }
+      ],
+      "created_at": "2026-11-28T21:32:06.757Z",
+      "updated_at": "2026-11-28T21:38:23.703Z"
+    },
+    {
+      "number": 2,
+      "title": "Documents and READMEs present the project as crewhud, with no statement of descent",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "standalone/01"
+      ],
+      "objective": "standalone",
+      "what": "Serves docs/spec.md §2.4 and the owner's decision of 2026-11-28 (see standalone/01). After 01 the code and commands carry the new names; this ticket brings the documents a new reader sees into line.\n\nEdit: `README.md`, `README.zh.md`, `README.ja.md`, `README.ko.md`, `docs/README.md`, `docs/reference.md`, `docs/reference.zh.md`, `docs/ARCHITECTURE.md`, `docs/delegation.md`, `docs/optional-skills.md`, `docs/agents/`, `docs/statusline/`, `docs/releases/` (current release notes only), `CLAUDE.md`, `AGENTS.md` if present, and the shipped skills under `integrations/skills/`.\n- Project name: `crewhud` where the text names the repository, the package or the checkout; keep `HUD` where it names the product or the interface. The first paragraph of each README says in one sentence what crewhud is (use the first sentence of docs/spec.md §1 as the source) and that it runs inside the owner-maintained herdr fork, with the fork's install step where the README already describes it.\n- Links: releases, review and tree links go to `https://github.com/CartmanFatass/crewhud` and to branch `main` (main renames the branch when it publishes). Check every relative link you touch still resolves.\n- Commands: `hud-codex` and `hud-fonts` wherever the old command names appear, exactly as standalone/01 landed them (read its report for the rename table).\n- Remove sentences that describe the project as a clone, fork or continuation of codex-hud, including the line in `CLAUDE.md` (\"This clone of codex-hud is being turned into one HUD ...\"): state what the project is instead. Add a short Licence section to `README.md` and its translations: MIT, see `LICENSE`.\n- `docs/spec.md` is the owner's: change nothing in it. If it contains an old name, list the line in the report.\n\nKeep unchanged: the history paths listed in standalone/01, `docs/decisions-log.md`, `docs/handoff/STATE.md` and `PENDING.md` (main edits those), `CODEX_HUD_*` variable names in the reference.\n\nKeep the four READMEs in step: the same sections in the same order; translate, do not summarise. Size budget: documents only, no source change; if a document describes behaviour that no longer exists, note it in the report and leave the behaviour text alone. No self-review.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "No edited document names the project codex-hud or MyHUD, links to the old repository, or describes the project as derived from another one",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "All four READMEs open with what crewhud is, name the herdr fork requirement, use the new command names and end with the MIT licence section",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Every changed link resolves (relative links checked against the tree; repository links follow the pattern in the ticket)",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "`npm run check:fixtures` and any documentation checks in the gate pass",
+          "done": false
+        },
+        {
+          "id": 5,
+          "text": "The report lists old names found in docs/spec.md, if any, without editing it",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T21:32:06.757Z",
+      "updated_at": "2026-11-28T21:32:06.757Z"
+    }
+  ]
+}

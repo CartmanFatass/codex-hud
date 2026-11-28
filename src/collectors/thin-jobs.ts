@@ -1104,10 +1104,12 @@ export function readThinJobs(
       state,
       ...(queuePosition !== undefined ? { queuePosition } : {}),
       ...(route && (route.tier === 'light' || route.tier === 'standard' || route.tier === 'hard') &&
-        (route.mode === 'headless' || route.mode === 'tab') && (route.source === 'decision' || route.source === 'default' || route.source === 'repair-route') &&
+        (route.mode === 'headless' || route.mode === 'tab') &&
+        (route.source === 'decision' || route.source === 'default' || route.source === 'repair-route' || route.source === 'caller') &&
         typeof route.reason === 'string' ? { route: {
           tier: route.tier, mode: route.mode, source: route.source, reason: route.reason,
-          ...(route.placement === 'even' && { placement: 'even' as const, preset: word(route.preset) }),
+          ...(route.placement === 'even' && { placement: 'even' as const }),
+          ...((route.placement === 'even' || route.source === 'caller') && { preset: word(route.preset) }),
           ...(typeof route.fallback === 'string' && { fallback: route.fallback }),
           ...(typeof route.mode_reason === 'string' && { mode_reason: route.mode_reason }),
         } } : {}),

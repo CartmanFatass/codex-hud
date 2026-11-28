@@ -351,6 +351,120 @@
       "comments": [],
       "created_at": "2026-11-28T20:41:02.779Z",
       "updated_at": "2026-11-28T21:17:53.926Z"
+    },
+    {
+      "number": 10,
+      "title": "Frame rule repairs: soft-wrapped references, direct dispatch keeps the frame-wins line, implementer rule",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "frontier-imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "handoff/05",
+        "handoff/07"
+      ],
+      "objective": "handoff",
+      "what": "Repair from milestone review j19dca67e38e7c2c9 (findings 1-3; read that report). (1) src/tickets/store.ts `sampledFrames` splits the ticket text on every newline before pairing a frame id with a design-sample path, so a single sentence whose frame id and path sit on either side of a Markdown soft wrap yields no frame group: the add/update golden check accepts it and dispatch omits the frame-wins line. Keep adjacency across soft wraps (a single newline inside a sentence); keep splitting on sentence ends and blank lines. No Markdown parser, no sample inspection. (2) src/mcp/dispatch/orchestrator.ts ~298-310 renders `ticketBrief` only when no explicit `task`/`brief_file` is given, so `hud_create({ticket, role, task})` on a sampled-frame ticket drops the fixed frame-wins / `Frame gap:` instruction. Keep the caller's task and append the fixed line once when the linked ticket names sampled frames (never twice when the rendered brief already carries it). (3) packages/hud-mcp/instructions/implementer.md: imp and frontier-imp (which borrows implementer instructions) build sampled screens (e.g. unified-left), so add the short conditional golden-sample rule there as handoff/05 did for frontend-implementer.md: when the brief names sampled frames, match them cell for cell with a golden test fed through the real input shapes, not an idealised fixture. Update pinned digests/schema budget if affected and docs/reference.md where the detector is documented. Optional if it stays small: let one parser in src/mcp/report-notes.ts supply the `Frame gap:` matching that src/mcp/workflow-lead.ts duplicates. Budget ~60 source lines, 3 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: the soft-wrapped and unwrapped forms of the same sentence (frame id, then the design-sample path on the next line) are both detected; the wrapped form without a golden acceptance item is refused on add",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: a direct dispatch of a sampled-frame ticket with an explicit task keeps the task and carries the frame-wins line exactly once; a non-sampled ticket with an explicit task gets no such line",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "implementer.md carries the conditional golden-sample rule; instruction digest tests pass",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "The land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T21:29:46.822Z",
+      "updated_at": "2026-11-28T21:29:46.822Z"
+    },
+    {
+      "number": 11,
+      "title": "Decision-role citations bind to the report checked, so a resumed turn is rechecked",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "frontier-imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "handoff/06"
+      ],
+      "objective": "handoff",
+      "what": "Repair from milestone review j19dca67e38e7c2c9 (finding 4; read that report). A same-job native resume copies `current` into the new job record (src/mcp/dispatch/orchestrator.ts ~1593-1602), clearing `reaped_at` but keeping `citations`; `shouldCheckReportCitations` (src/roles/sonic-citations.ts ~349) then skips the new settled report, and the hud_read digest (src/mcp/mcp/operations.ts ~325-328) and lead accept packet show the previous turn's result. For oracle, reviewer, innovator and lead, bind the stored citation result to the report/turn it checked (e.g. a report size+mtime or turn key recorded with `citations`), so a replacement report is checked once and an unchanged report is not rechecked. Keep Sonic behaviour unchanged. Stay bounded and off the paint path. Budget ~40 source lines, 2 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: a decision-role job whose first report fails citations and whose same-id continuation writes a clean report ends with failed 0 in the record and digest; the opposite order (clean then bad) shows the failure",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: an unchanged settled report is not rechecked; existing Sonic citation tests pass unchanged",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "The land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T21:29:46.822Z",
+      "updated_at": "2026-11-28T21:29:46.822Z"
+    },
+    {
+      "number": 12,
+      "title": "Handoff stamp: active jobs first, project-relevant unread only, resolved holds not shown as open",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "frontier-imp",
+      "owner_try": false,
+      "live_try": "Write a short handoff for this repo under tmp/handoff/, run `hud handoff stamp <file>` on the real HUD home, and check that the job section starts with the jobs hud_read lists as working/queued/waiting and that the holds section agrees with Home's hold view; delete the file after",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "handoff/04"
+      ],
+      "objective": "handoff",
+      "what": "Repair from milestone review j19dca67e38e7c2c9 (finding 5) and the lead's live try at acceptance. (1) Live try on the real HUD home: `Jobs: active or unread` sorts by job id (src/cli/handoff.ts ~43) and lists every closed job with `report_unread`, so it printed 50 historical sonic/imp reports and `+1464 more` while the 4 jobs hud_read showed as working were hidden in the overflow. List working/queued/waiting_orchestrator jobs first (all of them within the row bound), then unread reports newest first, and limit the unread rows to what a successor can act on — match hud_read's notion of unread for the project (or a documented age bound) rather than every never-read report ever kept; say `+N more` for the rest. (2) `openHoldsInRun(run, true)` (src/unattended/state.ts ~89-96, called from src/cli/handoff.ts ~110-117) treats \"not landed by this queue\" as still held, so a hold the owner resolved after the queue ended (manual land, ticket closed wontfix) shows as open in the stamp while Home shows none. Reconcile with the same resolution evidence Home's projection uses where it is readable under the HUD_HOME/Git/ticket-store read rules; where current status cannot be established, label the row `unverified`, never open. Exercise the manual-resolution case in tests/unit/workflow-ticket-queue.test.mjs ~875-880. Update docs/reference.md. Budget ~50 source lines, 2 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: with many old unread closed jobs and one working job, the stamp lists the working job in the first rows and bounds the unread rows as documented",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: a completed unattended queue whose held ticket was later landed manually or closed wontfix shows no open hold in the stamp (or an `unverified` row when the evidence cannot be read), matching Home's projection",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "docs/reference.md describes the ordering and hold labels; the land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T21:29:46.822Z",
+      "updated_at": "2026-11-28T21:29:46.822Z"
     }
   ]
 }

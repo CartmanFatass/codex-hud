@@ -333,7 +333,7 @@ test('sonic tooling uses the role settings for main jobs and children', { timeou
   assert.match(detail.roles.find(({ role }) => role === 'sonic').thinking_choices.max, /tracing a cause/);
   const { tools } = (await f.rpc('tools/list')).result;
   const create = tools.find(({ name }) => name === 'hud_create');
-  assert.match(create.description, /Single general job only: preset\/on\/model\/thinking\./);
+  assert.match(create.description, /on\/model\/thinking only when the owner asks/);
   assert.equal(create.inputSchema.properties.thinking.description, 'Thinking effort (pi/CLI).');
   assert.doesNotMatch(tools.find(({ name }) => name === 'hud_roster').description, /per-task|thinking choices/);
   const main = await f.call('hud_create', { role: 'sonic', task: 'Synthetic task.' });
@@ -391,9 +391,8 @@ test('sonic auto-thinking uses one capped judgment for each new job and falls ba
   check(await create(), 'high', 'default');
   assert.equal(fs.existsSync(inputs), false, 'off by default even with a key');
   settings(true);
-  const rejected = await create({ thinking: 'off' });
-  assert.equal(rejected.code, 'invalid_arguments');
-  assert.equal(fs.existsSync(inputs), false, 'rejected overrides do not call the API');
+  check(await create({ thinking: 'low' }), 'low', 'explicit');
+  assert.equal(fs.existsSync(inputs), false, 'explicit effort does not call the API');
   fs.unlinkSync(creds);
   check(await create(), 'high', 'default');
   assert.equal(fs.existsSync(inputs), false, 'no key also means no fetch');

@@ -43,7 +43,7 @@ function sonicJobs(f) {
     .filter(job => job?.role === 'sonic');
 }
 
-test('Sonic even rotates round-robin in pool order across creates, scouts and hud_sonic; retries keep preset and callers cannot override', async t => {
+test('Sonic even rotates across creates, scouts and hud_sonic; retries keep preset and named creates bypass the pool', async t => {
   const f = await fixture(t);
   // Independent per-role rotators advance in pool order and wrap around.
   const known = new Set(['deepseek', 'haiku', 'luna']);
@@ -55,11 +55,6 @@ test('Sonic even rotates round-robin in pool order across creates, scouts and hu
   writeSonicRole(f);
   settings(f, { sonicPlacement: 'even', sonicEvenPool: ['luna', 'deepseek', 'haiku'], roleCaps: { sonic: 1 } });
   write(join(f.env.HOME, 'hold-sonic'), '');
-
-  // Callers still cannot pass placement overrides for sonic.
-  for (const override of [{ preset: 'haiku' }, { on: 'pi' }, { model: 'synth-haiku/haiku' }, { thinking: 'low' }]) {
-    assert.equal((await f.call('hud_create', { role: 'sonic', task: 'Refused override.', ...override })).code, 'invalid_arguments');
-  }
 
   // 1. Direct sonic create picks luna (first in pool order).
   const first = await f.call('hud_create', { role: 'sonic', task: 'First sonic lookup.' });
@@ -106,6 +101,12 @@ test('Sonic even rotates round-robin in pool order across creates, scouts and hu
   assert.equal(retry.route.placement, 'even');
   assert.equal(retry.route.preset, 'haiku');
   assert.equal(receipt(retry.task_dir).model, 'synth-haiku/haiku');
+
+  const caller = await f.call('hud_create', { role: 'sonic', task: 'Lookup on the named preset.', preset: 'haiku' });
+  assert.equal(caller.route.source, 'caller');
+  assert.equal(caller.route.placement, undefined);
+  assert.equal(caller.route.mode, 'headless');
+  assert.equal(receipt(caller.task_dir).model, 'synth-haiku/haiku');
 });
 
 test('Sonic even skips unavailable or exhausted presets, reports them, and falls back to active preset when empty or unavailable', async t => {

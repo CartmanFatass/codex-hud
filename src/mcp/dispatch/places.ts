@@ -107,13 +107,14 @@ export function launchPlan(found: Registry, chain: Role, now: number, args: Args
   route?: JobRoute, land = false) {
   const model = typeof args.model === 'string' ? args.model : undefined;
   const preset = typeof args.preset === 'string' ? args.preset : undefined;
+  const useOverrides = !route || route.source === 'caller';
   const pin = route?.preset;
   const missingPin = typeof pin === 'string' && !chain.presets?.some(p => p.name === pin);
-  const choice = pin !== undefined && pin !== chain.preset && !missingPin ? { preset: pin }
-    : route ? undefined : onEntry ? { run: [{ ...chain.run.find(p => matchPlace(p, onEntry)), ...onEntry }] }
-    : preset !== undefined ? { preset } : undefined;
+  const choice = useOverrides && onEntry ? { run: [{ ...chain.run.find(p => matchPlace(p, onEntry)), ...onEntry }] }
+    : useOverrides && preset !== undefined ? { preset }
+    : pin !== undefined && pin !== chain.preset && !missingPin ? { preset: pin } : undefined;
   const explicit = args.mode !== undefined;
-  const standard = found.assignment(chain, now, route ? undefined : model, routing, choice,
+  const standard = found.assignment(chain, now, useOverrides ? model : undefined, routing, choice,
     !!retryInput && retryInput.model === undefined);
   const tierPreset = route && chain.routing?.[route.tier]?.preset;
   const tier = !route || route.tier === 'standard' ? standard

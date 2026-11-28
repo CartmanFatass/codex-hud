@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "feature": "land-lock",
+  "tickets": [
+    {
+      "number": 1,
+      "title": "Ticket commit during a land reports deferred instead of failing",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "objective": "land-flow",
+      "what": "Serves docs/spec.md §2.1 (land: ticket record folded into the landed commit) and §4 (never report a problem that is not one).\n\nToday `hud_tickets({op: \"commit\"})` and `hud tickets commit` wait up to 300 s for the `main-checkout` lease and then throw `main-checkout lease is busy; try again after the active land finishes` (`src/tickets/commit.ts` `withMainCheckoutLease` / `commitTicketWrites`). A land holds that lease through its whole gate (313-415 s on 2026-11-28), so the commit fails whenever a land has just started, although every land that publishes already sweeps HUD-written ticket files into its commit (`recordLanding` -> `commitArchiveFiles(..., sweepPending: true)`). On 2026-11-28 a main session retried and reported this as a fault twice; the files were committed by the next land (c4b31036).\n\nBuild: when the lease is held by a live land flow of the same project, the commit operation waits only briefly (a few seconds) and then returns a normal result `{ok: true, committed: false, deferred: true, held_by: <flow id>}` with one plain sentence saying the listed files stay pending and fold into the next land that publishes, or into a later commit call. No error, no 300 s wait. The CLI prints the same sentence and exits 0. Any other holder, and every other caller of `withMainCheckoutLease` or `commitTicketWrites` (archive moves, unattended acceptance), keeps today's behaviour.\n\nOut of scope: changing how long a land holds the lease (land-lock/03), any new background commit, the flake collector. Size budget: about 40 source lines and one or two tests in the existing ticket-store or commit test file; if it needs more, stop and report. Update the two sentences in docs/reference.md that describe `op: \"commit\"`. No self-review.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "With the main-checkout lease held by a live land flow, `hud_tickets` `op: commit` returns within 10 s with `deferred: true` and the holding flow id, exits without an error, and leaves the pending ticket files and `ticket-writes.json` untouched",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "After that land publishes, the pending files are in the landed commit (existing sweep; covered by a test or shown in the same test)",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "With the lease held by a holder that is not a live land flow, behaviour is unchanged (waits, then the existing error)",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "docs/reference.md describes the deferred result",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T21:22:46.461Z",
+      "updated_at": "2026-11-28T21:22:46.461Z"
+    },
+    {
+      "number": 2,
+      "title": "Projects declare gate-neutral paths so a docs commit during a land does not re-run the gate",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "land-lock/01"
+      ],
+      "objective": "land-flow",
+      "what": "Serves docs/spec.md §2.1 (land gate; checks are evidence) and §4 (keep it fast).\n\nWhen the base branch moves while a land is gating, the land replays onto the new tip and re-runs the whole gate unless the difference between the tested tree and the published tree is metadata only (`metadataOnly` / `isMetadataPath` in `src/mcp/land-runner.ts`: STATE.md, `.hud/objectives.md`, ticket JSON, legacy issue Markdown). The main session commits other documents straight to the main checkout (for example `docs/spec.md`, `docs/decisions-log.md`), so a one-line docs commit costs a second gate of 5-7 minutes with the `main-checkout` lease held: on 2026-11-28 two of five completed lands gated twice (753 s and 1446 s in total).\n\nBuild: an optional `land.neutral` list in `.hud/project.json`: exact repository-relative file paths, or directory prefixes ending in `/`. No globs. A path on the list is treated like the built-in metadata paths when deciding whether a replayed land needs a re-gate; the existing rule that only plain regular-file changes qualify (modes 100644/000000) stays. The list is read with the rest of the land configuration when the land starts. Invalid entries (absolute, `..`, empty, control characters, more than 64 entries) refuse the land with a clear configuration error before any gate runs.\n\nThen set MyHUD's own list in `.hud/project.json`. Candidates: `docs/spec.md`, `docs/decisions-log.md`, `docs/delegation.md`, `docs/handoff/`, `docs/reviews/`, `docs/archive/`. Add a path only after checking that no gate command reads it: search `tests/`, `scripts/` and the gate commands for the path and for directory scans that would include it (some tests read documents, for example reference and i18n checks). List in the report every candidate you left out and the test that reads it.\n\nOut of scope: skipping the first gate, skipping a re-gate when the landing's own diff touches code, globs or negations, any change to trains. Size budget: about 60 source lines and two or three tests beside the existing replay/re-gate tests; stop and report if it needs more. Document `land.neutral` in docs/reference.md next to the land configuration. No self-review.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A land whose base moves during the gate by a commit touching only `land.neutral` paths publishes after replay without running the gate again",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "The same base move touching one path outside the list still re-runs the gate",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "A neutral path changed with a non-regular mode (symlink or executable bit) still re-runs the gate",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "An invalid `land.neutral` entry refuses the land before the first gate command",
+          "done": false
+        },
+        {
+          "id": 5,
+          "text": "MyHUD's `.hud/project.json` carries a `land.neutral` list, and the report names the check done for each path and each candidate left out",
+          "done": false
+        },
+        {
+          "id": 6,
+          "text": "docs/reference.md documents the option",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T21:22:46.461Z",
+      "updated_at": "2026-11-28T21:22:46.461Z"
+    },
+    {
+      "number": 3,
+      "title": "Hold main-checkout only while publishing; keep lands serial with a separate land-queue lock",
+      "status": "ready-for-agent",
+      "role": "frontier-imp",
+      "main_review": true,
+      "owner_try": false,
+      "live_try": "In a temporary HUD home and a synthetic project, start a land whose gate sleeps 60 s; while it gates, run `hud tickets commit` on a pending HUD-written ticket file and make one hand commit of a `land.neutral` document on the base branch. Both return within seconds; the land then replays, publishes without a second gate, and its commit follows both.",
+      "approved_removals": [],
+      "blocked_by": [
+        "land-lock/01",
+        "land-lock/02"
+      ],
+      "objective": "land-flow",
+      "what": "Serves docs/spec.md §2.1 (land flow; named exclusive leases for shared resources) and §4 (guard against irreversible data loss; otherwise the simplest thing that works).\n\nToday a land helper takes the project's `main-checkout` lease before `prepare` and releases it after push and cleanup (`src/mcp/land-runner.ts` `acquire` ... `finally`). The gate runs in a detached integration worktree and does not touch the main checkout, but the lease is held through it: 374-1446 s per land on 2026-11-28, of which under 20 s (fast-forward, records, `after`, push, cleanup) touch the main checkout. Everything else that needs the main checkout for a moment (`hud_tickets` commit, ticket archive moves, unattended acceptance, a worker's own `main-checkout` request) waits behind a gate, and the lease has no queue order.\n\nBuild: split the two purposes.\n- A per-project `land-queue` lock keeps lands serial exactly as today (one helper prepares, gates and publishes at a time; train boarding, FIFO by `created_at`, repair release and re-queue, cancellation and the `waiting for <flow> (gate step N, M min)` display all keep working, now reading the queue holder).\n- `main-checkout` is taken only for the part that reads or changes the main checkout's ref, index or files as a precondition for publishing: the final clean checks, fast-forward, landing records and sweep, `after`, push and removal of worktrees. It is released on every exit path. Gate commands never run while this helper holds `main-checkout`, except a re-gate that the existing replay logic demands after it has already seen the base move; decide whether that re-gate drops the lease and re-enters the publish loop (preferred) and state the choice in the report.\n- The checks that make publishing safe stay: base moved -> replay and, unless metadata/neutral only, re-gate (`MAX_BASE_MOVES`); dirty or hidden paths refuse; hand-edited ticket files refuse; `publish_pending` interlock; the land custodian still fails closed for the commands it supervises, on whichever lock covers them, and dead-owner recovery works for both locks.\n\nRead `src/roles/lease.ts`, `src/mcp/land-runner.ts`, `src/mcp/land-custodian.ts`, `src/mcp/land-state.ts` and `src/tickets/commit.ts` fully before designing. Lock order must be documented in one comment and in ARCHITECTURE where locks are listed: `land-queue` -> `main-checkout` -> `tickets` -> `objective`.\n\nOut of scope: gate speed, flake collection, parallel gates for different lands, changing train rules, changing what the gate runs. Do not weaken or delete an existing land safety test; tests that asserted the lease is held during the gate change to assert the queue lock instead, and you list each such test in the report.\n\nSize budget: about 250 changed source lines. If the custodian or recovery logic cannot be kept correct inside that, stop and report the design with the open problem instead of expanding. Report must include a short table: each step of a land, which locks it holds before and after this change. Main reviews the diff before it lands, and an independent reviewer checks process safety.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "While a land runs its gate, another process acquires and releases `main-checkout` for the same project within 5 s (test with a slow synthetic gate)",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Two lands for one project still never gate or publish at the same time, and the second shows the existing waiting step naming the first",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "A base move during the gate by a metadata-only or neutral commit publishes after replay without a second gate; a code commit re-gates; both leave the main checkout at the expected tip",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "A helper killed during the gate and one killed during publish each leave locks that the next land recovers from, with the existing fail-closed behaviour when the custodian cannot confirm its command group stopped",
+          "done": false
+        },
+        {
+          "id": 5,
+          "text": "Train landing, land repair (release and re-queue) and cancellation tests pass unchanged in meaning; every test whose lock assertion changed is listed in the report",
+          "done": false
+        },
+        {
+          "id": 6,
+          "text": "The report carries the step-by-lock table, and docs/reference.md and ARCHITECTURE describe the two locks and their order",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T21:22:46.461Z",
+      "updated_at": "2026-11-28T21:22:46.461Z"
+    }
+  ]
+}

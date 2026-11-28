@@ -227,10 +227,10 @@ The owner pauses, resumes or stops a whole batch with the same control, never on
 Pass `preview` to name an HTML file (`.html` or `.htm`, up to 16 MiB) the job will write at a path relative to its working directory.
 Optional `experiment` and `arm` tags (up to 64 characters each) are stored in job and archive records, inherited by retries and repairs, and never shown in the panel.
 In sessions without MCP tasks, pass `jobs: [...]` instead of single-create fields to dispatch several jobs in one call; each item accepts the same fields as a single create, returns its result in input order, and one item's error does not block the others (each created job keeps its own notice).
-The optional `request_key` defaults to a hash of the caller pane, role, cwd and task.
-By default it dispatches on the role's first available place (`runs_on`).
-`hud_create({retry_of: job})` starts a new job using a failed or stopped job's brief and options; explicit fields can override them, subject to the same rules as a new create.
-A `general` retry keeps the original `on` only if the job also pinned `model` and the retry does not pass `on`, `preset`, or `model`.
+The optional `request_key` defaults to a hash of the caller pane, role, cwd, task and any one-job placement fields.
+By default a job uses the first available place in the role's active preset (or its configured `run` when no preset is active), subject to Imp and Sonic placement settings.
+`hud_create({retry_of: job})` starts a new job using a failed or stopped job's brief and options, including a named preset; explicit fields can override them, subject to the same rules as a new create.
+A retry of the same role keeps the original `on` only if the job also pinned `model` and the retry does not pass `on`, `preset`, or `model`.
 Otherwise, unless the retry supplies `on`, it selects an available place through the role or preset chain.
 
 When prewalk is enabled for a role (owner role `"prewalk": "on"|"off"`, shipped defaults: `imp`, `oracle`, `frontend-imp` on; `reviewer`, `sonic` off; global **Settings → Models → Auto prewalk**, `autoPrewalk`, default on), HUD runs prewalk before starting the target:
@@ -248,14 +248,10 @@ Retries and closed-job repairs inherit them.
 The Inspector show the same count of passed/total checks (`✓` pass, `✗` fail, `↻` running, `~` stale).
 Checks do not settle jobs or decide acceptance.
 
-Role files and Control decide where each role runs.
-Only `general` accepts `preset`, `on`, `model` or `thinking`, for one job when the user requests it.
-For `general`, `preset` selects the first available, non-exhausted place in a named preset without saving it.
-Alternatively, `on` overrides the harness/provider (defaults from shipped `harnesses.json` overridden by `$HUD_HOME/harnesses.json`).
-`preset` and `on` are mutually exclusive.
-`model` and `thinking` override the selected `pi` or `cli` place.
-Other roles reject these four fields before launch, including in batch items and retry overrides.
-A detailed job read or peek shows the selected `preset`.
+For any ordinary role, `preset` selects the first available, non-exhausted place in one of that role's named presets without changing its active preset. An unknown name is refused with the role's preset list.
+Set `on`, `model` or `thinking` only when the owner asks. `on` selects a harness/provider (defaults from shipped `harnesses.json` overridden by `$HUD_HOME/harnesses.json`) and is mutually exclusive with `preset`. `model` and `thinking` override the selected `pi` or `cli` place; harness and role restrictions still apply (Sonic is pi-only).
+A named preset or one-job override bypasses Imp fixed/even/auto placement, and bypasses Sonic even placement. The job records `route.source: "caller"`; `hud_read` with `detail: true` shows the route and any named preset.
+The fixed `items` batch still plans and pins its own placements. Council uses `members` and `synthesizer`.
 Only `general` can also set `instructions: "imp"` (or another role visible in `hud_roster`).
 The borrowed role's instructions replace general's on the selected pi or CLI worker. Both pi modes keep the selected place's model and thinking; borrowing can tighten the read-only guard. A pi tab uses the borrowed role's pi profile for tab behavior.
 The job keeps general's placement and concurrency slot.
@@ -641,12 +637,13 @@ See [the MCP README](../packages/hud-mcp/README.md) for the delegation tool argu
   A blocker must be `done`. For a `wontfix` blocker, a replacement must be `done` instead. Name it with `Supersedes feature/NN` on the replacement ticket or `Replaced by feature/NN` in the dropped ticket's comments. Without a usable replacement, `ready` lists the affected ticket and blocker under `blocked`; main must edit `blocked_by`.
 - **`get`**: pass `feature` for the whole feature document, or `feature` and `ticket` (number) for one ticket. You can also pass `ticket: "feature/NN"` on its own. An existing JSON feature takes precedence over Markdown for that feature.
 - **`run`**: pass `feature` and optional `max_parallel` (default for new queues: imp role cap) to dispatch ready tickets and land clean reports until the batch finishes or needs main. `**Role:** frontend-imp` or `**Role:** frontier-imp` selects that role, and `**Main review:** yes` stops auto-land. A worker question stops the batch; `hud_respond` to that question resumes it (`queue_resumed`).
+  Set `preset` on a JSON ticket to dispatch it on a named preset of its role (default role: `imp`), including in queue runs. A `hud_create` linked to the ticket also uses its preset unless the call supplies `preset` or `on`.
   Set `repo` on a ticket (`~/...` or an absolute project root; paths inside `$HOME` are stored as `~/...` and outside-home roots are stored unchanged; or `**Repo:** ~/project/root` in legacy Markdown) to build and land in that registered project's managed worktree, using its `land` config. Start the queue in the tracker as usual. The brief, dependencies and landing record come from the tracker; without `repo`, the tracker is also the work and land target. A path that is not a registered project root blocks only that ticket and its dependents. Cross-repo landing writes the ticket in the tracker without moving the tracker's Git branch; commit it there with `hud_tickets` `op: "commit"` or let the next local land sweep it.
   Start the queue even if another feature's tickets have not landed. `run` rejects an unknown cross-feature blocker; known external waits appear under `queued` with the tickets waiting on them. A queue with only these waits stays `working`. It rechecks on land events and blocker edits, and starts each ticket once all blockers have cleared by the same rule as `ready`, whether they are in the same feature or another one. If a replacement is pending in another feature, the queue waits on that replacement; a blocker awaiting an owner try does not clear the wait.
   After addressing a failure, call `run` again with the same project and `feature`. A new queue attempt keeps existing jobs, in-flight lands and completed lands, and retries eligible lands that failed before fast-forward without dispatching their tickets again. It keeps the previous `max_parallel` unless you override it. A replaced paused run becomes terminal (`superseded`); its todo and decisions carry over, and `hud_respond` on its old hand-back returns `superseded_run` and names the successor. Replaced attempts stay out of Execution’s Workflow section and waiting counts.
   On an ordinary feature queue paused on a report gate (`assumption` or `blocker`), answer with `hud_respond({job: <flow>, answer: "resume|stop"})` (or call `run` with the same `feature` to supersede) to accept the report and source commit that caused the pause. The assumed lines stay in `todo`; a changed report or commit is judged again. Answer an escalated report blocker hold with `hud_respond` (`request_id` from the notice) on the existing run; independent work keeps going.
   `run` with the same `feature` and `cancel: true` stops new dispatches and lands; it leaves existing jobs and lands alone. Pass `run` (a run ID, or pass the run ID as `feature`) with `cancel: true` to cancel a working or paused run in this project, including an unattended run, without signalling any process.
-- **`add`**: pass `feature` (lowercase letters, digits and hyphens), `tickets: [{title, blocked_by, what, acceptance, status?, owner_try?, live_try?, approved_removals?, repairs?, objective?, repo?, kind?, role?, main_review?}]` and optionally a top-level `objective`, which applies to every draft without its own.
+- **`add`**: pass `feature` (lowercase letters, digits and hyphens), `tickets: [{title, blocked_by, what, acceptance, status?, owner_try?, live_try?, approved_removals?, repairs?, objective?, repo?, kind?, role?, preset?, main_review?}]` and optionally a top-level `objective`, which applies to every draft without its own.
   When `what` contains a `Live try:` field and `live_try` is omitted, `add` moves it into `live_try`. Otherwise the default is `none`.
   `blocked_by` lists local numbers (existing tickets or earlier drafts in this call) or existing `feature/NN` references; use `[]` for no blockers.
   `repairs` is an optional list of existing canonical `<feature>/<NN>` slice references fixed by a repair ticket; an unknown or malformed reference rejects the batch without writing.
@@ -655,7 +652,7 @@ See [the MCP README](../packages/hud-mcp/README.md) for the delegation tool argu
   `owner_try` defaults to `false`. The result lists the assigned numbers and paths as `tickets: [{number, path}]`; tickets in the same feature share `.hud/tickets/<feature>.json`.
   With an `objective`, `add` also appends the feature to each named Objective's `Features` in `.hud/objectives.md`, through the `hud_objective` writer (not committed). It does so before writing tickets: an unknown ID or a record that cannot be edited rejects the batch.
   Without one, if the project has `.hud/objectives.md` and no Objective lists the feature, the tickets are still written and the result adds a `warning` naming the feature and the existing Objective IDs.
-- **`update`**: pass `feature` and `ticket` (number or numeric string), or `ticket` (`feature/NN`), and any of `status`, `owner_try`, `tick` (stable, 1-based acceptance IDs), `blocked_by` (replacement blockers), `repairs` (replacement canonical `<feature>/<NN>` slice references; pass `[]` to clear), `objective`, `repo` (`~/...` or absolute project root; paths inside `$HOME` are stored as `~/...`), `comment`, `title`, `what`, `live_try`, `approved_removals` (a list or comma-separated text), `kind`, `role`, `main_review`, or `acceptance: [{id, text}]` (revises acceptance text without changing IDs or ticks). An invalid acceptance ID leaves the ticket unchanged.
+- **`update`**: pass `feature` and `ticket` (number or numeric string), or `ticket` (`feature/NN`), and any of `status`, `owner_try`, `tick` (stable, 1-based acceptance IDs), `blocked_by` (replacement blockers), `repairs` (replacement canonical `<feature>/<NN>` slice references; pass `[]` to clear), `objective`, `repo` (`~/...` or absolute project root; paths inside `$HOME` are stored as `~/...`), `comment`, `title`, `what`, `live_try`, `approved_removals` (a list or comma-separated text), `kind`, `role`, `preset` (`null` clears it), `main_review`, or `acceptance: [{id, text}]` (revises acceptance text without changing IDs or ticks). An invalid acceptance ID leaves the ticket unchanged.
   For multiple edits, pass `updates: [{feature?, ticket, ...fields}]` (the item feature overrides the top-level one). Results are in input order.
 - **`commit`**: takes the `main-checkout` lease then the `tickets` lock and commits only dirty or untracked HUD-written ticket files (and any clean HUD-written Objective `Features` links) whose current bytes match `$HUD_HOME/projects/<hash>/ticket-writes.json`, using `git commit --only` (also available as `hud tickets commit [--cwd DIR]`). Owner hand edits and unrelated staged or unstaged changes are left alone.
 - **`sync`**: runs `hud tickets sync` for the given project and returns its output lines in `output`.
@@ -992,7 +989,7 @@ Restoring xai lets it return to its original position, but not until any real qu
 A pi provider comes from a qualified explicit or HUD pi profile model, a unique exact bare model match in the unfiltered cache, or pi settings when no model is set.
 Unknown providers are shown and do not block dispatch.
 `pi_args` are not read for attribution.
-The same policy applies to `general`’s per-job `preset`, `on` and `model` overrides; an explicit off target is refused, not silently rerouted.
+The same policy applies to per-job `preset`, `on` and `model` overrides; an explicit off target is refused, not silently rerouted.
 If no place can run, `hud_create` returns `no_available_place` before creating a job.
 
 A role file can name additional MCP servers for Claude and Codex CLI workers, for example `"mcp_servers": ["chrome-devtools"]`.
@@ -1019,7 +1016,7 @@ The winning role file's `active_preset` selects a name; `null` selects the file'
 Without this field, the file chain still runs and the first exact normalized match still identifies the preset.
 If an explicitly selected name is missing, the file chain runs and Control and the roster report the missing name.
 A detailed `hud_roster` returns the effective `run`, `preset` and merged `presets`.
-Only `general` can use `hud_create(preset: …)` to select a named chain for one job without saving it.
+Use `hud_create({role, preset: …})` to select a named chain for one job without saving it.
 
 In **Control → Roles**, off optional roles are listed under **Optional roles**.
 Select `council`, `pro` or `flow` and press Space (or click the footer's **Space on/off**) to toggle it for all projects.

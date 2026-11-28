@@ -27,10 +27,10 @@ const repairs = { type: 'array', items: canonicalTicketRef };
 const ticketSpec = {
   title: text, what: text, live_try: text, approved_removals: { anyOf: [text, { type: 'array', items: text }] },
   kind: { ...text, enum: TICKET_KINDS }, role: { ...text, enum: TICKET_ROLES }, main_review: bool,
-  repo: text,
+  repo: text, preset: text,
 };
 const ticketUpdate = {
-  ...ticketSpec, status: ticketStatus, owner_try: bool, objective: ticketObjective, blocked_by: blockers, repairs,
+  ...ticketSpec, preset: { type: ['string', 'null'] }, status: ticketStatus, owner_try: bool, objective: ticketObjective, blocked_by: blockers, repairs,
   tick: { type: 'array', items: ticketNumber, description: 'Check acceptance IDs.' },
   acceptance: { type: 'array', items: { type: 'object', properties: { id: ticketNumber, text }, required: ['id', 'text'], additionalProperties: false } },
   comment: { ...text, description: 'Append a comment.' },
@@ -44,7 +44,7 @@ export const ROLE_TOOLS = [
   }),
   tool(
     'hud_create',
-    'One job or a pilot-gated items batch. Single general job only: preset/on/model/thinking.',
+    'One job or pilot-gated batch. Set on/model/thinking only when the owner asks.',
     {
       role: text,
       request_key: text,
@@ -91,8 +91,8 @@ export const ROLE_TOOLS = [
       },
       mode: { ...text, enum: ['tab', 'headless'], description: 'Headless: pi/Claude/Agy; Imp routing may select it.' },
       idle_grace_s: { type: 'integer', minimum: 60, maximum: 3600, description: 'CLI only.' },
-      on: { ...text, description: 'pi|agy|claude|codex|grok|chatgpt|gemini|argon|flow.' },
-      preset: { ...text, description: 'Preset name; excludes on.' },
+      on: { ...text, description: 'Harness; excludes preset.' },
+      preset: { ...text, description: 'Role preset; defaults to active.' },
       instructions: { ...text, description: 'Borrow role (general only).' },
       kind: { type: 'string', enum: ['image', 'video'], description: 'Flow; default image.' },
       model: text,
@@ -236,7 +236,7 @@ export const ROLE_TOOLS = [
   }, ['op']),
   tool(
     'hud_tickets',
-    'Get/edit JSON tickets; commit HUD writes. Add links feature to Objective. repo: registered target root (~/... or absolute).',
+    'Get/edit JSON tickets. Add links feature to Objective. repo: registered project root.',
     {
       op: { ...text, enum: ['guide', 'ready', 'get', 'run', 'add', 'update', 'commit', 'sync'], default: 'guide' },
       cwd: text,
@@ -270,7 +270,7 @@ export const ROLE_TOOLS = [
       updates: {
         type: 'array',
         minItems: 1,
-        description: 'Results in input order; per-item errors or receipts; item feature wins.',
+        description: 'Input order; item feature wins.',
         items: {
           type: 'object',
           properties: {

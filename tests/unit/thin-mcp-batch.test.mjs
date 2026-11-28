@@ -67,16 +67,10 @@ test('hud_create jobs creates multiple jobs in input order with per-item errors 
   assert.deepEqual(jobs.items, { type: 'object', properties: { experiment: tag, arm: tag } });
   assert.ok(Buffer.byteLength(JSON.stringify(createTool), 'utf8') < 3300, 'hud_create schema stays compact');
 
-  const rejected = (role, fields) => ({ ok: false, code: 'invalid_arguments',
-    error: `Role "${role}" does not accept placement fields: ${fields}. It runs as configured in its role file and Control; use general for per-job placement.` });
-  for (const [role, fields, refused] of [
-    ['imp', { preset: 'astra' }, 'preset'],
-    ['reviewer', { model: 'synthetic/one', pi_args: ['--thinking=low'], lens: false }, 'model, pi_args'],
-  ]) {
-    const result = await f.call('hud_create', { role, task: 'No launch.', ...fields });
-    if (role === 'imp') assert.ok(result.hint, 'first create supplies the delivery hint once');
-    assert.deepEqual(withoutHint(result), rejected(role, refused));
-  }
+  const rejected = await f.call('hud_create', { role: 'reviewer', task: 'No launch.', pi_args: ['--thinking=low'] });
+  assert.ok(rejected.hint, 'first create supplies the delivery hint once');
+  assert.deepEqual(withoutHint(rejected), { ok: false, code: 'invalid_arguments',
+    error: 'Pi placement flags in pi_args are general-only; use on, model or thinking instead.' });
   for (const fields of [{ experiment: 42 }, { arm: 'a'.repeat(65) }]) {
     const result = await f.call('hud_create', { role: 'imp', task: 'Reject invalid tags.', ...fields });
     assert.equal(result.code, 'invalid_arguments');
@@ -92,23 +86,27 @@ test('hud_create jobs creates multiple jobs in input order with per-item errors 
       { role: 'imp', task: 'Reject a long experiment.', experiment: label + 'a' },
       { role: 'imp', task: 'Reject a non-string arm.', arm: null },
       { role: 'no-such-role', task: 'Should fail only this entry.', request_key: 'b-bad' },
-      { role: 'imp', task: 'Reject a caller harness.', on: 'pi' },
-      { role: 'reviewer', task: 'Reject a caller effort.', thinking: 'low' },
+      { role: 'imp', task: 'Use the requested harness.', on: 'grok', model: 'synthetic-override', thinking: 'low' },
+      { role: 'reviewer', task: 'Use the requested effort.', thinking: 'low' },
       { role: 'imp', task: 'Synthetic task three.', request_key: 'b-3' },
     ],
   });
   assert.equal(batch.jobs.length, 8);
-  const [j1, j2, badExperiment, badArm, bad, badOn, badThinking, j3] = batch.jobs;
+  const [j1, j2, badExperiment, badArm, bad, overridden, effort, j3] = batch.jobs;
   assert.equal(badExperiment.code, 'invalid_arguments');
   assert.equal(badArm.code, 'invalid_arguments');
-  assert.deepEqual(badOn, rejected('imp', 'on'));
-  assert.deepEqual(badThinking, rejected('reviewer', 'thinking'));
+  assert.equal(overridden.used_place, 'cli/grok (synthetic-override)');
+  assert.equal(overridden.route.source, 'caller');
+  const detail = await f.call('hud_read', { job: overridden.job, detail: true });
+  assert.deepEqual([detail.model, detail.model_source, detail.thinking, detail.route.source], ['synthetic-override', 'hud_create', 'low', 'caller']);
+  assert.equal(effort.thinking, 'low');
+  assert.equal(effort.route.source, 'caller');
   assert.match(j1.job, /^j[0-9a-f]{16}$/);
   assert.match(j2.job, /^j[0-9a-f]{16}$/);
   assert.equal(bad.ok, false);
   assert.equal(bad.code, 'role_unavailable');
   assert.match(j3.job, /^j[0-9a-f]{16}$/);
-  assert.deepEqual(fs.readdirSync(join(f.env.HUD_HOME, 'jobs')).sort(), [j1.job, j2.job, j3.job].sort());
+  assert.deepEqual(fs.readdirSync(join(f.env.HUD_HOME, 'jobs')).sort(), [j1.job, j2.job, j3.job, overridden.job, effort.job].sort());
   assert.match(fs.readFileSync(join(j2.task_dir, 'brief.md'), 'utf8'), /^Synthetic brief two from file\./);
   const receipt = job => JSON.parse(fs.readFileSync(join(job.task_dir, 'job.json'), 'utf8'));
   assert.equal(receipt(j1).experiment, label);

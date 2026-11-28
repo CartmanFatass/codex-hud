@@ -255,19 +255,11 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
   if (retryOf && !source) return { ok: false, code: 'job_not_found' };
   if (source?.selection_advisor) return { ok: false, code: 'not_retryable', reason: 'Selection advisors cannot be retried into another session' };
   const role = input.role === undefined && source ? source.role : required(input, 'role');
-  // Check caller input, not inherited retry options or internal repair placement.
-  if (!repair && role !== 'general') {
-    const fields: string[] = parent ? [] : placementOverrides.filter(key => input[key] !== undefined);
-    if (hasPiPlacement(input.pi_args)) fields.push('pi_args');
-    const borrowsInstructions = input.instructions !== undefined;
-    if (fields.length || borrowsInstructions) {
-      const seat = `Role ${JSON.stringify(role)}`;
-      const subject = fields.length ? `${seat} does not accept placement fields: ${fields.join(', ')}. It` : seat;
-      const advice = fields.length
-        ? `for per-job placement${borrowsInstructions ? ' and to borrow instructions' : ''}`
-        : 'to borrow instructions for one job';
-      return { ok: false, code: 'invalid_arguments', error: `${subject} runs as configured in its role file and Control; use general ${advice}.` };
-    }
+  if (!repair && role !== 'general' && hasPiPlacement(input.pi_args)) {
+    return { ok: false, code: 'invalid_arguments', error: 'Pi placement flags in pi_args are general-only; use on, model or thinking instead.' };
+  }
+  if (!repair && role !== 'general' && input.instructions !== undefined) {
+    return { ok: false, code: 'invalid_arguments', error: `Role ${JSON.stringify(role)} runs as configured in its role file and Control; use general to borrow instructions for one job.` };
   }
   let args = input;
   let repairOf = repair?.source.job;
@@ -281,7 +273,7 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
       if (hasPiPlacement(inherited.pi_args)) delete inherited.pi_args;
     }
     // Keep the original harness with its pinned model; an explicit on still wins below.
-    if (role !== 'general' || inherited.model === undefined || input.preset !== undefined || input.model !== undefined) {
+    if (inherited.model === undefined || input.preset !== undefined || input.model !== undefined) {
       delete inherited.on;
     }
     if (input.on !== undefined) delete inherited.preset;
@@ -296,23 +288,26 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
   if (ticketRoot && !registeredTicketRepo(hudHome, cwd)) {
     return { ok: false, code: 'invalid_arguments', error: unregisteredRepoReason(cwd) };
   }
-  if (args.ticket !== undefined && args.task === undefined && (args.brief_file === undefined || ticketPath)) {
+  const wantsTicketBrief = args.task === undefined && (args.brief_file === undefined || ticketPath);
+  const wantsTicketPreset = !source && !repair && args.preset === undefined && args.on === undefined;
+  if (args.ticket !== undefined && (wantsTicketBrief || wantsTicketPreset)) {
     const target = { home: hudHome, root: sharedRoot(cwd) };
     const callerRoot = callerCwd && sharedRoot(callerCwd);
-    let task: string | null | undefined;
+    let brief: ReturnType<typeof ticketBrief>;
     if (ticketRoot) {
-      task = ticketBrief(ticketRoot, args.ticket, true, target);
+      brief = ticketBrief(ticketRoot, args.ticket, wantsTicketBrief, target);
     } else {
       if (callerRoot && callerRoot !== target.root && registeredTicketRepo(hudHome, callerRoot) && registeredTicketRepo(hudHome, target.root)) {
-        task = ticketBrief(callerRoot, args.ticket, true, target);
-        if (task) ticketRoot = callerRoot;
+        brief = ticketBrief(callerRoot, args.ticket, wantsTicketBrief, target);
+        if (brief) ticketRoot = callerRoot;
       }
-      task ||= ticketBrief(cwd, args.ticket, args.brief_file === undefined);
+      brief ||= ticketBrief(cwd, args.ticket, wantsTicketBrief && args.brief_file === undefined);
     }
-    if (task) {
+    if (wantsTicketPreset && brief?.preset !== undefined) args = { ...args, preset: brief.preset };
+    if (wantsTicketBrief && brief) {
       const { brief_file: _unused, ...rest } = args;
-      args = { ...rest, task: task.trim() };
-    } else if (task === null || args.brief_file === undefined) {
+      args = { ...rest, task: brief.task.trim() };
+    } else if (wantsTicketBrief && (brief === null || args.brief_file === undefined)) {
       return { ok: false, code: 'invalid_arguments', error: `unknown ticket: ${String(args.ticket)}` };
     }
   }
@@ -329,10 +324,12 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
   if (runNote && typeof args.task === 'string') {
     args = { ...args, task: `${args.task.trimEnd()}\n\n${runNote}\n` };
   }
+  const placement = placementOverrides.map(key => args[key]);
+  const callerPlacement = placement.some(value => value !== undefined);
   // An explicit key can retrieve a prior job even when other arguments in the retry differ.
   const requestKey = args.request_key === undefined
     ? derivedKey(retryOf ? 'retry' : 'create', pane, role, cwd, required(args, 'task'), retryOf,
-      ...(role === 'council' ? [args.members, args.synthesizer, args.context_files, args.from_jobs] : []))
+      ...(callerPlacement ? [placement] : []), ...(role === 'council' ? [args.members, args.synthesizer, args.context_files, args.from_jobs] : []))
     : required(args, 'request_key');
   const windowedKey = args.request_key === undefined || repair?.derived === true;
   const options = {
@@ -344,7 +341,7 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
     const create = (target: Args, repairRoute?: { fallback?: string }) =>
       dispatchWithKey(target, pane, requestKey, windowedKey, parent, repairOf, retryOf ? input : undefined, { ...options, repairRoute });
     if (retryOf || parent || member || advisor || (role !== 'imp' && repair?.source.overflow_from !== 'imp') ||
-        (!repair && !ticketIsImpRepair(ticketRoot ?? cwd, args.ticket, ticketRoot ?? sharedRoot(cwd)))) return create(args);
+        (!repair && (callerPlacement || !ticketIsImpRepair(ticketRoot ?? cwd, args.ticket, ticketRoot ?? sharedRoot(cwd))))) return create(args);
 
     const target = { ...args, role: 'frontier-imp' };
     if (repair) {
@@ -476,7 +473,7 @@ export function canOverflowImpJob(job: Job): boolean {
   const roles = found.roles();
   const imp = roles.get('imp');
   if (!imp || !roles.has('general') || (job.create_options?.mode === 'headless' && !imp.can_continue)) return false;
-  if (!job.route && job.preset !== undefined && !imp.presets?.some((p) => p.name === job.preset)) return false;
+  if ((!job.route || job.route.source === 'caller') && job.preset !== undefined && !imp.presets?.some(p => p.name === job.preset)) return false;
   let routing;
   try { routing = found.routing(Date.now()); } catch { return false; }
   const onName = typeof job.create_options?.on === 'string' ? job.create_options.on : null;
@@ -488,6 +485,10 @@ export function canOverflowImpJob(job: Job): boolean {
   const retryInput = job.retry_of ? { retry_of: job.retry_of, ...(job.create_options ?? {}) } : undefined;
   const first = launchPlan(found, imp, Date.now(), { ...jobOptions(job), role: 'general' }, routing, onEntry, retryInput, job.route).candidates[0];
   return !!first && !('code' in first.prepared);
+}
+
+function unknownPreset(role: Role, preset: string) {
+  return `Unknown preset ${JSON.stringify(preset)} for role ${role.role}. Presets: ${role.presets?.map(p => p.name).join(', ') || '(none)'}`;
 }
 
 function validExperimentTag(tag: unknown): tag is string | undefined {
@@ -587,13 +588,6 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
   try { prewalkSettings = loadSettings({ ...process.env, HUD_HOME: hudHome }); } catch { /* Missing handled by loadSettings; malformed skips auto prewalk. */ }
   const requireScouts = Boolean(prewalkSettings?.autoPrewalk) && args.prewalk !== false && !landCwd && !repairOf && !retryInput && !isTicketAdmission
     && definition.prewalk === 'on' && role !== 'sonic' && role !== 'council';
-  if (requireScouts && scoutsArg === undefined) {
-    return {
-      ok: false,
-      code: 'invalid_arguments',
-      error: `Role ${role} has prewalk enabled; pass scouts: [{kind: "code"|"docs"|"web", ask: "..."}] (0–${MAX_PREWALK_SCOUTS} items), scouts: [] to skip scouts, or prewalk: false to skip prewalk.`,
-    };
-  }
   let borrowed: Pick<Job, 'instructions_from' | 'borrowed_instructions'> = {};
   if (args.instructions !== undefined) {
     const from = typeof args.instructions === 'string' ? configured.get(args.instructions) : undefined;
@@ -644,7 +638,14 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
   if (workflow?.preset) args = { ...args, preset: workflow.preset };
   const preset = chain.presets?.find((p) => p.name === presetName);
   if (presetName !== undefined && !preset && !(fromImp && sourceJob?.route)) {
-    return { ok: false, code: 'invalid_arguments', error: `unknown preset: ${presetName}` };
+    return { ok: false, code: 'invalid_arguments', error: unknownPreset(chain, presetName) };
+  }
+  if (requireScouts && scoutsArg === undefined) {
+    return {
+      ok: false,
+      code: 'invalid_arguments',
+      error: `Role ${role} has prewalk enabled; pass scouts: [{kind: "code"|"docs"|"web", ask: "..."}] (0–${MAX_PREWALK_SCOUTS} items), scouts: [] to skip scouts, or prewalk: false to skip prewalk.`,
+    };
   }
   let routing;
   try { routing = found.routing(now); }
@@ -725,7 +726,8 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
       : { ok: false, code: 'workflow_cost_changed', reason: `Role ${role} now has a browser place; re-plan` };
   const imp = !advisor && (requestedRole === 'imp' || fromImp);
   const sonic = requestedRole === 'sonic';
-  const settings = !member && (imp || sonic) && !retryInput && !fromImp ? impPlacementSettings(hudHome) : undefined;
+  const callerPlacement = placementOverrides.some(key => args[key] !== undefined);
+  const settings = !callerPlacement && !member && (imp || sonic) && !retryInput && !fromImp ? impPlacementSettings(hudHome) : undefined;
   const even = imp && settings?.impPlacement === 'even' ? evenPlanner(found, chain, args, routing, 'imp', settings.impEvenPool)
     : sonic && settings?.sonicPlacement === 'even' ? evenPlanner(found, chain, args, routing, 'sonic', settings.sonicEvenPool) : undefined;
   let route: JobRoute | undefined;
@@ -734,11 +736,15 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
     route = member.route;
   } else if (frontier) {
     route = { ...defaultImpRoute('Escalated imp repair', mode), source: 'repair-route', preset: currentPreset(chain) };
+  } else if (callerPlacement) {
+    route = { ...defaultImpRoute('One-job placement', sonic ? 'headless' : mode), source: 'caller',
+      preset: onEntry ? null : presetName ?? currentPreset(chain) };
   } else if (retryInput && sourceJob?.role === role && sourceJob.route?.source === 'repair-route') {
     route = sourceJob.route;
   } else if (imp && (retryInput || fromImp)) {
-    route = landCwd ? repairImpRoute(chain, sourceJob?.route) : sourceJob?.route;
-  } else if (sonic && retryInput) {
+    const prior = sourceJob?.route?.source === 'caller' ? undefined : sourceJob?.route;
+    route = landCwd ? repairImpRoute(chain, prior) : prior;
+  } else if (sonic && retryInput && sourceJob?.route?.source !== 'caller') {
     route = sourceJob?.route;
   } else if (!even && imp && settings?.impPlacement !== 'auto') {
     route = { ...defaultImpRoute(settings ? 'Imp routing is off' : 'Imp routing settings unavailable', mode), preset: currentPreset(chain) };
@@ -1142,8 +1148,8 @@ export async function startQueuedJob(id: string, targetRole?: string, overflowed
     const onEntry = onName ? defaults?.[onName] : undefined;
     if (onName && !onEntry) return failQueued(`unknown harness: ${onName}`, 'invalid_arguments');
     const presetName = typeof args.preset === 'string' ? args.preset : undefined;
-    if (!existing.route && presetName !== undefined && !chain.presets?.some(p => p.name === presetName))
-      return failQueued(`unknown preset: ${presetName}`, 'invalid_arguments');
+    if ((!existing.route || existing.route.source === 'caller') && presetName !== undefined && !chain.presets?.some(p => p.name === presetName))
+      return failQueued(unknownPreset(chain, presetName), 'invalid_arguments');
     const settings = existing.route?.placement === 'even' && !retryInput ? impPlacementSettings(hudHome) : undefined;
     const even = settings && launchRoleName === 'imp' ? evenPlanner(found, chain, args, routing, 'imp', settings.impEvenPool)
       : settings && launchRoleName === 'sonic' ? evenPlanner(found, chain, args, routing, 'sonic', settings.sonicEvenPool) : undefined;
@@ -1333,7 +1339,7 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
       ...(job.worktree ? { worktree: job.worktree, cwd: job.cwd } : {}),
       ...(place.harness === 'bro' ? { bro: place } : {
         model: candidate.model.value, thinking: place.thinking ?? candidate.thinking.value,
-        model_source: route ? candidate.model.source : hooks.modelSource ?? candidate.model.source,
+        model_source: route && route.source !== 'caller' ? candidate.model.source : hooks.modelSource ?? candidate.model.source,
       }),
       ...(place.harness === 'cli' ? { cli: {
         agent: place.agent!, can_continue: (effective.harness === 'bro' ? chain.can_continue : effective.can_continue) === true,

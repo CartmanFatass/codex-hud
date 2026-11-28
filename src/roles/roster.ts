@@ -776,8 +776,8 @@ export function roleRegistry(
       ...(active.harness === 'cli' ? { state_trust: activeEntry.state_trust } : {}),
       accepts_options: [
         ...(role.members ? ['members', 'synthesizer'] : []),
-        ...(role.role === 'general' ? [
-          'on', 'instructions',
+        ...(role.role !== 'council' ? [
+          'on', ...(role.role === 'general' ? ['instructions'] : []),
           ...((role.presets?.length ?? 0) > 0 ? ['preset'] : []),
           ...(active.harness === 'bro' ? [] : ['model', 'thinking']),
         ] : []),

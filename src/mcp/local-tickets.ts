@@ -108,17 +108,20 @@ export function registeredTicketRepo(home: string, repo: string): string | undef
 
 export const unregisteredRepoReason = (repo: string) => `repo ${JSON.stringify(expandHomePath(repo))} is not a registered project root`;
 
-export function ticketBrief(cwd: string, ticket: unknown, legacy: boolean, target?: { home: string; root: string }) {
+export function ticketBrief(cwd: string, ticket: unknown, legacy: boolean, target?: { home: string; root: string }):
+  { task: string; preset?: string } | null | undefined {
   const matches = (repo?: string) => !target || (repo && registeredTicketRepo(target.home, repo) === target.root);
   const { mainRoot, checkout } = localProjectRoots(cwd);
   const stored = storedTicket(mainRoot, ticket);
   if (stored) {
-    if (!stored.record) return null;
-    if (!matches(stored.record.repo)) return;
-    const brief = renderTicketBrief(stored.record, stored.doc);
-    return sampledFrames(stored.record.what).length
+    const { record, doc } = stored;
+    if (!record) return null;
+    if (!matches(record.repo)) return;
+    const brief = renderTicketBrief(record, doc);
+    const task = sampledFrames(record.what).length
       ? `${brief.trimEnd()}\n\nThe named frames are the acceptance standard. Where the ticket’s words and a frame differ, the frame wins. Any difference you cannot close goes on a \`Frame gap:\` line in your report.\n`
       : brief;
+    return { task, preset: record.preset };
   }
   if (!legacy) return;
   const path = namedTicketPath(checkout, ticket) ?? (checkout !== mainRoot ? namedTicketPath(mainRoot, ticket) : undefined);
@@ -126,7 +129,7 @@ export function ticketBrief(cwd: string, ticket: unknown, legacy: boolean, targe
   const { bytes, truncated } = readFileBounded(path, STATE_BYTES);
   if (truncated) throw Error('Ticket brief exceeds 64 KiB');
   const brief = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  return matches(target ? legacyTicketRepo(brief) : undefined) ? brief : undefined;
+  return matches(target ? legacyTicketRepo(brief) : undefined) ? { task: brief } : undefined;
 }
 
 /** Only the ticket's declared repair links count, not mentions in its brief or comments. */

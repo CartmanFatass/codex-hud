@@ -262,10 +262,10 @@ test('hud_create retry_of reuses a failed job brief and options on an available 
   const statusFile = join(original.task_dir, 'STATUS.json');
   writeFixtureFile(statusFile, JSON.stringify({ state: 'failed', exit_reason: 'rate limit reached; retry after 5m' }));
   const retry = { retry_of: original.job };
-  const rejected = await f.call('hud_create', { ...retry, thinking: 'low' });
-  assert.equal(rejected.code, 'invalid_arguments');
-  assert.match(rejected.error, /retry-check.*role file and Control.*general/);
-  assert.deepEqual(fs.readdirSync(join(f.env.HUD_HOME, 'jobs')), [original.job]);
+  const overridden = await f.call('hud_create', { ...retry, thinking: 'low' });
+  assert.equal(overridden.thinking, 'low');
+  assert.equal(overridden.route.source, 'caller');
+  assert.equal(overridden.route.preset, 'two');
   const next = await f.call('hud_create', retry);
   assert.equal(next.thinking, 'high');
   assert.notEqual(next.job, original.job);
@@ -1256,7 +1256,7 @@ test('thin launch options reject Jev roles and invalid pi values before dispatch
   const f = await fixture(t);
   enableOptionalRoles(f, 'pro');
   const keys = ['lens', 'mcp', 'tps', 'ui_ext', 'skills', 'split', 'pi_args'];
-  assert.deepEqual((await f.call('hud_roster', { detail: true })).roles.find((r) => r.role === 'pro').accepts_options, []);
+  assert.deepEqual((await f.call('hud_roster', { detail: true })).roles.find((r) => r.role === 'pro').accepts_options, ['on']);
   for (const key of keys) {
     const value = key === 'pi_args' ? ['--tools', 'read'] : false;
     assert.deepEqual(
@@ -1287,11 +1287,7 @@ test('thin create rejects model or thinking overrides for Jev roles', { timeout:
         task: 'Synthetic question.',
         [field]: value,
       })),
-      {
-        ok: false,
-        code: 'invalid_arguments',
-        error: `Role "pro" does not accept placement fields: ${field}. It runs as configured in its role file and Control; use general for per-job placement.`,
-      }
+      { ok: false, code: 'invalid_arguments' }
     );
   }
   assert.deepEqual(withoutCallerLookups(f.commands()), []);

@@ -232,17 +232,31 @@ test('Queued Imp even launch rotates from its pinned preset on quota refusal', a
   assert.equal(ran.attempts.length, 2);
 });
 
-test('detailed imp roster labels routing presets as auto-route only', async t => {
-  const f = await fixture(t);
-  const imp = roster => roster.roles.find(({ role }) => role === 'imp');
-  const detail = imp(await f.call('hud_roster', { detail: true }));
-  assert.equal(detail.routing.hard.preset, 'astra');
-  assert.match(detail.routing_hint, /Auto-route chooses .* do not pass .* hud_create/);
-  assert.ok(!detail.accepts_options.includes('preset'));
-  const compact = imp(await f.call('hud_roster'));
-  assert.equal(compact.routing, undefined);
-  assert.equal(compact.routing_hint, undefined);
-  assert.equal((await create(f, 'Synthetic task.', { preset: detail.routing.hard.preset })).code, 'invalid_arguments');
+test('ticket queues honor a named preset without running Imp even or auto placement', { timeout: 20_000 }, async t => {
+  for (const impPlacement of ['even', 'auto']) await t.test(impPlacement, async t => {
+    const f = await setupWorkflowProject(t, { count: 0 });
+    const api = await fakeDecisionServer(t, body => answer(body, 'hard', 'tab'));
+    configureFakeDecision(f, api.baseUrl);
+    role(f, routing);
+    settings(f, { impPlacement, impEvenPool: ['deep'] });
+    const added = await f.call('hud_tickets', { op: 'add', feature: 'sample', tickets: [
+      { title: 'Synthetic work', blocked_by: [], what: 'Implement a synthetic change.', acceptance: ['Checked'], preset: 'deep' },
+    ] });
+    assert.equal(added.ok, true, JSON.stringify(added));
+    assert.equal(f.ticketRecord(1).preset, 'deep');
+    const updated = await f.call('hud_tickets', { op: 'update', ticket: 'sample/01', preset: 'small' });
+    assert.equal(updated.ok, true, JSON.stringify(updated));
+    const launch = await f.call('hud_tickets', { op: 'run', feature: 'sample', max_parallel: 1 });
+    assert.ok(launch.flow, JSON.stringify(launch));
+    const [id] = await f.jobs(launch.flow, 1);
+    const job = f.job(id);
+    assert.equal(job.model, 'synthetic/small');
+    assert.equal(job.preset, 'small');
+    assert.equal(job.route.source, 'caller');
+    assert.equal(job.route.placement, undefined);
+    assert.equal(fs.existsSync(join(f.home, 'even-imp.json')), false);
+    assert.equal(api.requests.length, 0);
+  });
 });
 
 test('one-file brief chooses light/headless and cross-module brief chooses hard/tab; inputs are bounded metadata', async t => {

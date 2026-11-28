@@ -519,7 +519,7 @@ test('reviewer uses its CLI instructions; sonic refuses interactive overrides; m
   // Routing only: the supervisor's settling is covered in thin-mcp and cli-judge tests.
   const sonic = await f.call('hud_create', { role: 'sonic', on: 'claude', task: 'Task.' });
   assert.equal(sonic.code, 'invalid_arguments');
-  assert.match(sonic.error, /role file and Control.*general/);
+  assert.match(sonic.error, /sonic runs headless on pi only/);
   fs.mkdirSync(join(f.env.HUD_HOME, 'roles'), { recursive: true });
   const run = [{ harness: 'cli', agent: 'claude' }];
   fs.writeFileSync(join(f.env.HUD_HOME, 'roles', 'reviewer.json'), JSON.stringify({ role: 'reviewer', instructions: 'reviewer', can_continue: true, run }));

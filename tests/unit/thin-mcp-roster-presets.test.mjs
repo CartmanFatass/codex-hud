@@ -425,7 +425,7 @@ test('thin roles load a custom role file and dispatch its mapped pi role', { tim
         model: { value: 'synthetic/override', source: join(f.env.HUD_HOME, 'roles', 'writer.json') },
         thinking: { value: 'high', source: join(f.env.HUD_HOME, 'roles', 'writer.json') } }],
       exhausted: [],
-      accepts_options: ['lens', 'mcp', 'tps', 'ui_ext', 'skills', 'split', 'pi_args'],
+      accepts_options: ['on', 'model', 'thinking', 'lens', 'mcp', 'tps', 'ui_ext', 'skills', 'split', 'pi_args'],
       available: true,
       source_file: join(f.env.HUD_HOME, 'roles', 'writer.json'),
       model_source: join(f.env.HUD_HOME, 'roles', 'writer.json'),
@@ -440,7 +440,7 @@ test('thin roles load a custom role file and dispatch its mapped pi role', { tim
   assert.equal(roster.roles.some((r) => r.role === 'architect'), false);
   const oracle = roster.roles.find((r) => r.role === 'oracle');
   assert.equal(oracle.preset, 'fable');
-  assert.deepEqual(oracle.accepts_options, []);
+  assert.deepEqual(oracle.accepts_options, ['on', 'preset', 'model', 'thinking']);
   assert.deepEqual(oracle.presets, [
     { name: 'fable', run: oracle.run },
     { name: 'architect', run: [{ harness: 'pi', pi_role: 'architect', split: false }] },
@@ -546,7 +546,7 @@ test('general uses a named preset for one job and falls back within it without e
   assert.equal(fs.readFileSync(file, 'utf8'), original);
 });
 
-test('roster and create use the active imp preset without advertising caller placement options', async (t) => {
+test('roster and create use the active imp preset and advertise named presets', async (t) => {
   const f = await fixture(t);
   const roles = join(f.env.HUD_HOME, 'roles'), file = join(roles, 'imp.json');
   const run = [{ harness: 'pi', model: 'synthetic/file' }];
@@ -565,7 +565,7 @@ test('roster and create use the active imp preset without advertising caller pla
   assert.equal(selected.run[0].model, 'synthetic/named');
   assert.equal(selected.runs_on.model, 'synthetic/named');
   assert.equal(selected.presets.some((p) => p.name === 'hydrogen'), false);
-  assert.deepEqual(selected.accepts_options, ['lens', 'mcp', 'tps', 'ui_ext', 'skills', 'split', 'pi_args']);
+  assert.deepEqual(selected.accepts_options, ['on', 'preset', 'model', 'thinking', 'lens', 'mcp', 'tps', 'ui_ext', 'skills', 'split', 'pi_args']);
   const create = async (key) => {
     const job = await f.call('hud_create', { role: 'imp', request_key: key, task: 'Synthetic task.' });
     return JSON.parse(fs.readFileSync(join(job.task_dir, 'job.json'), 'utf8'));
@@ -575,11 +575,43 @@ test('roster and create use the active imp preset without advertising caller pla
   assert.equal(fs.readFileSync(file, 'utf8'), start);
 });
 
-test('hud_create rejects unknown, conflicting and malformed preset arguments before dispatch', async (t) => {
+test('imp, oracle and reviewer can run and retry a named preset without changing the active preset', async (t) => {
   const f = await fixture(t);
-  const args = { role: 'general', request_key: 'invalid-preset', task: 'Synthetic task.' };
+  const pi = model => ({ harness: 'pi', model: `synthetic/${model}` });
+  markExhausted(f.env.HUD_HOME, 'pi:synthetic/exhausted', 'rate limit');
+  fs.mkdirSync(join(f.env.HUD_HOME, 'roles'), { recursive: true });
+  for (const [role, instructions] of [['imp', 'implementer'], ['oracle', 'architect'], ['reviewer', 'reviewer']]) {
+    const file = join(f.env.HUD_HOME, 'roles', `${role}.json`);
+    const original = JSON.stringify({ role, instructions, can_continue: true, run: [pi('file-run')], active_preset: 'daily', presets: [
+      { name: 'daily', run: [pi('active')] },
+      { name: 'alternate', run: [pi('exhausted'), pi('available'), pi('later')] },
+    ] });
+    writeFixtureFile(file, original);
+    const args = { role, task: 'Synthetic task.' };
+    const active = await f.call('hud_create', args);
+    assert.equal(active.used_place, 'pi (synthetic/active)');
+    const selected = await f.call('hud_create', { ...args, preset: 'alternate' });
+    assert.equal(selected.used_place, 'pi (synthetic/available)');
+    const receipt = JSON.parse(fs.readFileSync(join(selected.task_dir, 'job.json'), 'utf8'));
+    const detail = await f.call('hud_read', { job: selected.job, detail: true });
+    for (const { route, preset } of [receipt, detail]) {
+      assert.equal(route.source, 'caller');
+      assert.equal(route.preset, 'alternate');
+      assert.equal(preset, 'alternate');
+    }
+    writeFixtureFile(join(selected.task_dir, 'STATUS.json'), JSON.stringify({ state: 'failed' }));
+    const retry = await f.call('hud_create', { retry_of: selected.job });
+    assert.equal(retry.used_place, 'pi (synthetic/available)');
+    assert.equal(retry.route.preset, 'alternate');
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+  }
+});
+
+test('hud_create lists the role’s presets and rejects conflicting or malformed preset arguments', async (t) => {
+  const f = await fixture(t);
+  const args = { role: 'imp', request_key: 'invalid-preset', task: 'Synthetic task.' };
   assert.deepEqual(withoutHint(await f.call('hud_create', { ...args, preset: 'missing' })), {
-    ok: false, code: 'invalid_arguments', error: 'unknown preset: missing',
+    ok: false, code: 'invalid_arguments', error: 'Unknown preset "missing" for role imp. Presets: default, hydrogen, astra',
   });
   assert.deepEqual(await f.call('hud_create', { ...args, preset: 'default', on: 'pi' }), {
     ok: false, code: 'invalid_arguments', error: 'preset and on are mutually exclusive',
@@ -644,7 +676,7 @@ test('cli kind table holds launch facts and the registry accepts only a valid cl
   assert.equal(role.model, 'grok-4.7');
   assert.equal(role.thinking, 'high');
   assert.equal(role.can_continue, true);
-  assert.deepEqual(role.accepts_options, []);
+  assert.deepEqual(role.accepts_options, ['on', 'model', 'thinking']);
   assert.equal(Object.hasOwn(role, 'pi_role_file'), false);
   const imp = roster.find((entry) => entry.role === 'imp');
   assert.deepEqual(imp.run.map((place) => place.harness), ['pi']);

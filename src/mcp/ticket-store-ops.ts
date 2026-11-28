@@ -24,7 +24,7 @@ function object(value: unknown, field: string): Record<string, unknown> {
 function choice<T extends string>(choices: readonly T[], value: unknown, field: string) {
   return choices.find(option => option === value) ?? invalid(field);
 }
-const specFields = ['title', 'what', 'live_try', 'approved_removals', 'kind', 'role', 'main_review', 'acceptance', 'comment'];
+const specFields = ['title', 'what', 'live_try', 'approved_removals', 'kind', 'role', 'preset', 'main_review', 'acceptance', 'comment'];
 const editFields = ['status', 'tick', 'blocked_by', 'repairs', 'owner_try', 'objective', 'repo', ...specFields];
 const has = (args: Record<string, unknown>, fields: string[]) => fields.some(field => args[field] !== undefined);
 
@@ -128,6 +128,8 @@ export async function editTickets(cwd: string, args: Record<string, unknown>, ho
     }
     if (input.kind !== undefined) ticket.kind = choice(TICKET_KINDS, input.kind, 'kind');
     if (input.role !== undefined) ticket.role = choice(TICKET_ROLES, input.role, 'role');
+    if (input.preset === null) delete ticket.preset;
+    else if (input.preset !== undefined) ticket.preset = text(input.preset, 'preset');
     if (input.repo !== undefined) ticket.repo = repoFieldValue(input.repo);
     if (input.main_review !== undefined) ticket.main_review = flag(input.main_review, 'main_review');
     if (input.owner_try !== undefined) ticket.owner_try = flag(input.owner_try, 'owner_try');

@@ -1,0 +1,343 @@
+{
+  "version": 1,
+  "feature": "record-store",
+  "tickets": [
+    {
+      "number": 1,
+      "title": "Objective document v1: codec, readers and hud_objective writes on a typed project",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "In a temporary HUD home with a synthetic registered project that has no legacy files: `hud_objective` project, set (twice identical, then with `confirm: [\"next\"]`), request with `waits_on`, resolve. Read `.hud/objectives.json` after each call and run `hud tickets commit`; the file matches the schema, the identical set changes nothing, and the commit contains only that file.",
+      "approved_removals": [],
+      "blocked_by": [],
+      "objective": "records",
+      "what": "Design: `docs/design/record-store/README.md` §1-§3 (read all of it first). Serves docs/spec.md §2.2 Project (one project-owned record of intent; record each fact once) and §2.3 (receipts).\n\nBuild the foundation every other slice uses:\n- One strict v1 codec (types, key order, 64 KiB bound, validation list in §1) and one bounded reader that returns typed, legacy, absent or invalid as distinct results. Keep the narrow `Objective` / `ObjectiveLink {id,title}` projections existing callers use.\n- `hud_objective` `project`, `set`, `request`, `resolve` write `.hud/objectives.json` when the project is typed or has no legacy material: `waits_on`, `work_waits`, `declared_at` / per-field `written_at`, `confirm`, monotone request IDs with the bootstrap rule, unchanged v1 receipt shapes and failure contract (§2).\n- Write path per §3: main root, `tickets -> objective` locks, atomic publish, new digest key `@objectives-json` in `ticket-writes.json`, refusal on an unowned dirty/staged/deleted/hidden/ignored path, sweep by the existing `hud tickets commit` and land amend.\n- A project that still has `.hud/objectives.md` or STATE waiting bullets and no JSON keeps today's reads; a write that would change those legacy records answers with one clear `migrate first` error naming `hud objectives migrate` (built in record-store/05). Invalid or future-version JSON never falls back to the legacy board.\n\nOut of scope: display changes, the request list in collectors (03), derived facts and stale marks (04), ticket hooks and land checks (02), the migrator (05), removing any Markdown parser (07), docs/spec.md. MyHUD's own project is not migrated by this ticket: its real files are untouched and keep working through the legacy path.\n\nSize budget: about 300-450 changed source lines plus tests (round trips, bad bytes, ignored/staged/hand-edited path, compound edits, counter bootstrap, receipt failure after publish). If the legacy fence or the write protection cannot be done inside that, stop and report. Update the `hud_objective` tool description and docs/reference.md for the new arguments. No self-review.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A typed synthetic project round-trips every `hud_objective` operation through `.hud/objectives.json` with the schema, key order and 64 KiB bound of the design; an identical `set` writes nothing",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "`written_at` changes only when that field's text changes or is named in `confirm`; a request, a link edit or another field's edit leaves it alone",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Request IDs continue from the highest ID in receipts, legacy STATE and the document, and are never reused after resolve",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "Invalid, oversize, symlinked or future-version JSON is reported as invalid, is never overwritten and never falls back to legacy data",
+          "done": false
+        },
+        {
+          "id": 5,
+          "text": "A hand-edited or staged Objective file is refused with the remedy; a HUD-written one is committed by `hud tickets commit` and by a land's sweep, and nothing else is swept",
+          "done": false
+        },
+        {
+          "id": 6,
+          "text": "A legacy project still reads as before, and writes that would change its legacy records return the `migrate first` error without touching any file",
+          "done": false
+        },
+        {
+          "id": 7,
+          "text": "Receipts keep their v1 shape and priority; the reference and tool help describe `waits_on` and `confirm`",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T21:37:55.309Z",
+      "updated_at": "2026-11-28T21:37:55.309Z"
+    },
+    {
+      "number": 2,
+      "title": "Ticket hooks and land treat the typed Objective document correctly",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "record-store/01",
+        "land-lock/03"
+      ],
+      "objective": "records",
+      "what": "Design: `docs/design/record-store/README.md` §2 (one mutation implementation), §3 (commits, hand edits and land) and the Tickets/execution and Job stamping consumer lists in §4. This is the only record-store slice that edits `src/mcp/land-runner.ts`; build on the shape land-lock/02-03 landed.\n\n- `hud_tickets add` and ticket archive moves maintain an Objective's `features` through the typed link planner from the latest locked bytes: all-or-none validation, the existing unlinked warning, archive overflow planning, commit and rollback as one unit, cross-tracker behaviour unchanged. A typed link patch preserves requests, the counter and every other field and does not stamp `next` or `result`.\n- Land: add the exact `.hud/objectives.json` path to the metadata paths. Extend the protected-path checks (diff, history including touch-then-revert, trains) so a worker diff that touches the Objective document is refused like one touching ticket files. The incoming-Objective blob special case stays only for the legacy Markdown path; isolate it in one helper so record-store/07 can delete it without revisiting publish.\n- Unattended, ticket queue and schedule code that reads Objective IDs or states, stamps them, or watches the file name uses the typed reader and watches both file names during the bridge. Job creation keeps stamping `{id, title}` once; no restamp or backfill.\n\nOut of scope: display, request projection (03), derived facts (04), migration (05), removing legacy branches (07), any change to lock scope or gate rules beyond the paths named here.\n\nSize budget: about 120-220 changed source lines plus tests. Stop and report if land-lock/03's lock table would have to change. No self-review.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "On a typed project, `hud_tickets add` with `objective` and an archive move update `features` in `.hud/objectives.json` atomically with the ticket write, or change nothing when validation fails",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "A request opened while a land is gating survives the land's archive and amend; no field other than `features` changes",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "A worker commit that edits, or edits and reverts, `.hud/objectives.json` is refused by the land with the existing protected-path message",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "A base move that changes only `.hud/objectives.json` replays without a second gate",
+          "done": false
+        },
+        {
+          "id": 5,
+          "text": "Unattended selection, queue stamps and schedule validation work on a typed project and still on a legacy one; a job created from a ticket carries the Objective id and title, and a later rename does not rewrite stored jobs",
+          "done": false
+        },
+        {
+          "id": 6,
+          "text": "The legacy incoming-Objective check lives in one helper used only for the Markdown path",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T21:37:55.309Z",
+      "updated_at": "2026-11-28T21:37:55.309Z"
+    },
+    {
+      "number": 3,
+      "title": "One owner-request list from the typed record on every surface",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "In a temporary HUD home with two synthetic typed projects, open three requests (one `work_waits`, one with `waits_on` naming an open ticket, one undated). Home, Project, the one-line band, the sidebar count and `hud board` show the same requests in the same order; mark the named ticket done and the dependent request disappears everywhere with no write to the record.",
+      "approved_removals": [],
+      "blocked_by": [
+        "record-store/01"
+      ],
+      "objective": "records",
+      "what": "Design: `docs/design/record-store/README.md` §4 (one projection; Requests; Cost; consumer lists \"Requests and portfolio\" and \"Ambient\"). Serves docs/spec.md §2.2 Home (attention means someone has asked this owner to do something; Home, Project, band and badge show the same requests).\n\nThe project collector projects owner requests once per collection tick from the typed document (or from legacy STATE bullets for a project not yet migrated) and every surface consumes that projection: Home, pinned Project requests and full text, overviews and badges, `hud watch` band and the Claude mod band, the sidebar count, `hud board`. Rules from §4: hide only when `waits_on` is non-empty and every ref is known settled; `work_waits` alone drives rank and blocking; the stated order; navigation keyed by `(root, id)`; `o` opens the actual source file; freshness follows the request ID, not its prose. A project with stance or requests but no Objectives still shows STATE Now/Next as handoff notes. Invalid source shows a diagnostic, never a zero count.\n\nUpdate the shipped calling instructions that tell main how to open and resolve requests (`packages/hud-mcp/hud-convention.md`, `integrations/claude-mod/hooks/short-convention.ts`, docs/reference.md): typed `waits_on` instead of a text suffix.\n\nOut of scope: Objective progress, landing and stale marks (04), ticket hooks and land (02), migration (05), removing the STATE waiting parser (07), any new request kind or ranking input.\n\nSize budget: about 150-250 changed source lines plus tests comparing legacy and typed fixtures (archive alias, undated multi-line bullet, unknown dependency, atomic rename of the file, no fresh ping for an unchanged ID). ARCHITECTURE §8 holds: no I/O in paint, bounded reads, exact-column frames, EN/ZH. No self-review.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Typed and legacy fixtures with the same requests produce the same rows, order and counts on Home, Project, band, sidebar and the static board",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "A request with settled `waits_on` is hidden on every surface without a write or receipt; an unknown or missing ref keeps it visible",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "A project with only a stance or only requests still shows STATE Now/Next handoff notes",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "An invalid or unreadable record shows a diagnostic and no invented zero owner count",
+          "done": false
+        },
+        {
+          "id": 5,
+          "text": "Replacing the file atomically updates the band and sidebar, and an unchanged request ID raises no fresh notice",
+          "done": false
+        },
+        {
+          "id": 6,
+          "text": "Paint paths do no filesystem work for requests (existing no-I/O-in-paint tests extended)",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T21:37:55.309Z",
+      "updated_at": "2026-11-28T21:37:55.309Z"
+    },
+    {
+      "number": 4,
+      "title": "Observed Objective facts and the per-field stale mark on Home, Project and the board",
+      "status": "ready-for-agent",
+      "role": "frontend-imp",
+      "owner_try": false,
+      "live_try": "In a temporary HUD home with a synthetic typed project: an Objective whose `next` was written before a linked ticket's landing shows the check cue on Home and on its Project row, and the mark beside `next` in the detail with the landing's ref and time; `hud_objective set` with `confirm: [\"next\"]` clears it. An Objective with no linked features shows no fraction and no mark. `hud board` lists the same facts.",
+      "approved_removals": [],
+      "blocked_by": [
+        "record-store/01",
+        "record-store/03"
+      ],
+      "objective": "records",
+      "what": "Design: `docs/design/record-store/README.md` §4 (the four-row facts table, \"Where the mark shows\", Cost, consumer list \"Objective UI\") and §8. Serves docs/spec.md §2.2 Project (record each fact once; a fraction only with a named denominator; file update time is not result time) and §4 (never invent a zero or clean state).\n\nBuild one shared aggregate `factsByObjective[id]` in the project collector, derived after the ticket rollup: linked progress, latest observed landing, last observed activity with its source, and the per-field stale state (possibly stale / unknown / no mark / not applicable) exactly as the table defines them. Replace the parallel reconstructions in `render/home-view`, `project-objectives`, `objective-detail` and `work-view` with it, and add an escaped static Objectives section to the board export.\n\nDisplay: a small text cue (\"check next\" / \"check result\", EN and ZH) on the affected Home goal or result row and on the Project Objective row; in the detail, the mark beside the specific field with the latest observed ref and time and the source of last activity. Meaningful without colour; rows keep their exact width and drop optional fields before cutting. The mark never enters \"Needs you\", owner counts, ordering or any execution decision, and an unknown comparison is never shown as current.\n\nOut of scope: request projection (03), any write-back or automatic edit of an Objective, elapsed-time thresholds, a design sample (this is a cue inside existing rows; if it cannot fit the existing rows at 40 columns, stop and report with the frames instead of redesigning the page).\n\nSize budget: about 220-350 changed source lines plus tests: newer, identical, unknown and partial cases; dated versus confirmed result; ticketless Objective; archived and partial landing fixtures; narrow EN/ZH and no-colour frames; an unchanged refresh re-reads neither the record nor ticket bodies. No self-review.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A field written before a later linked landing shows the cue and mark on Home, Project row, detail and board; equal timestamps and complete coverage with nothing newer show none",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Missing dates or partial coverage show unknown wording, never a current or verified state; an undated imported field with a landing says to compare with the landing",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Progress uses only declared feature slugs, shows no fraction without a denominator and no complete aggregate when a linked feature is missing; a feature linked to two Objectives is not summed",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "`confirm` on the field removes its mark; a landing, request or link edit never refreshes a field's date",
+          "done": false
+        },
+        {
+          "id": 5,
+          "text": "The mark changes no owner count, request list, ordering or queue decision",
+          "done": false
+        },
+        {
+          "id": 6,
+          "text": "Frames stay exact-width at 40, 56 and 80 columns in EN and ZH and read correctly without colour; paint does no filesystem work",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T21:37:55.309Z",
+      "updated_at": "2026-11-28T21:37:55.309Z"
+    },
+    {
+      "number": 5,
+      "title": "hud objectives migrate: lossless preview and apply for one project",
+      "status": "ready-for-agent",
+      "main_review": true,
+      "owner_try": false,
+      "live_try": "On a copy of a registered project in a temporary HUD home: `hud objectives migrate --cwd DIR` prints the plan and changes nothing; with a comment line added inside the Waiting section it refuses naming the line; after removing it, `--apply` writes the JSON, removes the Objective file and the Waiting section, and makes one commit touching only those paths; a second `--apply` reports nothing to do.",
+      "approved_removals": [],
+      "blocked_by": [
+        "record-store/01"
+      ],
+      "objective": "records",
+      "what": "Design: `docs/design/record-store/README.md` §5 steps 1-4 and the Markdown mapping in §1. Serves docs/spec.md §4 (guard against irreversible data loss) and the owner's condition for this feature: lossless, or it refuses.\n\nBuild `hud objectives migrate --cwd DIR` (preview) and `--apply` for one registered project, using the record-store/01 codec and publisher:\n- Preflight over the whole `.hud/objectives.md` and both STATE candidates; every non-format byte in a region that will be deleted is accounted for or the command refuses with path, line and remedy (the refusal list in §5 step 3). Explanatory prose or decision notes inside a Waiting section are never imported as requests and never dropped.\n- Deterministic IDs for plain bullets after reserving existing and receipt IDs; dates keep their original precision; `written_at` only from an exact matching result receipt; no migration-time or mtime substitutes and no synthetic receipts.\n- Verification before publish: decoded round trip, old versus new projection (rank, dependencies, notes), and byte identity of everything outside the removed span.\n- Apply per step 4: clean tracked inputs required, checkout lease -> tickets -> objective, re-check HEAD and source bytes, publish and verify JSON, then remove the old file and the exact Waiting span, one commit with only those paths, pre-write bytes kept for rollback if the commit fails. Idempotent on a migrated project; mixed or partly applied inputs are refused with a diagnostic.\n\nOut of scope: running it on any real project (main does that, one project at a time, after the owner's sign-off), bulk or automatic migration, removing runtime parsers (07), toktrack.\n\nSize budget: about 220-350 changed source lines in its own importer and CLI files, plus tests for every refusal, no loss on refusal, Git failure, partial and repeated apply, and no mutation on preview. Main reviews the diff before it lands (it deletes owner-written content). No self-review.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Preview changes no file, index entry or receipt and prints every Objective, request, assigned ID and the exact spans to be removed",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Each refusal in the design's list has a test and leaves every file byte-identical",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "After apply the typed projection equals the legacy projection (requests, order, dependencies, goals, links), and every byte of STATE.md outside the Waiting section is unchanged",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "Apply makes one commit containing only the JSON, the removed Objective file and STATE.md; unrelated staged or dirty files are untouched",
+          "done": false
+        },
+        {
+          "id": 5,
+          "text": "A Git failure before HEAD moves restores the pre-write files; a repeated apply is a no-op; mixed inputs are refused",
+          "done": false
+        },
+        {
+          "id": 6,
+          "text": "No synthetic receipts and no invented dates: fields without an exact receipt match stay undated",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T21:37:55.309Z",
+      "updated_at": "2026-11-28T21:37:55.309Z"
+    },
+    {
+      "number": 6,
+      "title": "toktrack reads Objectives from .hud/objectives.json",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "Run toktrack's project status against two fixture roots, one with `.hud/objectives.json` and one with only `.hud/objectives.md`: both list the same goals, states, next and result text; the typed root's result date comes from the receipt, not from the file's mtime.",
+      "approved_removals": [],
+      "blocked_by": [
+        "record-store/01"
+      ],
+      "objective": "records",
+      "what": "Target repository: `~/projects/toktrack` (separate project; no shared code with HUD). Design: `~/projects/MyHUD/docs/design/record-store/README.md` §1 (schema) and the toktrack item in §4. HUD moves a project's Objectives from `.hud/objectives.md` to a typed `.hud/objectives.json`; toktrack must read the new file before HUD migrates any project. Check the schema against the codec record-store/01 landed in MyHUD (`src/collectors/objectives.ts` or the file its report names) before writing the types.\n\nIn `src/services/hud_models/project_status.rs`: add toktrack's own serde types for the v1 projection it needs (`stance`, `objectives[].{id, state, next.text, result.text}`); ignore requests and unknown future fields only as far as the version allows (an unknown `version` is invalid). Read the whole regular file up to 64 KiB and reject overflow, symlinks and invalid UTF-8 instead of parsing a truncated head. JSON first; the Markdown reader only when the JSON file is absent; STATE Now for a project with no goals, as today. Keep the ordering of open goals and the join of a result to its receipt and digest. Never use the JSON file's mtime as a result time. Update the source captions in `src/tui/widgets/project_context.rs` and `assets/web/pages/projects.js` so they name the file actually read.\n\nOut of scope: a requests page, any write to a HUD project, shared crates or generated types, removing the Markdown reader (that follows HUD's cutover).\n\nSize budget: about 70-130 changed lines of Rust and JavaScript plus tests in the existing Rust test module (typed, legacy, mixed registrations, no Objectives, invalid, oversize, symlink, matching receipt, undated result). No self-review.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A project with `.hud/objectives.json` shows the same goals, states, next and result text as the equivalent Markdown fixture",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "JSON is preferred; Markdown is read only when the JSON is absent; invalid or oversize JSON is reported as unreadable and does not fall back",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "A result's date comes from its matching receipt; an undated result shows no date; the file mtime is never used",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "Captions in the TUI and web page name the source that was read",
+          "done": false
+        },
+        {
+          "id": 5,
+          "text": "toktrack's test suite passes with the new fixtures",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T21:38:07.786Z",
+      "updated_at": "2026-11-28T21:38:07.786Z"
+    },
+    {
+      "number": 7,
+      "title": "Cutover: fixtures to JSON and runtime Markdown parsing of Objectives and waiting bullets removed",
+      "status": "needs-info",
+      "owner_try": false,
+      "live_try": "After main has migrated every registered project: Home, Project, band, sidebar and board show the same requests and goals as before the cutover on a typed project, and a project that still carries `.hud/objectives.md` shows the `migrate first` diagnostic instead of stale data.",
+      "approved_removals": [],
+      "blocked_by": [
+        "record-store/02",
+        "record-store/03",
+        "record-store/04",
+        "record-store/05",
+        "record-store/06"
+      ],
+      "objective": "records",
+      "what": "Design: `docs/design/record-store/README.md` §5 step 5 (exit gate) and §6. Held at needs-info until (a) the owner has approved the removals below and the spec sentences in §6, and (b) main has previewed and applied `hud objectives migrate` on each of the owner's registered projects one at a time and recorded Go for each, with the toktrack reader (record-store/06) released. The worker never runs the migrator on a real project.\n\nRemovals needing the owner's approval before this ticket becomes ready: the hand-editable `.hud/objectives.md` (replaced by `.hud/objectives.json`, edited through `hud_objective`); the `## Waiting for the owner` section of STATE.md as the place owner requests live (a bullet written there by hand is no longer picked up; HUD shows a diagnostic pointing at the typed operation).\n\nBuild: delete the runtime Markdown parsing of Objectives and waiting bullets, the legacy writer branches and the legacy incoming-Objective land helper from record-store/02; keep the one-shot importer and the `migrate first` diagnostic for a later registration that still has legacy files; keep STATE Now/Next and the legacy try-ledger parsers (different purpose). Convert ordinary test fixtures to JSON and keep Markdown fixtures only for the importer, handoff notes and the explicit bridge error cases. Bring docs/reference.md (and its translation), ARCHITECTURE and docs/delegation.md into line. docs/spec.md and the decisions log are edited by main with the owner, not here.\n\nSize budget: mostly deletions and fixture changes, about 80-160 changed source lines. If a caller still needs the legacy reader at runtime, stop and report it rather than keeping a quiet fallback. No self-review.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "No runtime code path parses `.hud/objectives.md` or the STATE waiting section; only the importer does",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "A project with legacy files and no JSON shows the `migrate first` diagnostic on every surface and is never shown as empty",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "No open request is hidden by the change: typed projects show the same request IDs before and after on the cutover fixtures",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "Ordinary fixtures are JSON; remaining Markdown fixtures are listed in the report with their reason",
+          "done": false
+        },
+        {
+          "id": 5,
+          "text": "The gate passes and the reference, ARCHITECTURE and delegation documents describe only the typed record",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T21:38:21.277Z",
+      "updated_at": "2026-11-28T21:38:21.277Z"
+    }
+  ]
+}
