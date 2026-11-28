@@ -50,7 +50,7 @@
       "number": 2,
       "title": "Repairs run as imp on the repair preset; legacy single-model roles map to presets",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "owner_try": false,
       "live_try": "After landing, main moves ~/.hud/roles frontier-imp, prototyper, innovator into presets (backup first) and checks hud_roster",
       "approved_removals": [],
@@ -63,22 +63,29 @@
         {
           "id": 1,
           "text": "Test: a repair ticket assigned to imp runs on preset `frontier` with route.source repair-route; with the preset missing it falls back to imp placement with route.fallback",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Test: a stored ticket with role `frontier-imp`/`prototyper`/`innovator` dispatches as imp/imp/oracle on frontier/neon/carbon; new tickets cannot use those role names",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "docs/reference.md updated; the land gate passes",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-28T23:04:49.020Z",
+        "job": "jefaa81111b65f2cf",
+        "flow": "fefaa81111b65f2cf-2",
+        "replay_base": "9460a3f92eb1a6e115f2dd92b8fcb1d8d7145a64",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T20:55:06.930Z",
-      "updated_at": "2026-11-28T20:55:06.930Z"
+      "updated_at": "2026-11-28T23:04:49.020Z"
     },
     {
       "number": 3,

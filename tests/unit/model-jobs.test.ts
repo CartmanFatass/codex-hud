@@ -44,7 +44,7 @@ test('Models keeps execution controls and ignores legacy display-model settings'
       assert.equal(key in stored, false);
     assert.deepEqual(
       SETTING_ROWS.filter((r) => r.group === 'Models').map((r) => r.key),
-      ['decisionApi', 'decisionCallsPerHour', 'quietJobDecision', 'sonicAutoThinking', 'autoPrewalk', 'poolPick', 'advisorShadow', 'impPlacement', 'impEvenPool', 'sonicPlacement', 'sonicEvenPool']
+      ['decisionApi', 'decisionCallsPerHour', 'quietJobDecision', 'sonicAutoThinking', 'autoPrewalk', 'poolPick', 'advisorShadow', 'impPlacement', 'impEvenPool', 'repairPreset', 'sonicPlacement', 'sonicEvenPool']
     );
     const text = stripAnsi(
       renderSettingsPage(
@@ -71,7 +71,7 @@ test('Models keeps execution controls and ignores legacy display-model settings'
       next = handleSettingsInput(next, { type: 'key', key }, renderSettingsPage(next, 80, 40)).state;
     assert.equal(next.draft.impPlacement, 'even');
     assert.deepEqual(next.draft.impEvenPool, ['deep']);
-    for (const key of ['down', 'right', 'down', 'enter', 'right', 'enter'])
+    for (const key of ['down', 'down', 'right', 'down', 'enter', 'right', 'enter'])
       next = handleSettingsInput(next, { type: 'key', key }, renderSettingsPage(next, 80, 40)).state;
     assert.equal(next.draft.sonicPlacement, 'even');
     assert.deepEqual(next.draft.sonicEvenPool, ['deepseek', 'haiku']);
