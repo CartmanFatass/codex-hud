@@ -409,12 +409,13 @@ Call `hud_land({ job })` on a successfully settled managed worktree (`idle_grace
 HUD uses the job's own main checkout, not the caller's. Configure `land` in that checkout's `.hud/project.json`, for example:
 
 ```json
-{"land":{"base":"main","gate":["npm test"],"after":["npm run build"],"push":true,"wrapper":"tools/env.sh","timeout_s":900}}
+{"land":{"base":"main","gate":["npm test"],"after":["npm run build"],"push":true,"wrapper":"tools/env.sh","timeout_s":900,"neutral":["docs/decisions.md","docs/notes/"]}}
 ```
 
 HUD queues behind the `main-checkout` lease and runs the gate in a fresh detached checkout.
 If the job is already based on the current tip, HUD tests the job's exact commit; otherwise it cherry-picks only commits not reachable from the base.
 Commands are shell strings; the optional wrapper is an executable relative to the main checkout, passed `sh -c <command>` in the target checkout.
+The optional `land.neutral` list (default empty) adds paths that cannot affect the project's gate. List up to 64 exact repository-relative files or directory prefixes ending in `/` (including descendants). Use forward slashes; absolute paths, empty paths or components, `.` or `..` components, and control characters are invalid. Matches are literal; there are no globs or negations. HUD reads the list at land start and rejects invalid configuration before running the gate.
 Each `gate` and `after` command, including an immediate rerun, has its own `timeout_s` deadline (default 900 seconds).
 At the deadline HUD kills the command's process group, records `timeout` with up to 40 lines of failure output, and releases the lease without dispatching a repair.
 A red gate command, including one reporting a Node.js per-test timeout, gets one immediate rerun there.
@@ -443,8 +444,8 @@ Excerpts are kept with their flow receipt and swept if it is removed.
 
 Worker diffs that modify `.hud/tickets/**` are rejected during prepare and train boarding.
 HUD fast-forwards the checked-out base only when touched code paths are clean and either the base tip is unchanged or every new base commit touches only unrelated paths; in the latter case it cherry-picks the tested commits onto the new base tip in a fresh detached checkout (refusing on any overlap or conflict) and notes the replay in the notice.
-HUD reuses the green gate only if the candidate tree matches the tested tree or differs only in plain ticket (`.hud/tickets/*.json`, legacy `.scratch/*/issues/*.md`), `.hud/objectives.md`, or `STATE.md` metadata (including `docs/handoff/STATE.md`).
-Otherwise it reruns the gate on the exact candidate before fast-forward.
+HUD always runs the first gate. After replay, it reuses the green gate only if the candidate tree matches the tested tree or differs only on `land.neutral` paths or built-in metadata paths (ticket `.hud/tickets/*.json` and legacy `.scratch/*/issues/*.md`, `.hud/objectives.md`, `STATE.md`, and `docs/handoff/STATE.md`).
+Only plain, non-executable regular-file changes qualify; symlinks, executable files, and other modes still require a re-gate. If any difference does not qualify, HUD reruns the gate on the exact candidate before fast-forward.
 Right after fast-forward in main (holding `main-checkout` then the `tickets` lock), HUD reads the newest main-checkout JSON ticket file for each landed job's local `ticket` (`feature/NN`), records the landing and updates the checklist and status. Unmigrated legacy Markdown is read-only. HUD amends the landed commit with `git commit --amend --no-edit --only` over only the HUD-written ticket files whose current bytes match `$HUD_HOME/projects/<hash>/ticket-writes.json` (never sweeping owner hand edits or unrelated staged changes).
 Land ticks acceptance items unless an unchecked item is named in the worker report's `Not done` section or a lead `Todo:` recorded before land. Name an item by its full acceptance text or its stable ID (for example, `item 1`). A run-wide lead todo should also name the ticket (for example, `feature/01: leave item 1 unticked`).
 Land sets `ready-for-human` when `owner_try` is true, otherwise `ready-for-agent` if any items remain unchecked, or `done` if none remain. The land notice and `hud_read` on the flow list the items left unticked by ID and text.

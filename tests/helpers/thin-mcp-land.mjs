@@ -64,7 +64,7 @@ export async function repair(f, flow, index, signalOrLimit = 20000) {
   }, signalOrLimit, 'land repair did not reach its worker');
   return f.flowState(flow).repairs[index].job;
 }
-export async function checkout(t, gate, { after = ['test "$WRAPPED" = yes && pwd > after-ran'], timeout_s, mcpEntry, probe, crossProject = false, inHerdr = true, autoPrewalk = false } = {}) {
+export async function checkout(t, gate, { after = ['test "$WRAPPED" = yes && pwd > after-ran'], timeout_s, neutral, mcpEntry, probe, crossProject = false, inHerdr = true, autoPrewalk = false } = {}) {
   const f = await fixture(t, { mcpEntry, probe, inHerdr, autoPrewalk });
   const home = f.env.HUD_HOME, main = crossProject ? join(f.root, 'project') : f.root;
   const root = join(`${main}-wt`, 'sample-000123'), branch = 'wt/sample-000123';
@@ -75,7 +75,7 @@ export async function checkout(t, gate, { after = ['test "$WRAPPED" = yes && pwd
   git(main, 'config', 'user.name', 'Synthetic'); git(main, 'config', 'user.email', 'sample@example.invalid');
   fs.mkdirSync(join(main, '.hud'));
   fs.writeFileSync(join(main, '.hud/project.json'), JSON.stringify({ worktree: { disposable: ['dist/**'] },
-    land: { base: 'base', gate, after, push: true, wrapper: 'wrap', timeout_s } }));
+    land: { base: 'base', gate, after, push: true, wrapper: 'wrap', timeout_s, neutral } }));
   fs.writeFileSync(join(main, 'wrap'), '#!/bin/sh\nunset NODE_TEST_CONTEXT\nexport WRAPPED=yes\nexec "$@"\n', { mode: 0o700 });
   fs.writeFileSync(join(home, 'projects.json'), JSON.stringify({ version: 1, projects: [{ root: main }] }));
   fs.writeFileSync(join(main, '.gitignore'), 'dist/\n');

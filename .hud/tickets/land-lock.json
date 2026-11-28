@@ -48,7 +48,7 @@
     {
       "number": 2,
       "title": "Projects declare gate-neutral paths so a docs commit during a land does not re-run the gate",
-      "status": "ready-for-agent",
+      "status": "done",
       "owner_try": false,
       "live_try": "none",
       "approved_removals": [],
@@ -61,37 +61,44 @@
         {
           "id": 1,
           "text": "A land whose base moves during the gate by a commit touching only `land.neutral` paths publishes after replay without running the gate again",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "The same base move touching one path outside the list still re-runs the gate",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "A neutral path changed with a non-regular mode (symlink or executable bit) still re-runs the gate",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "An invalid `land.neutral` entry refuses the land before the first gate command",
-          "done": false
+          "done": true
         },
         {
           "id": 5,
           "text": "MyHUD's `.hud/project.json` carries a `land.neutral` list, and the report names the check done for each path and each candidate left out",
-          "done": false
+          "done": true
         },
         {
           "id": 6,
           "text": "docs/reference.md documents the option",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-28T22:33:39.154Z",
+        "job": "j80e8fa74426e8bc6",
+        "flow": "f80e8fa74426e8bc6",
+        "replay_base": "c8e68b5286cf88602793329275b481b485592537",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T21:22:46.461Z",
-      "updated_at": "2026-11-28T21:22:46.461Z"
+      "updated_at": "2026-11-28T22:33:39.154Z"
     },
     {
       "number": 3,

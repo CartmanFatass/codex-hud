@@ -106,10 +106,12 @@ const isMetadataPath = (path: string) =>
   path === '.hud/objectives.md' ||
   /^\.hud\/tickets\/[a-z0-9-]+\.json$/.test(path) ||
   /^\.scratch\/[a-z0-9-]+\/issues\/\d+-[^/]+\.md$/.test(path);
-async function metadataOnly(cwd: string, from: string, to: string) {
-  // Raw NUL-delimited records pair modes with paths. Only plain metadata files are exempt.
+async function gateNeutralOnly(cwd: string, from: string, to: string, neutral: string[] = []) {
+  // Raw NUL-delimited records pair modes with paths. Only plain files are exempt.
   const changes = fields(await git(cwd, ['diff', '--raw', '-z', '--no-renames', '--no-ext-diff', '--ignore-submodules=none', from, to, '--']));
-  return changes.every((field, i) => i % 2 === 0 ? /^:(100644|000000) (100644|000000) /.test(field) : isMetadataPath(field));
+  return changes.every((field, i) => i % 2 === 0
+    ? /^:(100644|000000) (100644|000000) /.test(field)
+    : isMetadataPath(field) || neutral.some(path => path.endsWith('/') ? field.startsWith(path) : field === path));
 }
 function pathsOverlap(a: string[], b: string[]) {
   const exact = new Set(a), dirs = new Set<string>();
@@ -402,7 +404,7 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
       await protectTickets(target, landed);
       const published = await tree(landed);
       for (const row of members) row.published_tree = published;
-      const regate = published !== f.tested_tree && !await metadataOnly(main, f.tested_tree!, published);
+      const regate = published !== f.tested_tree && !await gateNeutralOnly(main, f.tested_tree!, published, c.neutral);
       if (regate) {
         // Disjoint paths can still interact. Gate the exact candidate.
         await gate(landed, published);

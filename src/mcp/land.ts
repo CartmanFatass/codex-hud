@@ -1,6 +1,6 @@
 /** Main-session entry points. Only read executable configuration from the registered main checkout. */
 import * as fs from 'node:fs';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { parseWorktreeList, worktreeGit as git } from '../collectors/worktrees.js';
 import { registeredProject } from '../roles/projects.js';
 import { cachedReportSignature } from '../roles/report-meta.js';
@@ -27,6 +27,14 @@ export function validLandConfig(home: string, root: string): LandConfig {
   if (c.wrapper !== undefined && (typeof c.wrapper !== 'string' || !c.wrapper.trim())) invalid('wrapper', 'a non-empty string');
   if (c.timeout_s !== undefined && (!Number.isFinite(c.timeout_s) || c.timeout_s < 0.001 || c.timeout_s * 1000 > 2 ** 31 - 1))
     invalid('timeout_s', 'a number in seconds from 0.001 through 2147483.647');
+  if (c.neutral !== undefined) {
+    if (!Array.isArray(c.neutral) || c.neutral.length > 64) invalid('neutral', 'an array of at most 64 paths');
+    for (const [i, path] of c.neutral.entries()) {
+      if (typeof path !== 'string' || win32.isAbsolute(path) || path.includes('\\') || /\p{Cc}/u.test(path) ||
+          path.replace(/\/$/, '').split('/').some(part => !part || part === '.' || part === '..'))
+        invalid(`neutral[${i}]`, 'a repository-relative file path or directory prefix ending in /, using forward slashes and no empty, . or .. components or control characters');
+    }
+  }
   return c;
 }
 export async function startLand(

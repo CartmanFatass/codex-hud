@@ -353,8 +353,43 @@ test('a main commit on unrelated paths including STATE.md during the gate replay
   assert.equal(f.git(f.main, 'worktree', 'list', '--porcelain').split('worktree ').length, 2);
 });
 
+for (const executable of [false, true]) test(`land ${executable ? 're-gates an executable' : 'does not re-gate plain'} neutral path changes`, async t => {
+  const neutral = ['docs/note.md', 'docs/handoff/'];
+  const f = await checkout(t, ['echo run >> "$HOME/gate-count"; while test ! -f "$HOME/release"; do sleep .05; done'], { neutral });
+  const count = join(f.env.HOME, 'gate-count');
+  const { flow } = await f.call('hud_land', { job });
+  await until(() => fs.existsSync(count), t.signal);
+  fs.mkdirSync(join(f.main, 'docs/handoff/nested'), { recursive: true });
+  fs.writeFileSync(join(f.main, 'docs/note.md'), 'Example note\n', { mode: executable ? 0o755 : 0o644 });
+  fs.writeFileSync(join(f.main, 'docs/handoff/nested/log.md'), 'Example handoff\n');
+  f.git(f.main, 'add', 'docs');
+  f.git(f.main, 'commit', '-qm', 'add notes during gate');
+  const movedBase = f.git(f.main, 'rev-parse', 'HEAD');
+  fs.writeFileSync(join(f.env.HOME, 'release'), 'go');
+  await until(() => ['failed', 'completed'].includes(f.flowState(flow).state), 15000);
+  const done = f.flowState(flow);
+  assert.equal(done.state, 'completed', JSON.stringify(done));
+  assert.equal(done.replayed_onto, movedBase);
+  assert.equal(done.tested_tree === done.published_tree, executable);
+  assert.equal(fs.readFileSync(count, 'utf8'), executable ? 'run\nrun\n' : 'run\n');
+  assert.equal(f.git(f.remote, 'rev-parse', 'base'), done.landed_sha);
+});
+
+test('land refuses invalid neutral paths before the first gate command', async t => {
+  const f = await checkout(t, ['touch "$HOME/gate-ran"']);
+  const file = join(f.main, '.hud/project.json'), config = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const neutral of [null, Array(65).fill('note.md'), [123], ['/note.md'], ['C:/note.md'], ['docs/../note.md'], [''], ['docs/bad\nname.md']]) {
+    config.land.neutral = neutral;
+    fs.writeFileSync(file, JSON.stringify(config));
+    const { result } = await f.rpc('tools/call', { name: 'hud_land', arguments: { job } });
+    assert.equal(result.isError, true, JSON.stringify(neutral));
+    assert.match(result.content[0].text, /Invalid or missing project land config: land\.neutral(?:\[0\])? must be/);
+    assert.equal(fs.existsSync(join(f.env.HOME, 'gate-ran')), false);
+  }
+});
+
 for (const green of [true, false]) test(`land re-gates disjoint code changes and ${green ? 'pushes the gated candidate' : 'stops when they break the gate'}`, async t => {
-  const f = await checkout(t, ['git rev-parse HEAD >> "$HOME/gate-heads"; while test ! -f "$HOME/release"; do sleep .05; done; test "$(tail -1 tracked)" = "$(cat contract)"']);
+  const f = await checkout(t, ['git rev-parse HEAD >> "$HOME/gate-heads"; while test ! -f "$HOME/release"; do sleep .05; done; test "$(tail -1 tracked)" = "$(cat contract)"'], { neutral: ['note.md'] });
   // The source's change to tracked depends on a contract in a different file.
   const receipt = join(jobDir(f), 'job.json');
   fs.writeFileSync(receipt, JSON.stringify({ ...JSON.parse(fs.readFileSync(receipt)), ticket: 'feature/01' }));
@@ -364,6 +399,8 @@ for (const green of [true, false]) test(`land re-gates disjoint code changes and
   const { flow } = await f.call('hud_land', { job });
   await until(() => fs.existsSync(join(f.env.HOME, 'gate-heads')), t.signal);
   fs.writeFileSync(join(f.main, 'contract'), green ? 'second\n\n' : 'incompatible\n');
+  fs.writeFileSync(join(f.main, 'note.md'), 'A note alongside the contract change\n');
+  f.git(f.main, 'add', 'note.md');
   f.git(f.main, 'commit', '-qam', 'change contract on base');
   const movedBase = f.git(f.main, 'rev-parse', 'HEAD');
   fs.writeFileSync(join(f.env.HOME, 'release'), 'go');

@@ -18,7 +18,7 @@ export const SPEC_CHANGE_REFUSAL = 'Unattended landing would change docs/spec.md
 export const TICKET_DIFF_REFUSAL = 'Worker diff must not modify .hud/tickets/**';
 export const LAND_APPROVAL_CHANGED = 'Source commit or report changed after approval';
 export interface LandApproval { head: string; report_sig: string; job: string }
-export interface LandConfig { base: string; gate: string[]; after: string[]; push: boolean; wrapper?: string; timeout_s?: number }
+export interface LandConfig { base: string; gate: string[]; after: string[]; push: boolean; wrapper?: string; timeout_s?: number; neutral?: string[] }
 export interface LandTiming { step: string; ms: number; ok: boolean; rerun?: true; skipped?: true; train?: string }
 export interface LandRerun {
   step: string; tests: string[]; cases?: LandEvidenceCase[]; output_path?: string; rerun_output_path?: string; rerun_ok?: boolean;

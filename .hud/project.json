@@ -42,6 +42,13 @@
   "land": {
     "base": "universal-hud",
     "wrapper": "tmp/env.sh",
+    "neutral": [
+      "docs/spec.md",
+      "docs/decisions-log.md",
+      "docs/delegation.md",
+      "docs/handoff/",
+      "docs/reviews/"
+    ],
     "gate": [
       "npm run build",
       "npm run build:test",
