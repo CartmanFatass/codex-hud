@@ -63,7 +63,7 @@
     {
       "number": 2,
       "title": "Ticket hooks and land treat the typed Objective document correctly",
-      "status": "ready-for-agent",
+      "status": "done",
       "owner_try": false,
       "live_try": "none",
       "approved_removals": [],
@@ -77,37 +77,44 @@
         {
           "id": 1,
           "text": "On a typed project, `hud_tickets add` with `objective` and an archive move update `features` in `.hud/objectives.json` atomically with the ticket write, or change nothing when validation fails",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "A request opened while a land is gating survives the land's archive and amend; no field other than `features` changes",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "A worker commit that edits, or edits and reverts, `.hud/objectives.json` is refused by the land with the existing protected-path message",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "A base move that changes only `.hud/objectives.json` replays without a second gate",
-          "done": false
+          "done": true
         },
         {
           "id": 5,
           "text": "Unattended selection, queue stamps and schedule validation work on a typed project and still on a legacy one; a job created from a ticket carries the Objective id and title, and a later rename does not rewrite stored jobs",
-          "done": false
+          "done": true
         },
         {
           "id": 6,
           "text": "The legacy incoming-Objective check lives in one helper used only for the Markdown path",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T00:10:26.535Z",
+        "job": "jfb6a2f882b5feedd",
+        "flow": "ffb6a2f882b5feedd",
+        "replay_base": "5de94e5b81a06e8dc73abe6fe691e74481f2916b",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T21:37:55.309Z",
-      "updated_at": "2026-11-28T21:37:55.309Z"
+      "updated_at": "2026-11-29T00:10:26.535Z"
     },
     {
       "number": 3,

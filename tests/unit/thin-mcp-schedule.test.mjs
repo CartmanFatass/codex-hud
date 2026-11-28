@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { encodeObjectiveDoc } from '../../dist/collectors/objectives.js';
 import { fixture } from '../helpers/thin-mcp-harness.mjs';
 
 const now = '2024-02-06T02:00:00.000Z'; // Still February 5 in Los Angeles.
@@ -56,7 +57,7 @@ test('hud_schedule writes private day and month dates and lists open items in lo
   assert.equal(fs.existsSync(join(f.home, 'events')), false);
 });
 
-test('hud_schedule refuses invalid dates, text and project or Objective links at add', async (t) => {
+for (const typed of [false, true]) test(`hud_schedule validates dates, text and project or Objective links (typed=${typed})`, async (t) => {
   const f = await scheduleFixture(t), project = fs.realpathSync(f.root);
   const add = { date: '2024-02-29', text: 'Review sample' };
   const invalid = (fields, message) => f.refused('add', { ...add, ...fields }, 'invalid_arguments', message);
@@ -68,7 +69,9 @@ test('hud_schedule refuses invalid dates, text and project or Objective links at
   const projects = join(f.home, 'projects.json');
   fs.writeFileSync(projects, JSON.stringify({ version: 1, projects: [{ root: project }] }));
   fs.mkdirSync(join(project, '.hud'));
-  fs.writeFileSync(join(project, '.hud', 'objectives.md'), '## review: Review the sample\n**State:** active\n');
+  if (typed) fs.writeFileSync(join(project, '.hud', 'objectives.json'), encodeObjectiveDoc({ version: 1, last_request_no: 0, requests: [],
+    objectives: [{ id: 'review', title: 'Review the sample', state: 'active', features: [], evidence: [] }] }));
+  else fs.writeFileSync(join(project, '.hud', 'objectives.md'), '## review: Review the sample\n**State:** active\n');
   await invalid({ project, objective: 'missing' }, /unknown Objective/);
   assert.equal(fs.existsSync(f.path), false);
   const { item } = await f.call('add', { ...add, project, objective: 'review' });

@@ -143,7 +143,7 @@ async function planLanding(
   gates: number,
   at: string,
   git: GitRunner,
-  opts?: { objectiveFile?: ObjectiveFileInput | (() => ObjectiveFileInput); allowArchive?: boolean },
+  opts?: { incomingLegacyObjective?: () => ObjectiveFileInput; allowArchive?: boolean },
 ) {
   const writes = readTicketWrites(home, main);
   const docs = new Map<string, TicketFeatureDoc>();
@@ -189,17 +189,17 @@ export async function checkLandingRecords(
   gates: number,
   filters: string[],
   at: string,
-  opts?: { locked?: boolean; objectiveFile?: ObjectiveFileInput | (() => ObjectiveFileInput); sweep?: false },
-): Promise<{ archived: boolean; objectiveEdited: boolean }> {
+  opts?: { locked?: boolean; incomingLegacyObjective?: () => ObjectiveFileInput; sweep?: false },
+): Promise<{ archived: boolean; legacyObjectiveEdited: boolean }> {
   const realMain = fs.realpathSync(mainRoot);
   const git: GitRunner = (args) => worktreeGit(realMain, [...filters, ...args]);
   const run = async () => {
     const plan = await planLanding(realMain, home, entries, replayBase, gates, at, git, {
-      objectiveFile: opts?.objectiveFile,
+      incomingLegacyObjective: opts?.incomingLegacyObjective,
       allowArchive: opts?.sweep !== false,
     });
     if (plan.archived.length) await checkArchiveFiles(realMain, home, plan.files, git, handEditError);
-    return { archived: plan.moved.size > 0, objectiveEdited: plan.objectiveEdited };
+    return { archived: plan.moved.size > 0, legacyObjectiveEdited: plan.legacyObjectiveEdited };
   };
   return opts?.locked ? run() : withTicketStoreLock(realMain, () => withObjectiveLock(realMain, run));
 }

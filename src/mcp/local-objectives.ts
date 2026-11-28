@@ -2,14 +2,14 @@ import * as fs from 'node:fs';
 import { join } from 'node:path';
 import {
   OBJECTIVE_SLUG, OBJECTIVE_STATES, PROJECT_PRIORITIES, PROJECT_STANCES, REQUEST_ID, encodeObjectiveDoc, inspectObjectives, objectiveFields,
-  objectiveJsonPath, objectivePath, readObjectiveFile, readObjectiveSource, resultDigest, resultExcerpt, splitObjectiveList, validEvidence,
+  objectiveJsonPath, objectivePath, readObjectiveSource, resultDigest, resultExcerpt, splitObjectiveList, validEvidence,
   validFeature, type ObjectiveDocV1, type OwnerRequestV1,
 } from '../collectors/objectives.js';
 import { STATE_BYTES } from '../collectors/state-ledger.js';
 import { withAbstractLock } from '../utils/abstract-lock.js';
 import { readDirSafe } from '../utils/atomic-fs.js';
 import { localProjectRoots, registeredProject } from '../roles/projects.js';
-import { canonicalTicketRef, prepareObjectiveJsonWrite, withTicketStoreLock } from '../tickets/store.js';
+import { canonicalTicketRef, OBJECTIVE_JSON_WRITE_KEY, OBJECTIVE_WRITE_KEY, prepareObjectiveJsonWrite, withTicketStoreLock, type TicketWrite } from '../tickets/store.js';
 
 function invalid(field: string): never { throw new Error(`invalid_arguments: ${field}`); }
 function choice<T extends string>(args: Record<string, unknown>, field: string, choices: readonly T[]): T | undefined {
@@ -227,25 +227,37 @@ export const withObjectiveLock = <T>(root: string, fn: () => T | Promise<T>) => 
 
 export type ObjectiveFileInput = { text: string; mode?: number } | null;
 
-/** Plan all ticket links using the same Features editor as `set`. Caller holds the objective lock. */
+/** Read once for archive ownership and link planning. Caller holds the objective lock. */
+export function readFeatureLinkSource(root: string, incoming?: () => ObjectiveFileInput) {
+  const source = readObjectiveSource(root);
+  if (source.kind === 'invalid') throw new Error(source.diagnostic);
+  if (source.kind === 'typed') return { ...source, objectives: source.doc.objectives };
+  if (!incoming && source.kind === 'legacy' && source.diagnostic) throw new Error(source.diagnostic);
+  const file = incoming ? incoming() : source.kind === 'legacy' ? { text: source.markdown, mode: source.mode } : undefined;
+  const text = file?.text ?? '';
+  return { kind: 'legacy' as const, text, mode: file?.mode, objectives: inspectObjectives(text).record.objectives };
+}
+
+/** Mechanical links change only `features`, without stamping or issuing receipts. */
 export function planFeatureLinks(
-  root: string,
+  source: ReturnType<typeof readFeatureLinkSource>,
   links: ReadonlyMap<string, ReadonlySet<string>>,
   archives: ReadonlyMap<string, ReadonlySet<string>>,
-  objectiveFile?: ObjectiveFileInput,
-) {
-  if (!links.size && !archives.size) return;
-  const file = objectiveFile === undefined ? readObjectiveFile(objectivePath(root)) : objectiveFile ?? undefined;
-  const original = file?.text ?? '';
-  const { objectives } = inspectObjectives(original).record;
-  let updated = original;
-  for (const id of links.keys()) if (!objectives.some(item => item.id === id)) invalid('unknown objective');
-  for (const { id, features } of objectives) {
+): TicketWrite | undefined {
+  for (const id of links.keys()) if (!source.objectives.some(item => item.id === id)) invalid(`unknown objective: ${id}`);
+  let changed = false, markdown = source.kind === 'legacy' ? source.text : '';
+  for (const row of source.objectives) {
+    const { id, features } = row;
     const all = new Set([...features, ...(links.get(id) ?? [])]);
     for (const [archive, owners] of archives) if (owners.has(id)) all.add(archive);
-    if (all.size !== new Set(features).size) updated = planEdit(updated, { op: 'set', id, features: [...all] }).updated;
+    if (all.size === new Set(features).size) continue;
+    changed = true;
+    if (source.kind === 'typed') row.features = [...all];
+    else markdown = planEdit(markdown, { op: 'set', id, features: [...all] }).updated;
   }
-  if (updated !== original) return { bytes: updated, mode: file?.mode };
+  if (source.kind === 'typed') {
+    if (changed) return { key: OBJECTIVE_JSON_WRITE_KEY, bytes: encodeObjectiveDoc(source.doc), mode: source.mode };
+  } else if (markdown !== source.text) return { key: OBJECTIVE_WRITE_KEY, bytes: markdown, mode: source.mode };
 }
 
 export function editObjectives(cwd: string, home: string, args: Record<string, unknown>, by: RequestCaller = {}) {

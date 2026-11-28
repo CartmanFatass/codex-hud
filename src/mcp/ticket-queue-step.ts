@@ -1921,7 +1921,7 @@ export async function driveTicketQueue(id: string) {
         { dir: join(q.root, '.hud', 'tickets'), filter: (file: string | null) => !file || file.endsWith('.json') },
         ...(q.unattended ? [
           { dir: join(q.root, '.scratch'), recursive: true },
-          { dir: join(q.root, '.hud'), filter: (file: string | null) => !file || file === 'objectives.md' || file === 'tickets' },
+          { dir: join(q.root, '.hud'), filter: (file: string | null) => !file || file === 'objectives.json' || file === 'objectives.md' || file === 'tickets' },
         ] : []),
         ...(q.queued ?? []).flatMap(item => item.blockers.map(ref => ({ dir: join(q.root, '.scratch', ref.split('/')[0].toLowerCase(), 'issues') }))),
         ...(blockerHandbackItem(q) && !q.unattended ? [{ dir: join(q.root, '.scratch', q.feature, 'issues') }] : []),

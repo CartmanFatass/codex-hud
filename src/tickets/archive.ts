@@ -1,6 +1,5 @@
-import { inspectObjectives, readObjectives } from '../collectors/objectives.js';
 import { worktreeGit } from '../collectors/worktrees.js';
-import { planFeatureLinks, withObjectiveLock, type ObjectiveFileInput } from '../mcp/local-objectives.js';
+import { planFeatureLinks, readFeatureLinkSource, withObjectiveLock, type ObjectiveFileInput } from '../mcp/local-objectives.js';
 import { neutralizeFilters } from '../utils/git-safety.js';
 import { commitArchiveFiles, withMainCheckoutLease } from './commit.js';
 import {
@@ -15,13 +14,13 @@ function fits(doc: TicketFeatureDoc): boolean {
   catch (error) { if (error instanceof TicketFeatureFull) return false; throw error; }
 }
 
-/** Plan before publishing anything, including indirect ref rewrites and the Features line. */
+/** Plan before publishing anything, including indirect ref rewrites and Objective links. */
 export function planTicketEdit(
   root: string,
   home: string,
   edited: readonly TicketFeatureDoc[],
   links: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
-  options?: { objectiveFile?: ObjectiveFileInput | (() => ObjectiveFileInput); allowArchive?: boolean },
+  options?: { incomingLegacyObjective?: () => ObjectiveFileInput; allowArchive?: boolean },
 ) {
   let docs = new Map(edited.map(doc => [doc.feature, validateTicketFeature(doc)]));
   const changed = new Set(docs.keys());
@@ -30,16 +29,7 @@ export function planTicketEdit(
   const archived = [...overfull];
   const moved = new Map<string, string>();
   const archives = new Map<string, Set<string>>();
-  let objectiveLoaded = false;
-  let resolvedObjectiveFile: ObjectiveFileInput | undefined;
-  const objectiveFile = options?.objectiveFile;
-  const getObjectiveFile = () => {
-    if (!objectiveLoaded) {
-      objectiveLoaded = true;
-      resolvedObjectiveFile = typeof objectiveFile === 'function' ? objectiveFile() : objectiveFile;
-    }
-    return resolvedObjectiveFile;
-  };
+  const source = links.size || overfull.size ? readFeatureLinkSource(root, options?.incomingLegacyObjective) : undefined;
   if (overfull.size) {
     const legacy = new Set<string>();
     for (const slug of ticketFeatureSlugs(root)) if (!docs.has(slug)) {
@@ -52,10 +42,7 @@ export function planTicketEdit(
       [...state].flatMap(([key, doc]) =>
         legacy.has(key) ? [] : [{ slug: key, mirror: !!doc.mirror, value: doc.tickets.some(t => t.number === number) ? key : undefined }],
       );
-    const loadedObjective = getObjectiveFile();
-    const objectives = (loadedObjective === undefined
-      ? readObjectives(root)
-      : loadedObjective ? inspectObjectives(loadedObjective.text).record : undefined)?.objectives ?? [];
+    const objectives = source!.objectives;
     for (const feature of overfull) {
       const source = docs.get(feature)!;
       if (source.mirror) throw new TicketFeatureFull(feature);
@@ -128,10 +115,10 @@ export function planTicketEdit(
     const doc = docs.get(key)!;
     return { key, bytes: serializeTicketFeature(doc), mirror: !!doc.mirror };
   });
-  const objective = links.size || archives.size ? planFeatureLinks(root, links, archives, getObjectiveFile()) : undefined;
-  if (objective) files.push({ key: OBJECTIVE_WRITE_KEY, ...objective });
+  const objective = source && planFeatureLinks(source, links, archives);
+  if (objective) files.push(objective);
   const publish = archives.size ? () => { throw new Error('Archive moves must commit immediately'); } : prepareTicketWrites(root, home, files);
-  return { files, moved, archived, publish, objectiveEdited: Boolean(objective && archives.size) };
+  return { files, moved, archived, publish, legacyObjectiveEdited: objective?.key === OBJECTIVE_WRITE_KEY && archives.size > 0 };
 }
 
 /** Single-phase non-archiving write; caller holds the tickets lock. */

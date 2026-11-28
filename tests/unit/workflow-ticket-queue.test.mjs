@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { isProcAlive, procStat, readBootId, readProcEnviron } from '../../dist/utils/proc.js';
 import { HomePortfolioCollector } from '../../dist/collectors/home-portfolio.js';
+import { encodeObjectiveDoc } from '../../dist/collectors/objectives.js';
 import { ProjectCollector } from '../../dist/collectors/project-board.js';
 import { readMachineWork } from '../../dist/collectors/work-summary-snapshot.js';
 import { reportSignature } from '../../dist/roles/cli-turn.js';
@@ -506,6 +507,30 @@ for (const mode of ['bound', 'paneless']) {
     assert.equal((await f.end(flow)).state, 'completed');
   });
 }
+
+test('unattended admits a typed Objective on activation and stamps the ticket job once', { timeout: 30_000 }, async t => {
+  const f = await setupWorkflowProject(t, { objectives: null, tickets: {
+    '01-synthetic.md': goodTicket(1, { objective: 'selected' }),
+  } });
+  const rel = '.hud/objectives.json';
+  fs.writeFileSync(join(f.root, rel), encodeObjectiveDoc({ version: 1, last_request_no: 0, requests: [],
+    objectives: [{ id: 'selected', title: 'Selected', state: 'paused', evidence: [], features: ['sample'] }] }));
+  f.git(f.root, 'add', '--', rel);
+  f.git(f.root, 'commit', '-qm', 'Seed paused Objective');
+
+  const u = unattended(f);
+  f.onCleanup(() => u.cmd('off'));
+  assert.deepEqual(u.cmd('on', '--objective', 'selected').objectives, ['selected']);
+  assert.equal(fs.existsSync(join(f.home, 'unattended-runs.json')), false);
+  await f.call('hud_objective', { op: 'set', cwd: f.root, id: 'selected', state: 'active' });
+  const flow = await u.findRun('selected');
+  const id = await u.ticketJob(flow, 'sample/01');
+  const stamp = { id: 'selected', title: 'Selected' };
+  assert.deepEqual(f.job(id).objective, stamp);
+  await f.call('hud_objective', { op: 'set', cwd: f.root, id: 'selected', title: 'Renamed' });
+  assert.equal(readJson(join(f.root, rel)).objectives[0].title, 'Renamed');
+  assert.deepEqual(f.job(id).objective, stamp);
+});
 
 test('unattended Objective run lands tickets in one run (N + 2 sessions), records durable owner-try acceptance, and wakes on fs watch for next run', { timeout: 60_000 }, async t => {
   const f = await setupWorkflowProject(t, {

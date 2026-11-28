@@ -100,10 +100,12 @@ function command(cwd: string, bin: string, argv: string[], tracked?: { deadlineM
   });
 }
 const fields = (out: string) => out.split('\0').filter(Boolean);
+const objectiveJson = '.hud/objectives.json';
+const protectedRecordPaths = ['.hud/tickets', objectiveJson];
 const isMetadataPath = (path: string) =>
   path === 'STATE.md' ||
   path === 'docs/handoff/STATE.md' ||
-  path === '.hud/objectives.md' ||
+  path === '.hud/objectives.md' || path === objectiveJson ||
   /^\.hud\/tickets\/[a-z0-9-]+\.json$/.test(path) ||
   /^\.scratch\/[a-z0-9-]+\/issues\/\d+-[^/]+\.md$/.test(path);
 async function gateNeutralOnly(cwd: string, from: string, to: string, neutral: string[] = []) {
@@ -123,6 +125,25 @@ function pathsOverlap(a: string[], b: string[]) {
   }
   return false;
 }
+/** Bridge only: archive planning may need the Markdown version about to reach main. */
+async function incomingLegacyObjective(main: string, commit: string, paths: string[]) {
+  if (!paths.includes('.hud/objectives.md')) return;
+  const refuse = () => {
+    throw new Error('Cannot archive tickets while the same land changes .hud/objectives.md; land the Objective edit separately');
+  };
+  const entry = await git(main, ['ls-tree', '-z', commit, '--', '.hud/objectives.md']);
+  const load = async (): Promise<() => ObjectiveFileInput> => {
+    if (!entry) return () => null;
+    const match = /^(100644|100755) blob ([0-9a-f]+)\t\.hud\/objectives\.md\0$/.exec(entry);
+    if (!match) return refuse;
+    const size = Number((await git(main, ['cat-file', '-s', match[2]])).trim());
+    if (!Number.isFinite(size) || size > STATE_BYTES) return () => { throw new Error('Objective record exceeds 64 KiB'); };
+    const text = (await git(main, ['cat-file', 'blob', match[2]])).replace(/^\uFEFF/, '');
+    return () => ({ text });
+  };
+  return { incomingLegacyObjective: await load(), check: (legacyEdited: boolean) => { if (legacyEdited) refuse(); } };
+}
+
 export async function executeLand(home: string, own: LandFlow, cleanup: string[]) {
   const { wt, config: c } = own, main = wt.main_root;
   const scratch = (id: string) => join(dirname(wt.root), `land-${id}`);
@@ -305,12 +326,12 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
     if (f.protected_spec && await git(main, ['diff', '--name-only', '--no-renames', base, tip, '--', 'docs/spec.md']))
       throw Error(SPEC_CHANGE_REFUSAL);
   };
-  const touchesTickets = async (base: string, tip: string) => {
-    if (await git(main, ['diff', '--name-only', '--no-renames', '-z', base, tip, '--', '.hud/tickets'])) return true;
-    return Boolean(await git(main, ['log', '--format=', '--name-only', '--no-renames', '-m', '--first-parent', '-z', `${base}..${tip}`, '--', '.hud/tickets']));
+  const touchesProtectedRecords = async (base: string, tip: string) => {
+    if (await git(main, ['diff', '--name-only', '--no-renames', '-z', base, tip, '--', ...protectedRecordPaths])) return true;
+    return Boolean(await git(main, ['log', '--format=', '--name-only', '--no-renames', '-m', '--first-parent', '-z', `${base}..${tip}`, '--', ...protectedRecordPaths]));
   };
-  const protectTickets = async (base: string, tip: string) => {
-    if (await touchesTickets(base, tip)) throw Error(TICKET_DIFF_REFUSAL);
+  const protectRecords = async (base: string, tip: string) => {
+    if (await touchesProtectedRecords(base, tip)) throw Error(TICKET_DIFF_REFUSAL);
   };
   async function prepare() {
     f.state = 'running'; step('prepare');
@@ -324,7 +345,10 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
       const filters = await neutralizeFilters(git, tracker);
       await checkLandingRecords(tracker, home, entries, f.base_sha, c.gate.length, filters, new Date().toISOString());
     }
-    const ff = (await git(main, ['merge-base', f.base_sha, f.source_sha])).trim() === f.base_sha;
+    const fork = (await git(main, ['merge-base', f.base_sha, f.source_sha])).trim();
+    // Refuse worker record edits even when the corresponding cherry-pick would conflict.
+    await protectRecords(fork, f.source_sha);
+    const ff = fork === f.base_sha;
     const picks = await picksFor(f.base_sha, f.source_sha);
     if (!picks.length) throw Error('Source has no commits to land');
     if (fs.lstatSync(integration, { throwIfNoEntry: false })) throw Error('Integration destination already exists');
@@ -339,7 +363,7 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
     }
     const tested = await head(integration);
     await protectSpec(f.base_sha, tested);
-    await protectTickets(f.base_sha, tested);
+    await protectRecords(f.base_sha, tested);
     await gate(tested, await tree(tested));
     return who;
   }
@@ -428,7 +452,7 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
         landedPaths = await touched(target, landed);
       }
       await protectSpec(target, landed);
-      await protectTickets(target, landed);
+      await protectRecords(target, landed);
       const published = await tree(landed);
       for (const row of members) row.published_tree = published;
       const regate = published !== f.tested_tree && !await gateNeutralOnly(main, f.tested_tree!, published, c.neutral);
@@ -451,25 +475,7 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
     const trackerFilters = new Map([[mainRoot, filters]]);
     for (const [tracker] of groups) if (tracker !== mainRoot) trackerFilters.set(tracker, await neutralizeFilters(git, tracker));
     const at = new Date().toISOString();
-    const readIncomingObjective = async (commit: string): Promise<() => ObjectiveFileInput> => {
-      const entry = await git(main, ['ls-tree', '-z', commit, '--', '.hud/objectives.md']);
-      if (!entry) return () => null;
-      const match = /^(\d+) blob ([0-9a-f]+)\t\.hud\/objectives\.md\0$/.exec(entry);
-      if (!match || (match[1] !== '100644' && match[1] !== '100755')) {
-        return () => {
-          throw new Error('Cannot archive tickets while the same land changes .hud/objectives.md; land the Objective edit separately');
-        };
-      }
-      const size = Number((await git(main, ['cat-file', '-s', match[2]])).trim());
-      if (!Number.isFinite(size) || size > STATE_BYTES) {
-        return () => { throw new Error('Objective record exceeds 64 KiB'); };
-      }
-      const text = (await git(main, ['cat-file', 'blob', match[2]])).replace(/^\uFEFF/, '');
-      return () => ({ text });
-    };
-    const incomingObjectives = landedPaths.includes('.hud/objectives.md')
-      ? await readIncomingObjective(landed)
-      : undefined;
+    const legacy = await incomingLegacyObjective(main, landed, landedPaths);
     // Opposite-direction lands may need the same locks, even though their checkout leases differ.
     const roots = [...groups.keys()].sort();
     const locks = [withTicketStoreLock, withObjectiveLock].flatMap(lock => roots.map(root => (run: () => Promise<void>) => lock(root, run)));
@@ -478,7 +484,7 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
     await withRecordLocks(async () => {
       for (const [tracker, entries] of groups) {
         const records = tracker === mainRoot ? entries : entries.map(entry => ({ ...entry, commit: trainTips?.get(entry.row) ?? landed }));
-        const { objectiveEdited } = await checkLandingRecords(
+        const { legacyObjectiveEdited } = await checkLandingRecords(
           tracker,
           home,
           records,
@@ -486,11 +492,9 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
           c.gate.length,
           trackerFilters.get(tracker)!,
           at,
-          { locked: true, ...(tracker === mainRoot && incomingObjectives ? { objectiveFile: incomingObjectives } : {}), ...(tracker !== mainRoot ? { sweep: false as const } : {}) },
+          { locked: true, ...(tracker === mainRoot ? { incomingLegacyObjective: legacy?.incomingLegacyObjective } : { sweep: false as const }) },
         );
-        if (objectiveEdited && tracker === mainRoot && landedPaths.includes('.hud/objectives.md')) {
-          throw new Error('Cannot archive tickets while the same land changes .hud/objectives.md; land the Objective edit separately');
-        }
+        if (tracker === mainRoot) legacy?.check(legacyObjectiveEdited);
       }
       // The judged head or report can change while waiting for the ticket locks.
       const fenced = members.filter(row => row.approval);
@@ -670,7 +674,7 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
           continue;
         }
         const afterPick = await head(integration);
-        if (await touchesTickets(beforePick, afterPick)) {
+        if (await touchesProtectedRecords(beforePick, afterPick)) {
           await git(integration, ['reset', '--hard', beforePick]);
           continue;
         }

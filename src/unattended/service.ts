@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import { basename, join } from 'node:path';
-import { readObjectives } from '../collectors/objectives.js';
+import { objectiveJsonPath, objectivePath, readObjectives } from '../collectors/objectives.js';
 import { getHudHome } from '../hud-home.js';
 import { readFlakesConfig, runningListAdmission } from '../mcp/flake-admission.js';
 import { listPendingFlakeFlows, retryPendingFlakeCollections } from '../mcp/land-flakes.js';
@@ -60,7 +60,8 @@ function computeFlakeInputStamp(home: string, root: string, feature: string, pen
 function computeInputStamp(home: string, control: UnattendedControl, runIds: readonly string[], liveJobIds: readonly string[]): string {
   const parts: string[] = [
     JSON.stringify(control),
-    statStamp(join(control.root, '.hud', 'objectives.md')),
+    statStamp(objectiveJsonPath(control.root)),
+    statStamp(objectivePath(control.root)),
     statStamp(indexPath(home)),
     statStamp(join(home, 'jobs')),
   ];
@@ -242,7 +243,7 @@ function watchTargets(home: string, control: UnattendedControl | undefined): Wat
   if (fs.existsSync(flows)) targets.push({ dir: flows, filter: file => !file || /^[qf][a-f0-9]{16}(?:-\d+)?\.json$/.test(file) });
   if (control?.root) {
     targets.push(
-      { dir: join(control.root, '.hud'), filter: file => !file || file === 'objectives.md' || file === 'project.json' || file === 'tickets' },
+      { dir: join(control.root, '.hud'), filter: file => !file || file === 'objectives.json' || file === 'objectives.md' || file === 'project.json' || file === 'tickets' },
       { dir: join(control.root, '.hud', 'tickets'), filter: file => !file || file.endsWith('.json') },
       { dir: join(control.root, '.scratch'), recursive: true },
     );

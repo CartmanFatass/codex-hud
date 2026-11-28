@@ -3,12 +3,14 @@ import * as fs from 'node:fs';
 import { join, relative } from 'node:path';
 import test from 'node:test';
 import { main as cliMain } from '../../dist/cli/hud.js';
+import { encodeObjectiveDoc, OBJECTIVE_BYTES } from '../../dist/collectors/objectives.js';
 import { scanTicketStore } from '../../dist/collectors/ticket-store.js';
 import { worktreeGit } from '../../dist/collectors/worktrees.js';
 import { collectGateFlakes } from '../../dist/mcp/land-flakes.js';
-import { retryableLand } from '../../dist/mcp/land-state.js';
+import { retryableLand, TICKET_DIFF_REFUSAL } from '../../dist/mcp/land-state.js';
 import { recordUnattendedAcceptance } from '../../dist/mcp/local-tickets.js';
 import { takeLease } from '../../dist/roles/lease.js';
+import { planTicketEdit } from '../../dist/tickets/archive.js';
 import { commitArchiveFiles, commitTicketWrites, sweepTicketWrites } from '../../dist/tickets/commit.js';
 import { MAX_TICKET_BYTES, readJsonTicketFeature, readTicketWrites, serializeTicketFeature, ticketFeaturePath, ticketWritesPath, withTicketStoreLock } from '../../dist/tickets/store.js';
 import { until } from '../helpers/thin-mcp-harness.mjs';
@@ -109,12 +111,19 @@ const record = (number, status, fields = {}) => ({ number, status, title: `Ticke
   owner_try: false, live_try: 'none', what: 'Synthetic slice.', approved_removals: [], blocked_by: [],
   acceptance: [{ id: 1, text: 'Verify the slice.', done: false }], comments: [], created_at: at, updated_at: at, ...fields });
 
-function seedArchiveProject(f, docs) {
+const objectiveDoc = () => ({ version: 1, stance: 'active', priority: 'high', last_request_no: 7, objectives: [
+  { id: 'selected', title: 'Selected', state: 'active', next: { text: 'Try the sample', written_at: at },
+    result: { text: 'Sample built', written_at: at }, evidence: ['docs/spec.md'], features: ['sample'], declared_at: at },
+  { id: 'other', title: 'Other', state: 'paused', evidence: [], features: [] },
+], requests: [{ id: 'r3', text: 'Check the sample', objective: 'selected', work_waits: true, waits_on: ['sample/01'], opened_at: at }] });
+
+function seedArchiveProject(f, docs, typed = false) {
   fs.mkdirSync(join(f.main, '.hud/tickets'), { recursive: true });
-  const objective = join(f.main, '.hud/objectives.md');
-  fs.writeFileSync(objective, '## selected: Selected\n**State:** active\n**Features:** sample\n');
+  const rel = typed ? '.hud/objectives.json' : '.hud/objectives.md';
+  const objective = join(f.main, rel);
+  fs.writeFileSync(objective, typed ? encodeObjectiveDoc(objectiveDoc()) : '## selected: Selected\n**State:** active\n**Features:** sample\n');
   for (const doc of docs) fs.writeFileSync(ticketFeaturePath(f.main, doc.feature), serializeTicketFeature(doc));
-  f.git(f.main, 'add', '.hud/tickets', '.hud/objectives.md');
+  f.git(f.main, 'add', '.hud/tickets', rel);
   f.git(f.main, 'commit', '-qm', 'Seed synthetic tickets');
   return objective;
 }
@@ -124,6 +133,70 @@ function nearCap(feature, tickets, slack = 16) {
   tickets[0].what += 'x'.repeat(MAX_TICKET_BYTES - slack - Buffer.byteLength(serializeTicketFeature(doc)));
   return doc;
 }
+
+test('typed ticket links validate the entire add and archive write set before publishing', { timeout: 25_000 }, async t => {
+  const f = await checkout(t, ['true'], { after: [] });
+  const objective = seedArchiveProject(f, [nearCap('sample', [record(1, 'done'), record(2, 'ready-for-agent')])], true);
+  const rel = relative(f.main, objective), ticket = ticketFeaturePath(f.main, 'linked');
+  const read = path => fs.readFileSync(path, 'utf8');
+  const add = { op: 'add', feature: 'linked', objective: 'selected', tickets: [draft('New linked slice')] };
+  const refuse = async (args, message) => {
+    const { result } = await f.rpc('tools/call', { name: 'hud_tickets', arguments: args });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, message);
+  };
+  const original = read(objective);
+  await refuse({ ...add, tickets: [...add.tickets, draft('Bad slice', { objective: 'unknown' })] }, /unknown objective: unknown/);
+  assert.equal(read(objective), original);
+  assert.equal(fs.existsSync(ticket), false);
+  assert.deepEqual(readTicketWrites(f.home, f.main), {});
+
+  fs.writeFileSync(objective, original.replace('Selected', 'Hand edited title'));
+  await refuse(add, /objectives\.json: .*commit or revert/);
+  assert.equal(fs.existsSync(ticket), false);
+  fs.writeFileSync(objective, original);
+  await f.call('hud_tickets', { ...add, cwd: f.worktree });
+  assert.equal(readJsonTicketFeature(f.main, 'linked').tickets[0].objective, 'selected');
+  const expected = objectiveDoc();
+  expected.objectives[0].features.push('linked');
+  assert.equal(read(objective), encodeObjectiveDoc(expected));
+  assert.deepEqual(Object.keys(readTicketWrites(f.home, f.main)).sort(), ['@objectives-json', 'linked']);
+  assert.deepEqual((await f.call('hud_tickets', { op: 'commit' })).paths, [rel, '.hud/tickets/linked.json']);
+
+  const badHome = join(f.home, 'failed-ledger');
+  const pending = planTicketEdit(f.main, badHome, [{ version: 1, feature: 'probe', tickets: [record(1, 'ready-for-agent')] }],
+    new Map([['selected', new Set(['probe'])]]));
+  fs.mkdirSync(ticketWritesPath(badHome, f.main), { recursive: true }); // Fail ledger publication after writing both files.
+  assert.throws(pending.publish, { code: 'EISDIR' });
+  assert.equal(read(objective), encodeObjectiveDoc(expected));
+  assert.equal(fs.existsSync(ticketFeaturePath(f.main, 'probe')), false);
+
+  const source = ticketFeaturePath(f.main, 'sample'), shard = ticketFeaturePath(f.main, 'sample-done');
+  const sourceBytes = read(source), doc = readJsonTicketFeature(f.main, 'sample');
+  doc.tickets.push(record(3, 'ready-for-agent'));
+  const plan = planTicketEdit(f.main, f.home, [doc]);
+  assert.deepEqual(plan.files.map(({ key }) => key).sort(), ['@objectives-json', 'sample', 'sample-done']);
+  const head = f.git(f.main, 'rev-parse', 'HEAD');
+  await assert.rejects(() => commitArchiveFiles(f.main, f.home, plan.files, args => {
+    if (args.includes('commit')) throw new Error('synthetic git commit failure');
+    return worktreeGit(f.main, args);
+  }, { mode: 'commit' }), /synthetic git commit failure/);
+  assert.equal(read(objective), encodeObjectiveDoc(expected));
+  assert.equal(read(source), sourceBytes);
+  assert.equal(fs.existsSync(shard), false);
+  assert.equal(f.git(f.main, 'status', '--porcelain', '--', rel, '.hud/tickets'), '');
+  assert.equal(f.git(f.main, 'rev-parse', 'HEAD'), head);
+
+  expected.requests[0].text += 'x'.repeat(OBJECTIVE_BYTES - Buffer.byteLength(encodeObjectiveDoc(expected)));
+  const full = encodeObjectiveDoc(expected);
+  fs.writeFileSync(objective, full);
+  f.git(f.main, 'commit', '-qm', 'Full typed document', '--', rel);
+  await refuse({ ...add, feature: 'sample', objective: 'other' }, /Objective record exceeds 64 KiB/);
+  assert.equal(read(objective), full);
+  assert.equal(read(source), sourceBytes);
+  assert.equal(fs.existsSync(shard), false);
+  assert.deepEqual(readTicketWrites(f.home, f.main), {});
+});
 
 test('archive and sweep preserve a staged owner edit even when worktree bytes match the HUD receipt', { timeout: 25_000 }, async t => {
   const f = await checkout(t, ['true'], { after: [] });
@@ -309,24 +382,36 @@ test('an overflowing comment keeps the highest-numbered ticket and leaves protec
   assert.equal((await f.call('hud_tickets', { op: 'add', feature: 'sample', tickets: [draft('Next slice')] })).tickets[0].number, 3);
 });
 
-test('a cap-crossing landing record archives and publishes all changes with the landed commit', { timeout: 25_000 }, async t => {
-  const f = await checkout(t, ['true'], { after: [] });
-  seedArchiveProject(f, [nearCap('sample', [record(1, 'done'), record(2, 'ready-for-agent')])]);
-  const base = f.git(f.main, 'rev-parse', 'HEAD');
+for (const typed of [false, true]) test(`cap-crossing land archives with the landed commit and preserves requests (typed=${typed})`, { timeout: 25_000 }, async t => {
+  const f = await checkout(t, typed ? ['while test ! -f "$HOME/release"; do sleep .05; done'] : ['true'], { after: [] });
+  const objective = seedArchiveProject(f, [nearCap('sample', [record(1, 'done'), record(2, 'ready-for-agent')])], typed);
+  const rel = relative(f.main, objective), base = f.git(f.main, 'rev-parse', 'HEAD');
   setJobTicket(f, 'sample/02');
   const { flow } = await f.call('hud_land', { job });
+  let expected;
+  if (typed) {
+    await until(() => f.flowState(flow).step.startsWith('gate[1]'), t.signal);
+    const opened = await f.call('hud_objective', { op: 'request', objective: 'selected', text: 'Check the archive' });
+    assert.equal(opened.request, 'r8');
+    expected = JSON.parse(fs.readFileSync(objective, 'utf8'));
+    expected.objectives[0].features.push('sample-done');
+    fs.writeFileSync(join(f.env.HOME, 'release'), 'go');
+  }
   await until(() => ['completed', 'failed'].includes(f.flowState(flow).state), t.signal);
   const state = f.flowState(flow);
   assert.equal(state.state, 'completed', JSON.stringify(state));
   assert.equal(f.git(f.remote, 'rev-parse', 'base'), state.landed_sha);
   assert.deepEqual(f.git(f.remote, 'diff', '--name-only', base, 'base').split('\n').sort(),
-    ['.hud/objectives.md', '.hud/tickets/sample-done.json', '.hud/tickets/sample.json', 'tracked']);
+    [rel, '.hud/tickets/sample-done.json', '.hud/tickets/sample.json', 'tracked']);
   const { tickets: [landed] } = JSON.parse(f.git(f.remote, 'show', 'base:.hud/tickets/sample.json'));
   assert.equal(landed.number, 2);
   assert.equal(landed.status, 'done');
   assert.equal(landed.landing.flow, flow);
   assert.equal(JSON.parse(f.git(f.remote, 'show', 'base:.hud/tickets/sample-done.json')).tickets[0].number, 1);
-  assert.match(f.git(f.remote, 'show', 'base:.hud/objectives.md'), /Features:\*\* sample, sample-done/);
+  const blob = f.git(f.remote, 'show', `base:${rel}`);
+  if (typed) assert.deepEqual(JSON.parse(blob), expected);
+  else assert.match(blob, /Features:\*\* sample, sample-done/);
+  assert.deepEqual(readTicketWrites(f.home, f.main), {});
 });
 
 test('cap-crossing land with an unrelated objectives.md change lands when shard is already linked and refuses when a new Features link is needed', { timeout: 35_000 }, async t => {
@@ -709,18 +794,20 @@ test('a mid-gate hand edit in the landing feature refuses before fast-forward wi
   assert.equal(fs.readFileSync(samplePath, 'utf8'), handEdited);
 });
 
-test('replay onto a ticket-amended head or objectives.md skips the gate as metadata-only', { timeout: 25_000 }, async t => {
+for (const typed of [false, true]) test(`replay onto Objective metadata skips the second gate (typed=${typed})`, { timeout: 25_000 }, async t => {
   const f = await checkout(t, ['echo run >> "$HOME/gate-count"; while test ! -f "$HOME/release"; do sleep .05; done'], { after: [] });
   const { flow } = await f.call('hud_land', { job });
   await until(() => f.flowState(flow).step.startsWith('gate[1]'), t.signal);
 
-  // Advance main during the gate with only .hud/tickets/*.json and .hud/objectives.md.
-  fs.mkdirSync(join(f.main, '.hud/tickets'), { recursive: true });
-  fs.writeFileSync(join(f.main, '.hud/tickets/meta.json'), JSON.stringify({
-    version: 1, feature: 'meta', tickets: [],
-  }, null, 2) + '\n');
-  fs.writeFileSync(join(f.main, '.hud/objectives.md'), '# Objectives\n\n## obj: Objective\n**State:** active\n');
-  f.git(f.main, 'add', '.hud/tickets/meta.json', '.hud/objectives.md');
+  if (typed) {
+    fs.writeFileSync(join(f.main, '.hud/objectives.json'), encodeObjectiveDoc(objectiveDoc()));
+    f.git(f.main, 'add', '.hud/objectives.json');
+  } else {
+    fs.mkdirSync(join(f.main, '.hud/tickets'), { recursive: true });
+    fs.writeFileSync(join(f.main, '.hud/tickets/meta.json'), serializeTicketFeature({ version: 1, feature: 'meta', tickets: [] }));
+    fs.writeFileSync(join(f.main, '.hud/objectives.md'), '# Objectives\n\n## obj: Objective\n**State:** active\n');
+    f.git(f.main, 'add', '.hud/tickets/meta.json', '.hud/objectives.md');
+  }
   f.git(f.main, 'commit', '-qm', 'ticket and objective metadata');
   const movedBase = f.git(f.main, 'rev-parse', 'HEAD');
 
@@ -733,17 +820,22 @@ test('replay onto a ticket-amended head or objectives.md skips the gate as metad
   assert.equal(f.git(f.remote, 'rev-parse', 'base'), done.landed_sha);
 });
 
-test('worker diffs touching .hud/tickets/** are rejected in prepare and excluded from train', { timeout: 45_000 }, async t => {
+for (const change of ['ticket edit', 'typed edit', 'typed touch then revert']) test(`worker ${change} is rejected in prepare and excluded from train`, { timeout: 45_000 }, async t => {
   const f = await checkout(t, [`if test ! -f "$HOME/started"; then
     touch "$HOME/started"; while test ! -f "$HOME/release"; do sleep .05; done
   fi`], { after: [] });
 
-  // Single land prepare refusal: worker branch modifies .hud/tickets/rogue.json.
+  const path = change === 'ticket edit' ? '.hud/tickets/rogue.json' : '.hud/objectives.json';
   const rogue = addWorkerJob(f, 'j0000000000000601', {
     'code.txt': 'ok\n',
-    '.hud/tickets/rogue.json': '{"version":1,"feature":"rogue","tickets":[]}\n',
+    [path]: change === 'ticket edit' ? serializeTicketFeature({ version: 1, feature: 'rogue', tickets: [] }) : encodeObjectiveDoc(objectiveDoc()),
   });
-  // Train scenario: hold land with blocker job, queue both a clean peer and rogue together.
+  if (change === 'typed touch then revert') {
+    f.git(rogue.root, 'rm', '--', path);
+    f.git(rogue.root, 'commit', '-qm', 'Revert Objective edit');
+    assert.equal(f.git(rogue.root, 'diff', '--name-only', f.base_head, 'HEAD'), 'code.txt');
+  }
+  // Hold land with the blocker job, queue both a clean peer and rogue together.
   const clean = addWorkerJob(f, 'j0000000000000602', { 'clean.txt': 'clean\n' });
 
   const { flow: blocker } = await f.call('hud_land', { job });
@@ -758,11 +850,13 @@ test('worker diffs touching .hud/tickets/** are rejected in prepare and excluded
 
   assert.equal(f.flowState(blocker).state, 'completed');
   assert.equal(f.flowState(cleanFlow).state, 'completed', 'clean peer still lands cleanly');
+  assert.equal(f.flowState(cleanFlow).train, cleanFlow, 'only the clean peer boards the train');
   const rejected = f.flowState(rogueFlow);
   assert.equal(rejected.state, 'failed');
-  assert.match(rejected.error, /\.hud\/tickets\/\*\*/);
+  assert.equal(rejected.error, TICKET_DIFF_REFUSAL);
   assert.equal(rejected.landed_sha, undefined);
-  assert.equal(fs.existsSync(join(f.main, '.hud/tickets/rogue.json')), false);
+  assert.equal(fs.existsSync(join(f.main, path)), false);
+  assert.equal(fs.existsSync(join(f.main, 'code.txt')), false, 'train must undo the whole rejected pick');
 });
 
 test('hud_tickets commit and hud tickets commit sweep only HUD-written ticket files and leave other changes alone', { timeout: 25_000 }, async t => {

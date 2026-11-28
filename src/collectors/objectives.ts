@@ -269,7 +269,7 @@ export const isWaitingBullet = (text: string) => !/^Owner 20\d\d-\d\d-\d\d\b/i.t
 
 export type ObjectiveSource =
   | { kind: 'typed'; doc: ObjectiveDocV1; mode: number }
-  | { kind: 'legacy'; markdown?: string; diagnostic?: string }
+  | { kind: 'legacy'; markdown?: string; mode?: number; diagnostic?: string }
   | { kind: 'absent'; states: string[] }
   | { kind: 'invalid'; diagnostic: string };
 
@@ -281,7 +281,10 @@ export function readObjectiveSource(root: string): ObjectiveSource {
     if (file) return { kind: 'typed', doc: decodeObjectiveDoc(file.bytes), mode: file.mode };
     path = objectivePath(root);
     if (lstatSync(path, { throwIfNoEntry: false })) {
-      try { return { kind: 'legacy', markdown: readObjectiveFile(path)?.text }; }
+      try {
+        const file = readObjectiveFile(path);
+        return { kind: 'legacy', markdown: file?.text, mode: file?.mode };
+      }
       catch (error) { return { kind: 'legacy', diagnostic: String(error) }; }
     }
     path = 'STATE';

@@ -433,6 +433,35 @@ export function prepareTicketWrites(mainRoot: string, home: string, files: reado
   const keys = Object.keys(writes);
   for (const key of keys.slice(0, Math.max(0, keys.length - MAX_WRITES))) delete writes[key];
   const receipt = Object.keys(writes).length || fs.existsSync(ticketWritesPath(home, mainRoot)) ? ticketWriteRecord(writes) : undefined;
+  if (receipt !== undefined && paths.length > 1 && paths.some(({ key }) => key === OBJECTIVE_JSON_WRITE_KEY)) {
+    // Linked ticket adds are one locked transaction. Keep the prior bytes until the ledger is saved.
+    const snapshots = paths.map(({ rel }) => {
+      const file = join(mainRoot, rel);
+      try {
+        const { bytes, stat, truncated } = readFileBounded(file, MAX_TICKET_BYTES);
+        if (truncated) throw new Error(`Cannot edit ${rel}: file exceeds 64 KiB`);
+        return { file, bytes, mode: stat.mode & 0o777 };
+      } catch (error) { if (!missing(error)) throw error; return { file }; }
+    });
+    return () => {
+      let written = 0;
+      try {
+        for (const { bytes, mode } of paths) {
+          writeFileAtomic(snapshots[written].file, bytes, { dotPrefix: true, mode });
+          written++;
+        }
+        saveTicketWrites(home, mainRoot, receipt);
+      } catch (error) {
+        for (const { file, bytes, mode } of snapshots.slice(0, written).reverse()) {
+          try {
+            if (bytes) writeFileAtomic(file, bytes, { dotPrefix: true, mode });
+            else fs.unlinkSync(file);
+          } catch { /* Best-effort restore of remaining snapshots. */ }
+        }
+        throw error;
+      }
+    };
+  }
   return () => {
     const saveReceipt = receipt === undefined ? undefined : () => saveTicketWrites(home, mainRoot, receipt);
     for (const [i, file] of paths.entries()) writeFileAtomic(join(mainRoot, file.rel), file.bytes, {
