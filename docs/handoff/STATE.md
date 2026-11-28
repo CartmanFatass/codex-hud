@@ -11,10 +11,10 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
 - 2026-11-28 (owner asked for advice on the mature project; decisions in this session): Objective `land-flow`:
   gate step 3 went from a 129 s median (11-23, 143 test files) to 334 s (11-28, 194 files) with 49 rerun-pass flakes
   in two days; `frontier-imp` jd7bfd58249fc8363 finds the root cause and fixes it (brief
-  `tmp/tasks/GATE-ROOT/brief.md`; land it when settled). Run q1e2ded9961b7dc8f covers land-lock/01-03 (ticket commit
-  reports deferred during a land; `land.neutral` paths skip a re-gate; `main-checkout` held only while publishing,
-  03 has main review). 01 and 02 landed (1570cb93, 57a441fa); `land.neutral` covers spec, decisions-log,
-  delegation, `docs/handoff/` and `docs/reviews/`. Any other main commit during a gate still re-runs it.
+  `tmp/tasks/GATE-ROOT/brief.md`; land it when settled). land-lock/01-03 landed (1570cb93, 57a441fa, 7fa853f0):
+  a ticket commit during a land reports deferred; lands serialize on `land-queue` and hold `main-checkout` only
+  while publishing; `land.neutral` (spec, decisions-log, delegation, `docs/handoff/`, `docs/reviews/`) skips a
+  re-gate. Any other main commit during a gate still re-gates that land once.
 - Objective `records`: Objectives and owner requests move to one typed `.hud/objectives.json` per project with
   derived progress and a per-field stale mark (owner 2026-11-28; worker reports stay Markdown). Design:
   `docs/design/record-store/README.md` (oracle j8103926f6e85e80e). Tickets record-store/01-07: 01 first; 02 also
