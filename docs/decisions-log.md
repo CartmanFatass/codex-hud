@@ -5,6 +5,29 @@ Dates are the owner dates in the source spec unless marked *recorded*: a spec re
 separately attested owner decision. Short refs `DD.NN` expand to `D-2026-11-DD-NN`. Section refs point into
 `docs/spec.md`.
 
+## 2026-11-28
+
+- **D-2026-11-28-01** (§2.1 main-session handoff): Owner, on the pre-compaction handoff proposal
+  (`tmp/tasks/WORKFLOW-HANDOFF-PROPOSAL/proposal.md`): build the reduced form first. `/handoff` or
+  `hud handoff switch`, started by the owner or main, starts a same-workspace successor with the predecessor's launch
+  flags (never wider), waits for its read confirmation, then closes the old tab so jobs move over; any failure keeps
+  the old session. Deferred until the manual form has been used and toktrack compares handoff with compaction: the
+  token-threshold trigger, draft detection, wake freeze, mutation fence and setup editing `autoCompactWindow`. The
+  stamp and the pointer-only skill (handoff/04) and the rule-sync and citation slices (handoff/05-06) shipped
+  separately without a spec change.
+- **D-2026-11-28-02** (§2.1 roles and presets): Owner: too many worker kinds were exposed, but cutting capability was
+  rejected (a bundle of profiles inside `general` and a list of eight removals went too far). Decision: drop
+  `general`; every role takes presets and one-job overrides the same way, defaulting to its active preset; main may
+  pick among the owner's presets, raw `on`/`model`/`thinking` only on the owner's request. Single-model roles become
+  presets: `frontier-imp` -> imp preset `frontier` (Astra xhigh, the repair preset), `prototyper` -> imp preset
+  `neon`, `innovator` -> oracle preset `carbon`. Removed: the general role and cap, instruction borrowing,
+  imp->general overflow. Rejected: hiding roles with a `listed` flag (kept the role sprawl), profiles inside general.
+- **D-2026-11-28-03** (§2.1 concurrency): Owner: concurrency has two real constraints, the machine and subscriptions
+  (about five concurrent streams each; more only drops streams). Subscription pools by model family (GPT, Gemini,
+  Claude), 5 each by default and configurable; a full pool queues the job rather than switching models (switching
+  put imp on Neon in the unified-left deviation). Machine-wide cap 6 on running workers. Sonic is pay-per-use and
+  keeps its own cap (9), outside both. Per-role caps stay optional; the old imp cap of 3 is superseded.
+
 ## 2026-11-27
 
 - **D-2026-11-27-06** (§2.1 placement): Owner, after two features (toktrack capacity, unattended delivery) needed

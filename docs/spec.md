@@ -38,12 +38,16 @@ delegation). (new, 26.02)
   runners, CLIs and the shared `bro` browser. Interactive workers have tabs, hidden from the tab bar by default (a role may keep them visible) and brought forward from the Inspector; headless workers do not. (10.01, 14.01, 17.02, 21.07, 22.04)
 - Ask for a role, not a vendor. The owner controls ordered places, model, effort, presets and enabled harnesses.
   Check trust and capabilities before launch; skip unavailable places, respect quota resets and report the actual
-  choice or failure. Only `general` takes one-job `on`/`preset`/`model`/`thinking` or borrows role instructions.
+  choice or failure. Every role runs on its active preset by default; one job may name another of that role's
+  presets (main may choose among the owner's presets), and `on`/`model`/`thinking` only when the owner asks (28.02).
   Keep browser roles `pro` and `flow` optional, off by default. (13.01, 14.01, 18.01, 20.01, 21.04, 22.22, 22.29)
-- Keep `imp` fixed/even/auto placement, machine-wide role caps, optional overflow to `general` on the imp chain,
-  oldest-first queue and cancellation. Keep retry/repair placement rules. A repair job (a repair ticket, or a repair
-  started after its source job closed) goes to the `frontier-imp` role (Astra at xhigh), not to imp placement;
-  land-gate repairs and native-session resumes keep the source worker (27.06). Auto routing and Sonic thinking have
+- Keep `imp` fixed/even/auto placement when no preset is named, oldest-first queue and cancellation. Concurrency has
+  two limits: subscription pools by model family (GPT, Gemini, Claude; 5 each by default, owner-configurable), where a
+  full pool queues the job instead of switching models, and a machine-wide cap on running workers (6 by default).
+  Sonic stays outside both and keeps its own cap; optional per-role caps remain (28.03). Keep retry/repair placement
+  rules. A repair job (a repair ticket, or a repair started after its source job closed) runs as `imp` on the owner's
+  repair preset (default Astra at xhigh); land-gate repairs and native-session resumes keep the source worker
+  (27.06, 28.02). Auto routing and Sonic thinking have
   separate Decision API controls and fallbacks. New harness work prioritizes Claude Code, pi and Antigravity;
   keep supported Codex and Grok Build paths. (21.05, 22.22, 22.30)
 - Pass standing briefs, context files, prior reports or a scout dossier without relaying file bodies through main.
@@ -56,6 +60,11 @@ delegation). (new, 26.02)
   need no display model. Keep idempotent create/send and batch tools. (14.03, 18.06, 21.06, 21.08, 22.01, 22.09, 22.15, 22.25)
 - An unattended service the owner sets up and switches on explicitly keeps configured work moving while nobody is
   at the desk and hands back at the configured points. It is never inferred from the owner's activity or presence. (26.02)
+- On request only (the owner's or main's `/handoff` or `hud handoff switch`; no automatic trigger), HUD replaces a
+  herdr-hosted main session with a successor: once a valid handoff file exists, it starts the same client in the same
+  workspace with the predecessor's launch flags (never wider permissions), waits until the successor confirms it has
+  read the file, then closes the old tab so its in-flight jobs and questions move to the successor. Any failure leaves
+  the old session running. (28.01)
 - A worker's low-risk client permission prompt (confined to its own worktree, task dir, scratchpad or temp, reversible,
   no network write, secrets, push or install) is answered for it and recorded on the job; any other prompt goes to
   main with a recommendation and reaches the owner only if main escalates. (26.10)
@@ -349,3 +358,6 @@ purging owner data. (new)
 - [x] Worker tabs in the tab bar by default (D-2026-11-26-01).
 - [x] The panel as an ordinary pane that can be moved or resized (D-2026-11-26-01).
 - [x] Local Markdown ticket files `.scratch/<feature>/issues/*.md`, after a lossless migration to `.hud/tickets/<feature>.json`; feature prose (`spec.md`, notes) stays Markdown (D-2026-11-26-06).
+- [x] The `general` role and its cap; every role now takes presets and one-job overrides (owner 2026-11-28, D-2026-11-28-02).
+- [x] Borrowing another role's instructions (`instructions` on create); choose the role instead (D-2026-11-28-02).
+- [x] Overflow from `imp` to `general` (`impOverflow`); pools and the machine cap set concurrency (D-2026-11-28-02, D-2026-11-28-03).

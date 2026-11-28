@@ -44,6 +44,21 @@ todos go under Later.
 
 ## Later (todo, not waiting)
 
+- Automatic main-session handoff trigger (token threshold, draft detection, wake freeze, mutation fence,
+  `autoCompactWindow` setup): deferred by D-2026-11-28-01 until the manual `/handoff` has been used and toktrack
+  compares handoff with compaction.
+- Home repo pattern (https://aihero.dev/the-home-repo-pattern), raised by the owner 2026-11-28, under
+  consideration. The pattern is one git repo that holds the shared skills, steering files and docs, plus one pointer
+  line per child repo (purpose, local path, remote). Agents start from that repo and clone child repos when
+  missing. Mapping: the shared content is Personal Standards (Fishpref), which stays outside HUD (§1, §3). HUD
+  already holds most of the pointer layer: the `~/.hud/projects.json` registry, cross-repo tickets (`repo`) and
+  per-project `.hud/`. Open points:
+  (1) Consolidate the skills now split across Fishpref/standards, Fishpref/claude/skills, MyHUD/integrations/skills
+  (product skills, may stay), ~/codex/MySkills and claudemain/skills.
+  (2) Decide whether HUD derives the pointer list from the registry (add purpose and remote) instead of a hand-kept
+  file. That is registry data, not standards, but confirm it against §1 before building.
+  (3) Decide where cross-project main sessions start. Claude Code keys auto-memory by cwd, child-repo CLAUDE.md files
+  are not auto-loaded from outside the tree, and `.hud/` roles and trust are per project.
 - Remote owner decisions (phone/watch prompts with a recommendation and options; owner uses Android, rich phone,
   simple one-tap watch): research only, parked 2026-11-26. Survey and the private Cloudflare Worker alternative in
   `docs/llm/remote-decisions-research-2026-11-26.md`.
