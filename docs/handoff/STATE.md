@@ -1,4 +1,4 @@
-# State of the universal-hud effort (2026-11-26)
+# State of the universal-hud effort (2026-11-28)
 
 Milestone: pivot M1–M3 accepted (M3: manage outcomes across projects); 0.2.0 is the baseline; the spec implies no M4
 
@@ -8,6 +8,19 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
 
 ## Now
 
+- 2026-11-28 (owner asked for advice on the mature project; decisions in this session): Objective `land-flow`:
+  gate step 3 went from a 129 s median (11-23, 143 test files) to 334 s (11-28, 194 files) with 49 rerun-pass flakes
+  in two days; `frontier-imp` jd7bfd58249fc8363 finds the root cause and fixes it (brief
+  `tmp/tasks/GATE-ROOT/brief.md`; land it when settled). Run q1e2ded9961b7dc8f covers land-lock/01-03 (ticket commit
+  reports deferred during a land; `land.neutral` paths skip a re-gate; `main-checkout` held only while publishing,
+  03 has main review). Until 02 lands, a main commit outside STATE/objectives/tickets during a gate re-runs the gate:
+  wait for the land to finish first.
+- Objective `records`: Objectives and owner requests move to typed JSON with derived progress and a deterministic
+  stale mark (owner 2026-11-28; worker reports stay Markdown). Oracle j8103926f6e85e80e designs it (brief
+  `tmp/tasks/RECORD-STORE/brief.md`); then write `docs/design/record-store/README.md`, tell the owner the spec
+  sentences to change (§2.2, D-2026-11-23-04) and cut tickets.
+- Spec §2.1 workflow clause slimmed into nine bullets (eb41b440, D-2026-11-28-04); no capability changed. The owner
+  follows up alone on: using HUD on other projects, outcome metrics with toktrack, a cold-start install drill.
 - 2026-11-26 (main session handing off): ticket batches run through `hud_tickets run` with lead acceptance
   (`handback_to: "lead"`); unattended trial 3 was clean and unattended/01 is done. Queues `chores` and `home-tidy`
   run on their own and leave one end notice on the run record (`hud_read({job: <flow>})`). imp: fixed `sol`

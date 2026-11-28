@@ -67,3 +67,15 @@
 **State:** active
 **Next:** ticket-store/01 after chores/13-15 land
 **Evidence:** docs/decisions-log.md
+
+## land-flow: 落地不再挡路：gate 又快又稳，主仓库锁只占发布的十几秒，工单提交和文档提交不被 gate 卡住
+**Features:** land-lock
+
+**State:** active
+**Next:** gate 根因任务 jd7bfd58249fc8363（Astra xhigh）在查变慢 2.6 倍和 flake 的共因；land-lock/01–03 缩小租约范围
+**Evidence:** tmp/tasks/GATE-ROOT/brief.md
+
+## records: HUD 自己的记录是类型化数据：Objective 和 owner 请求存 JSON，进度从工单和落地记录派生，不会因为没人更新而过期
+
+**State:** active
+**Next:** oracle 出设计（schema、派生字段、过期标记、迁移、toktrack 读取），之后拆工单
