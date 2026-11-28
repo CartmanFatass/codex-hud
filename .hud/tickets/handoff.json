@@ -279,7 +279,7 @@
       "number": 8,
       "title": "Lead and reviewer treat a sample-frame mismatch as a repair, not a todo",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "owner_try": false,
       "live_try": "none",
       "approved_removals": [],
@@ -292,28 +292,35 @@
         {
           "id": 1,
           "text": "lead.md and reviewer.md carry the rule; the assumption-check and accept packets for a sampled-frame ticket state it",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Test: an accept packet for a run whose ticket names frames and whose report has a `Frame gap:` line lists it as requiring repair",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "The land gate passes",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-28T21:22:14.286Z",
+        "job": "jf7fd3b2bd0275103",
+        "flow": "ff7fd3b2bd0275103-2",
+        "replay_base": "c4b3103632da1b76bf49dfa543c84b7c28b70732",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T20:41:02.779Z",
-      "updated_at": "2026-11-28T20:41:02.779Z"
+      "updated_at": "2026-11-28T21:22:14.286Z"
     },
     {
       "number": 9,
       "title": "Fork docs: land only builds; sampled-screen installs wait for a matching live capture",
       "kind": "task",
-      "status": "ready-for-agent",
+      "status": "done",
       "repo": "~/projects/herdr-hud",
       "owner_try": false,
       "live_try": "none",
@@ -325,17 +332,25 @@
         {
           "id": 1,
           "text": "HUD-FORK.md describes `after` as build-only and states the live-capture condition for sampled screens",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "No code change; fork fmt check passes",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-28T21:17:53.926Z",
+        "job": "jcfea746848262f27",
+        "flow": "fcfea746848262f27",
+        "replay_base": "bdd7789a7bfd13994ca17cb114747a2d45d4d418",
+        "gates": 4,
+        "commit": "31ca807d00363ba7fccd81824e5457574d0aaedb"
+      },
       "comments": [],
       "created_at": "2026-11-28T20:41:02.779Z",
-      "updated_at": "2026-11-28T20:41:02.779Z"
+      "updated_at": "2026-11-28T21:17:53.926Z"
     }
   ]
 }

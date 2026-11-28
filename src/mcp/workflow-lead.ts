@@ -23,6 +23,9 @@ const approvalFormat = 'For escalate, include `Owner approval: feature-deletion`
 export const DEFAULT_ESCALATION_RULE =
   'Escalate to main only for owner matters that block: scope change, value trade-off, visible deletion, or irreversible act.';
 
+const FRAME_REPAIR_RULE = 'For tickets that name sampled frames, any remaining mismatch (including a `Frame gap:`) requires `Decision: repair`, not continue/finish with a todo, unless the owner already accepted that difference in writing; cite it in `Reason:`.';
+const MAX_FRAME_GAP_EXCERPTS = 16;
+
 const workerRuleStart = 'Workflow run rule: proceed on the ticket, docs/spec.md and your own default; write each assumption on its own `Assumed:` line (mark scope assumptions with `scope`);';
 const workerRuleReport = 'Use `Blockers:` only for an owner decision needed before this can land (scope, value trade-off, visible deletion, irreversible act); otherwise write `Blockers: none`. A pending live try or owner try is never a blocker: put it on a `Try:` line or elsewhere in the report. Include a `Removes:` line (`Removes: none`, a comma-separated list of user-visible features removed, or `Removes: ambiguous: <detail>` if unsure).';
 
@@ -192,6 +195,20 @@ export function reviewCitationFailures(job: Job, status: JobStatus): number | un
   return citations?.failed.length;
 }
 
+function readFrameGapExcerpts(report: string, limit: number): string[] {
+  try {
+    const { bytes } = readFileBounded(report, 1024 * 1024);
+    const gaps: string[] = [];
+    for (const [, detail] of bytes.toString('utf8').matchAll(/^[ \t]*(?:[-*][ \t]+|#{1,6}[ \t]+)?(?:\*\*)?Frame gap(?:\*\*)?:(?:\*\*)?([^\r\n]*)/gim)) {
+      const gap = detail.trim();
+      if (!gap || declaresNone(gap)) continue;
+      gaps.push(gap.slice(0, 400));
+      if (gaps.length === limit) break;
+    }
+    return gaps;
+  } catch { return []; }
+}
+
 export function buildAcceptPacket(q: TicketQueue, step: Extract<Step, { kind: 'handback' }>): string {
   const round = q.repair_rounds ?? 0;
   const escalationRule = step.escalation_rule ?? q.escalation_rule ?? DEFAULT_ESCALATION_RULE;
@@ -210,6 +227,7 @@ export function buildAcceptPacket(q: TicketQueue, step: Extract<Step, { kind: 'h
     } catch { return sum; }
   }, 0);
 
+  const frameGaps: string[] = [];
   const lines: string[] = [
     `# Workflow Acceptance Packet (${q.flow})`,
     '',
@@ -220,11 +238,17 @@ export function buildAcceptPacket(q: TicketQueue, step: Extract<Step, { kind: 'h
     `Current repair round: ${round} (0 = initial acceptance)`,
     `Owner escalation rule: ${escalationRule}`,
     'Also escalate to main when the review repeats a kind of finding an earlier round already repaired.',
+    FRAME_REPAIR_RULE,
     '',
     '## Tickets, Live Try & Reports',
     ...(landed.length ? landed.map(item => {
       const info = ticketSummaryLines(q, item);
       const { report, checks } = landedEvidence(item);
+      if (report && frameGaps.length < MAX_FRAME_GAP_EXCERPTS) {
+        for (const gap of readFrameGapExcerpts(report, MAX_FRAME_GAP_EXCERPTS - frameGaps.length)) {
+          frameGaps.push(`- ${item.ticket} | Frame gap: ${gap}`);
+        }
+      }
       return `- ${item.ticket}: ${info.goal ?? item.path}` +
         (info.liveTry ? ` | Live try: ${info.liveTry}` : '') +
         (item.repo && item.repo !== q.root ? ` | target repo: ${item.repo} | land: ${item.land ?? 'none'}` : '') +
@@ -232,6 +256,9 @@ export function buildAcceptPacket(q: TicketQueue, step: Extract<Step, { kind: 'h
     }) : ['- (none landed)']),
   ];
 
+  if (frameGaps.length) {
+    lines.push('', '## Reported Frame Gaps (repair if still present)', ...frameGaps);
+  }
   if (failed.length) {
     lines.push('', '## Failed Tickets', ...failed.map(item =>
       `- ${item.ticket}${item.job ? ` (${item.job})` : ''}: ${item.failed!.reason} | ticket: ${item.path}`));
@@ -371,6 +398,7 @@ export function buildAssumptionPacket(
     `Ticket file: ${item.path}`,
     ...(info.goal ? [`Ticket goal: ${info.goal.slice(0, 4000)}`] : []),
     `Trigger: ${opts.trigger}`,
+    FRAME_REPAIR_RULE,
     'Worker Assumed: lines:',
     ...opts.assumed.map(line => `- ${line}`),
     ...(opts.blockers.length ? ['Worker Blockers: lines:', ...opts.blockers.map(line => `- ${line}`)] : []),
@@ -378,7 +406,7 @@ export function buildAssumptionPacket(
     `Inspect the committed changes at ${head} in the worker checkout: ${job.cwd}`,
     `Escalation rule: ${q.escalation_rule ?? DEFAULT_ESCALATION_RULE}`,
     `Inspect the ticket, report and committed changes to judge the worker ${opts.blockers.length ? 'blockers and assumptions' : 'assumptions'} under the escalation rule. Do not edit the worktree or docs/spec.md.`,
-    ...(opts.trigger.startsWith('Frame gap:') ? ['The named frames win over the ticket’s prose. Verify the reported gap against the frames; a confirmed gap needs repair before landing, not a Todo.'] : []),
+    ...(opts.trigger.startsWith('Frame gap:') ? ['The named frames win over the ticket’s prose. Verify the reported gap against the frames.'] : []),
     'Use hud_report with one decision and a one-line `Reason:`:',
     '- `Decision: continue` if no owner decision or repair is needed before landing (a pending live try or owner try is never a blocker);',
     opts.blockers.length

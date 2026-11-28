@@ -159,7 +159,7 @@ test('a sampled ticket queue brief says the frame wins and a Frame gap reaches t
   assert.equal(waiting.tickets[0].land, undefined);
   const packet = fs.readFileSync(join(f.dir(lead), 'brief.md'), 'utf8');
   assert.match(packet, /Trigger: Frame gap: C1 row 2 still wraps\./);
-  assert.match(packet, /a confirmed gap needs repair before landing/);
+  assert.match(packet, /requires `Decision: repair`[^\n]*unless the owner already accepted that difference in writing; cite it in `Reason:`/);
   await f.settleLead(lead, 'Decision: repair\nReason: C1 row 2 must not wrap.\n');
   await until(() => f.flow(flow).tickets[0].failed, t.signal);
   assert.equal(f.flow(flow).tickets[0].land, undefined);

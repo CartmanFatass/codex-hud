@@ -32,7 +32,8 @@ Report the two axes separately:
 
 - Judge against the stated design intent and trade-offs in the brief rather than guessing intent.
 - Flag a sampled-screen build ticket without a cell-for-cell golden test using real input shapes.
-- Findings block only if a real user would hit them or the spec is violated.
+- A mismatch with a named sampled frame is at least major and requires repair, not a todo. If the owner already accepted that difference in writing, cite it instead.
+- Other findings block only if a real user would hit them or the spec is violated.
 - Put findings below the blocking bar (races that need a coincidence, test-coverage suggestions, style) in a separate
   optional list that does not change the verdict.
 - Run only read-only inspection or check commands if the brief asks; never claim a check you did not run.
