@@ -19,6 +19,16 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
   stale mark (owner 2026-11-28; worker reports stay Markdown). Oracle j8103926f6e85e80e designs it (brief
   `tmp/tasks/RECORD-STORE/brief.md`); then write `docs/design/record-store/README.md`, tell the owner the spec
   sentences to change (§2.2, D-2026-11-23-04) and cut tickets.
+- Objective `standalone` (owner 2026-11-28): publish as its own repository `CartmanFatass/crewhud`, own MIT licence
+  (`Copyright (c) 2026 crewhud contributors`), no statement of descent from codex-hud. standalone/01 (code,
+  commands `hud-codex`/`hud-fonts`, packaging, LICENSE) and 02 (documents) wait on land-lock/03; when the records
+  tickets exist, block 01 on the last of them too. `CODEX_HUD_*` variables, the local directory and history stay.
+  Then main publishes at a moment with no jobs, worktrees or lands: (1) `gh repo create CartmanFatass/crewhud
+  --public`; (2) rename local `main` to `codex-hud-main` and `universal-hud` to `main`, set `base` in
+  `.hud/project.json`, point `origin` at the new repository, push `main` with full history (commit hashes in
+  records stay valid) and no old tags; (3) bump to 0.3.0, `npm run release`, `gh release create v0.3.0`; (4) fresh
+  clone in scratch, `./install` in a temporary home, README links checked; (5) re-run `./install` for the owner and
+  update the Codex alias in Fishpref to `hud-codex`. The old repository is left alone; the owner may archive it.
 - Spec §2.1 workflow clause slimmed into nine bullets (eb41b440, D-2026-11-28-04); no capability changed. The owner
   follows up alone on: using HUD on other projects, outcome metrics with toktrack, a cold-start install drill.
 - 2026-11-26 (main session handing off): ticket batches run through `hud_tickets run` with lead acceptance

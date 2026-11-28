@@ -79,3 +79,9 @@
 
 **State:** active
 **Next:** oracle 出设计（schema、派生字段、过期标记、迁移、toktrack 读取），之后拆工单
+
+## standalone: 作为独立仓库 crewhud 发布：自己的名字、自己的 MIT 许可证、可从新仓库的 release 安装
+**Features:** standalone
+
+**State:** active
+**Next:** 等 gate 根因、land-lock、records 落地后跑 standalone/01–02（改名、LICENSE、文档）；然后 main 在没有作业的时刻建仓库、改分支名、推送并发 0.3.0
