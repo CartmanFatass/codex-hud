@@ -22,7 +22,11 @@ const readProcStat = (pid: number) => readStat(pid, { strict: true });
 type Stamp = Snapshot['members'][number];
 type Capture = { snapshot?: Snapshot; issue?: string; missingAfterExit?: boolean };
 const validStart = (start: unknown): start is string => typeof start === 'string' && /^\d+$/.test(start);
-const boot = () => readBootId({ strict: true }) ?? '';
+function boot() {
+  const id = readBootId({ strict: true });
+  if (!id) throw Error('boot identity unavailable');
+  return id;
+}
 export const UNVERIFIED_TREE_NOTE = 'descendants without captured ancestry left alone';
 
 function recordedRootAlive(pid: number, start: string) {
@@ -36,9 +40,10 @@ export function workerTreeRootGone(pid: unknown, start: unknown) {
 }
 
 /** Headless roots are HUD's own per-job runner, not a herdr pane. Verify the actual launch argv. */
-export function sonicRoot(dir: string, pid: number, start: string, bootId: unknown): 'owned' | 'exiting' | 'gone' {
-  if (!validPid(pid) || !validStart(start) || !bootId) throw Error('missing sonic process identity');
-  if (boot() !== bootId || !recordedRootAlive(pid, start)) return 'gone';
+export function sonicRoot(dir: string, pid: number, start: string, bootId: unknown): 'owned' | 'exiting' | 'gone' | 'previous-boot' {
+  if (!validPid(pid) || !validStart(start) || typeof bootId !== 'string' || !bootId) throw Error('missing sonic process identity');
+  if (boot() !== bootId) return 'previous-boot';
+  if (!recordedRootAlive(pid, start)) return 'gone';
   const args = readProcCmdline(pid);
   if (args?.[1] === binScript('sonic-run') && args[2] === dir && recordedRootAlive(pid, start)) return 'owned';
   if (!recordedRootAlive(pid, start)) return 'gone';
@@ -74,8 +79,10 @@ export function rememberWorkerTree(dir: string, status: unknown, carry?: Snapsho
     let captureLive = true;
     if (headless) {
       const bootId = (status as Record<string, unknown>).boot_id;
-      if (bootId !== boot()) throw Error('worker receipt boot identity mismatch');
-      captureLive = sonicRoot(dir, pid, start, bootId) === 'owned';
+      const root = sonicRoot(dir, pid, start, bootId);
+      // A prior boot's root and descendants are gone, even if their PIDs have been reused.
+      if (root === 'previous-boot') return {};
+      captureLive = root === 'owned';
     } else {
       if (slot !== 'primary') throw Error('worker receipt slot mismatch');
       const session = fs.readFileSync(join(dir, jobFiles.session), 'utf8');
@@ -83,7 +90,6 @@ export function rememberWorkerTree(dir: string, status: unknown, carry?: Snapsho
       if (!pane || pane === /^ORCH=([^\r\n]+)$/m.exec(session)?.[1]) throw Error('missing or protected worker pane identity');
     }
     const bootId = boot(), file = join(dir, jobFiles.workerTree);
-    if (!bootId) throw Error('boot identity unavailable');
     // Version 1 included group/tag guesses; none of that evidence is eligible for signalling.
     const matches = (value: Snapshot | undefined): value is Snapshot => value?.version === 2 && value.bootId === bootId &&
       value.pid === pid && value.start === start && Array.isArray(value.members);

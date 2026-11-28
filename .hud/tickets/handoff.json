@@ -108,6 +108,112 @@
       "comments": [],
       "created_at": "2026-11-27T06:39:46.018Z",
       "updated_at": "2026-11-27T06:39:46.018Z"
+    },
+    {
+      "number": 4,
+      "title": "hud handoff stamp and pointer-only handoff skill",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "Write a short handoff for this repo under tmp/handoff/, run `hud handoff stamp <file>`, read the appended block and compare it with hud_read / git status",
+      "approved_removals": [],
+      "blocked_by": [],
+      "objective": "handoff",
+      "what": "Source: tmp/tasks/WORKFLOW-HANDOFF-PROPOSAL/proposal.md §A.3 (owner queued 2026-11-28; Part A cutover NOT in scope). Two parts.\n(1) New CLI `hud handoff stamp <file>`: appends one deterministic `## HUD runtime (stamped <ISO time>)` block to an existing handoff file under the repo's `tmp/handoff/` (refuse other paths, symlinks, files over 32 KiB, non-UTF-8), written atomically (temp + fsync + rename, private mode). Re-stamping replaces the previous stamped block instead of appending a second. Content, read from $HUD_HOME and git only (no model calls, no fetch, no repo-provided git hooks/filters, same safe git args as status collection): repo root, branch, HEAD sha, dirty tracked/untracked counts; unattended state for the project (active Objectives, holds) when present; open or paused flows for this project_root (ticket-queue q…, workflow w…, batch b…, land f…) with current step; project jobs in working/queued/waiting_orchestrator or with an unread report, each with role, state and report path; open qa question ids and pending worker permission requests. Bound each list (e.g. 50 rows) and say `+N more` when cut; say `unavailable` rather than inventing an empty list when a source cannot be read. Reuse existing collectors (job index cache, flow header scan, unattended state) instead of new readers.\n(2) Rewrite integrations/skills/hud-handoff/SKILL.md: remove the instruction to start a main-session successor with `hud_create` (lines ~44-46; hud_create makes the successor a worker job: HUD_JOB_DIR set, claude-mod wake/commands off, reaped on report). Main-session successor = a new main session the owner (or main, in a new herdr tab running the same client) starts and tells to read the file; hud_create stays only for continuing a worker task as a worker. Pointer discipline: never paraphrase docs/spec.md, objectives, tickets, STATE.md or committed diffs; cite paths/ids. Model-written part keeps only conversational delta (active goal and mode incl. reply language, decisions agreed in chat not yet written down, immediate next action, 3-8 pointers), at most ~80 lines; then run `hud handoff stamp <file>`. Drop template sections the stamp now covers (outstanding jobs list) but keep the warning that settled job dirs are deleted about a day after closure. Update docs/reference.md (CLI) and any test pinning the skill text. Budget ~200 source lines, 3 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: stamp on a synthetic HUD_HOME and git repo appends a block naming the open flow, the working job, the unread-report job and the open question; a second stamp replaces the block (one block total)",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: paths outside tmp/handoff/, symlinks and oversize files are refused without writing; an unreadable source prints `unavailable`, not an empty list",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "SKILL.md no longer tells main to start its successor with hud_create, carries the pointer-only rule and the stamp step; docs/reference.md documents the command",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "The land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T20:25:21.913Z",
+      "updated_at": "2026-11-28T20:25:21.913Z"
+    },
+    {
+      "number": 5,
+      "title": "Sync worker rules: golden-sample rule, role lists, stale delegation refs",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "objective": "handoff",
+      "what": "Source: tmp/tasks/WORKFLOW-HANDOFF-PROPOSAL/proposal.md §B.1 (owner queued 2026-11-28). Verify each gap before changing it.\n(1) The settled design-sample rule (docs/delegation.md ~100-109, owner 2026-11-27: a build ticket that draws a sampled screen names its frames and carries a cell-for-cell golden test fed through the real input shapes) is missing from worker instructions; workers are told to skip delegation.md. Add a short form to packages/hud-mcp/instructions/frontend-implementer.md (and fix ~48-49 'where the brief leaves the design open, design it yourself': only when the brief names no frame), and a check line to reviewer.md and lead.md (a sampled-screen ticket without the golden test is a finding). implementer.md only if it draws screens. Keep wording short; update digest/snapshot tests and the tool schema budget if they pin these files.\n(2) integrations/claude-mod/hooks/convention.ts:7-8 hard-codes IMPLEMENTERS ['imp','frontend-imp'] and READ_ONLY; owner roles now include frontier-imp, prototyper (write) and innovator (read-only) (~/.hud/roles/*.json). Prefer deriving write vs read-only from the role definitions the MCP already loads if claude-mod can reach them cheaply; otherwise extend the lists and add a parity unit test against the shipped roles in packages/hud-mcp/roles/ plus these known owner roles.\n(3) docs/delegation.md ~21,28,32 still cite `.scratch/<slug>/issues/`, `brief_file` on ticket dispatch and singular `scout:`. Replace with the current mechanics (`.hud/tickets/<feature>.json`, the current hud_create ticket fields, `scouts`) after checking src/roles/tool-definitions.ts; facts only, no new workflow text.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Instruction files carry the golden-sample rule; frontend-implementer no longer invites free design when the brief names frames; their tests pass",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "convention.ts treats frontier-imp/prototyper as implementers and innovator as read-only, with a test that fails if a role is added to one source but not the other",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "delegation.md no longer names .scratch issues, brief_file on ticket dispatch or singular scout",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "The land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T20:25:21.913Z",
+      "updated_at": "2026-11-28T20:25:21.913Z"
+    },
+    {
+      "number": 6,
+      "title": "Citation check for oracle, reviewer, innovator and lead reports",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "objective": "handoff",
+      "what": "Source: tmp/tasks/WORKFLOW-HANDOFF-PROPOSAL/proposal.md §B.2 (owner queued 2026-11-28). Today the zero-LLM file:line / backtick-quote verification runs on settlement only for sonic (`shouldCheckSonicCitations`, src/roles/sonic-citations.ts:349, called from src/runtime/watch-runtime.ts). Run the same `checkReportCitations` for settled oracle, reviewer, innovator and lead reports (role names from the job record; keep it bounded like the sonic path and off the paint path). Store the result in the job record the same way (`citations`). Surface a non-zero `citations.failed` in the hud_read digest for those roles (as sonic does today, if it does) and at the top of the lead accept packet (src/mcp/workflow-lead.ts `buildAcceptPacket`) when a reviewer report in the run has failed citations. Rename the sonic-only helper if its name becomes misleading. Update docs/reference.md. Budget ~80 source lines, 3 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: a settled reviewer (and oracle) report citing a non-existent file:line records citations.failed > 0; a correct citation records failed 0",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: hud_read digest and the lead accept packet show the failed-citation count for a reviewer report",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Sonic behaviour unchanged (existing tests pass); the land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T20:25:21.913Z",
+      "updated_at": "2026-11-28T20:25:21.913Z"
     }
   ]
 }

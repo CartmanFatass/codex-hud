@@ -154,7 +154,7 @@
       "number": 4,
       "title": "Settle sonic jobs whose runner receipt is from a previous boot",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "owner_try": false,
       "live_try": "none",
       "approved_removals": [],
@@ -164,27 +164,34 @@
         {
           "id": 1,
           "text": "A sonic/headless job whose STATUS boot_id differs from the current boot settles (failed with the missing-runner reason, or salvaged report if present) on the watcher's next reap instead of deferring; no signal is sent to any recorded pid",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "An unreadable current boot id still leaves cleanup unresolved (no settle)",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Unit test covers both cases with a synthetic boot id",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "After landing and watcher restart, the two live orphans above settle and the statusline sonic count drops to the real number",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-28T20:26:03.383Z",
+        "job": "j5c17bb9c7e33fca0",
+        "flow": "f5c17bb9c7e33fca0",
+        "replay_base": "e848f411ec749b3acc3ed1c4f4c458e55658630a",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T20:14:02.551Z",
-      "updated_at": "2026-11-28T20:14:02.551Z"
+      "updated_at": "2026-11-28T20:26:03.383Z"
     }
   ]
 }

@@ -1,13 +1,51 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import * as fs from 'node:fs';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { binScript } from '../../dist/mcp/paths.js';
+import { killSonicRoot, sonicExit } from '../../dist/mcp/sonic-process.js';
 import { procStat, reapWorkerTree, tabTreeGrant } from '../../dist/roles/worker-tree.js';
 import { isProcAlive } from '../../dist/utils/proc.js';
+
+test('a prior boot clears a sonic tree without signalling; an unreadable boot leaves it unresolved', async t => {
+  const dir = fs.mkdtempSync(join(tmpdir(), 'hud-tree-previous-boot-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bootId = '00000000-0000-4000-8000-000000000001';
+  const status = { slot: 'sonic', task_dir: dir, pid: 4200, pid_start_time: '10',
+    started_at: '2020-01-01T00:00:00Z', boot_id: '00000000-0000-4000-8000-000000000002' };
+  const carry = { version: 2, bootId: status.boot_id, pid: status.pid, start: status.pid_start_time,
+    members: [{ pid: 4201, start: '20' }] };
+  const readFileSync = fs.readFileSync;
+  const kill = t.mock.method(process, 'kill', () => true);
+  let bootContents = bootId;
+  fs.readFileSync = (file, ...args) => {
+    if (file !== '/proc/sys/kernel/random/boot_id') return readFileSync(file, ...args);
+    if (bootContents === null) throw Error('unreadable current boot id');
+    return bootContents;
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fs.readFileSync = readFileSync; syncBuiltinESMExports(); });
+
+  for (const slot of ['sonic', 'headless']) {
+    const receipt = { ...status, slot };
+    assert.deepEqual(sonicExit(dir, receipt), { state: 'failed', exit_reason: 'sonic runner exited without an exit receipt' });
+    const cleanup = await reapWorkerTree(dir, receipt, () => killSonicRoot(dir, receipt), Boolean, { expectSnapshot: true, carry });
+    assert.equal(cleanup.complete, true);
+    assert.equal(cleanup.snapshot, undefined);
+  }
+  for (const [contents, issue] of [[null, /unreadable current boot id/], ['', /boot identity unavailable/]]) {
+    bootContents = contents;
+    assert.throws(() => sonicExit(dir, status), issue);
+    const cleanup = await reapWorkerTree(dir, status, () => true, Boolean, { expectSnapshot: true, carry });
+    assert.equal(cleanup.complete, false);
+    assert.match(cleanup.issue, issue);
+  }
+  assert.equal(kill.mock.callCount(), 0);
+});
 
 test('stopping through another jobs-root alias excludes a separately registered detached Sonic', async t => {
   const temp = fs.mkdtempSync(join(tmpdir(), 'hud-sonic-alias-'));

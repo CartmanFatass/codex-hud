@@ -227,8 +227,9 @@ export function sonicExit(dir: string, status: Partial<JobStatus>, asking = fals
   try { exit = readJsonBounded(join(dir, jobFiles.sonicExit), 4096) as HeadlessExit & { at: number }; }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    if (Date.now() >= deadline) return timeout;
-    return root !== 'gone' ? null : { state: 'failed', exit_reason: missingRunnerReceipt };
+    // An elapsed deadline after reboot does not show that the old runner timed out.
+    if (root !== 'previous-boot' && Date.now() >= deadline) return timeout;
+    return root === 'gone' || root === 'previous-boot' ? { state: 'failed', exit_reason: missingRunnerReceipt } : null;
   }
   if (exit.at >= deadline) return timeout;
   const agent = status.harness === 'cli' ? status.agent : undefined;
@@ -264,7 +265,7 @@ export function sonicExit(dir: string, status: Partial<JobStatus>, asking = fals
 export async function killSonicRoot(dir: string, status: Partial<JobStatus>) {
   const root = () => sonicRoot(dir, status.pid!, status.pid_start_time!, status.boot_id);
   const state = root();
-  if (state === 'gone') return true;
+  if (state === 'gone' || state === 'previous-boot') return true;
   if (state === 'owned') {
     try { process.kill(status.pid!, 'SIGKILL'); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
   }
