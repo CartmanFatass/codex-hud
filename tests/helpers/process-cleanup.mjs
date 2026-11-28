@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
+import { once } from 'node:events';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -138,7 +139,9 @@ async function waitExited(exited, ms) {
  */
 export async function stopChild(child, exited, { closeStdin = false, graceMs = 1500, killMs = 400 } = {}) {
   const alreadyDead = () => child.exitCode !== null || child.signalCode !== null;
-  if (alreadyDead()) return { forced: false, result: await exited };
+  // A teardown without a previously registered exit listener can meet either side of exit.
+  if (alreadyDead()) return { forced: false, result: exited ? await exited : [child.exitCode, child.signalCode] };
+  exited ??= once(child, 'exit');
 
   if (closeStdin && child.stdin && !child.stdin.destroyed) {
     try { child.stdin.end(); } catch {}

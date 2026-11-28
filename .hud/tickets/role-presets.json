@@ -410,6 +410,132 @@
       "comments": [],
       "created_at": "2026-11-29T01:04:00.838Z",
       "updated_at": "2026-11-29T01:40:59.528Z"
+    },
+    {
+      "number": 10,
+      "title": "Repair handoff: capture the installed Pi bundle entry and keep the transfer marker across receipt saves",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "From a scratch Pi main session started with the current package in a test herdr workspace, run /handoff and check that a launch record exists for the pane, the successor reads the file, acks, the old tab closes and a running sonic job moves to the new pane",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets/06"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review je8e35c9468c0dd33 findings 1 and 2 (read that report). (1) src/roles/pi-launch.ts:12 `piScript` accepts only `pi-coding-agent/dist/cli.js`, but the installed managed Pi 1.6.0 package (`@earendil-works/pi-coding-agent`) declares `\"bin\": {\"pi\": \"dist/bundle/cli.js\"}` and `node_modules/.bin/pi` resolves there, so recordPiLaunch writes nothing and every handoff from a real Pi main refuses. Accept the entry the package's own `bin.pi` declares (read the nearest pi-coding-agent package.json, bounded, and check that realpath(entry) equals the declared bin path), or at least both known layouts; keep readPiLaunch's verification and the no-record refusal. Add a test with the `dist/bundle/cli.js` layout next to tests/unit/hud-handoff.test.mjs:174. (2) Adoption writes `handoff_from` (src/roles/job-project.ts:76) and implicit waits rely on it for cross-project inherited jobs (src/mcp/mcp/session-state.ts:76-81), but save() in src/mcp/store/job-store.ts:75-81 preserves only the on-disk caller pane, so a stale in-memory object saved after transfer (e.g. a council parent saved after a member settles, src/mcp/dispatch/council.ts:96-104) drops `handoff_from` and the job vanishes from the successor's waits/changes. When save() takes the receipt's caller pane, take its `handoff_from` with it. Test: transfer a cross-project job, then save() the pre-transfer object and check the receipt keeps the successor pane and handoff_from. Budget ~40 source lines, 2 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: a Pi launch from the `dist/bundle/cli.js` package layout writes a launch record that readPiLaunch accepts; a process with no record still refuses",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: saving a pre-transfer job object after a cross-project handoff keeps the successor caller pane and handoff_from on the receipt",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "The land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [
+        {
+          "at": "2026-11-29T04:18:34.166Z",
+          "author": "main",
+          "text": "Main 2026-11-29: run qc8ffbea4edde1f1f restarts repair_rounds at 0 because the previous two runs ended on a reaper close refusal (reap-handback/01-02). This is the third milestone review round for role-presets (reviews j3f8cd5d33d2bdaad, je8e35c9468c0dd33). A repeated fallback or placement-identity gap goes to main, as lead ja43dffedcfe6a5b4 asked."
+        }
+      ],
+      "created_at": "2026-11-29T01:53:04.116Z",
+      "updated_at": "2026-11-29T04:18:34.166Z"
+    },
+    {
+      "number": 11,
+      "title": "Repair queued work: keep the repair fallback after scouts and show queued native resumes on the project board",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "Start 6 imp jobs on sol with a small brief and watch the 6th queue (pool 5); check the statusline queued count and that `hud panel` project board lists the queued job as queued, not closed",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets/07"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review je8e35c9468c0dd33 findings 3 and 5 (read that report). (3) A queued launch passes `repairFallback` to launchReservedJob only on the no-scout path (src/mcp/dispatch/orchestrator.ts:1260); after scouts, runReservedPrewalk calls launchReservedJob without it (line 430), so the late-exhaustion and pre-input quota handlers (lines ~1285, 1348-1356, 1455-1460) have no fallback and a repair with a caller-named scout can wait, finish its scout, then fail on a startup quota refusal without running its brief. Reconstruct the repair policy from the reserved route at target launch, including after prewalk recovery (a hook passed only in memory does not survive recovery). Test: a queued repair with a scout hits a pre-input quota refusal after the scout and runs the same brief on normal imp placement with route.fallback recording why. (5) Queueing a native continuation keeps the prior turn's `reaped_at` (orchestrator ~1736-1741); statusline and watcher handle this, but src/collectors/project-board.ts:688 drops the job from active work and :720 maps the linked ticket job state to `closed`. Use the current queued-resume state (`queued_resume` + status `queued`) on both board paths without discarding the reap evidence. Test the board shape. Budget ~50 source lines, 2 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: a queued repair with a scout that meets a pre-input quota refusal after the scout runs its brief on normal imp placement and records route.fallback",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: a queued native continuation that keeps its prior reaped_at appears in project board active work and its linked ticket job state is queued",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "The land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [
+        {
+          "at": "2026-11-29T04:18:34.187Z",
+          "author": "main",
+          "text": "Main 2026-11-29: third milestone round for role-presets, see the comment on role-presets/10."
+        }
+      ],
+      "created_at": "2026-11-29T01:53:04.116Z",
+      "updated_at": "2026-11-29T04:18:34.187Z"
+    },
+    {
+      "number": 12,
+      "title": "Repair Pi placement: resolve the model before provider switch and exhaustion classification",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets/08"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review je8e35c9468c0dd33 finding 4 (read that report). src/mcp/dispatch/places.ts:144,166-170 resolves Pi --model/--thinking after src/roles/roster.ts:742-754 has already classified the candidate, so provider switches (`switch_ids`), the exhaustion key and state are computed from the replaced model: with pi:anthropic switched off, a place whose pi_args name anthropic/... still returns state active with switch_ids [pi, pi:openai] and key pi:openai/..., and a quota refusal marks the wrong model. Resolve the final Pi model (one-job override beats place pi_args; otherwise the place's --model flag beats place.model) before roster evaluation, so availability, switch_ids, the exhaustion key, pool admission, argv and the receipt all use one value, and remove the post-classification model patch. No new setting, no roster UI change. Budget ~40 source lines, 2 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: a Pi place whose pi_args --model names a provider that is switched off is not active, and its switch_ids/key name that provider and model",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: a quota refusal on such a place marks the exhaustion key of the resolved model, not place.model",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "The land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [
+        {
+          "at": "2026-11-29T04:18:34.208Z",
+          "author": "main",
+          "text": "Main 2026-11-29: third milestone round for role-presets, see the comment on role-presets/10."
+        }
+      ],
+      "created_at": "2026-11-29T01:53:04.116Z",
+      "updated_at": "2026-11-29T04:18:34.208Z"
     }
   ]
 }

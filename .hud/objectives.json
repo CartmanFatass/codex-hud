@@ -57,8 +57,10 @@
       "evidence": [],
       "features": [
         "handoff",
-        "repair-route"
-      ]
+        "repair-route",
+        "reap-handback"
+      ],
+      "declared_at": "2026-11-29T04:18:06.990Z"
     },
     {
       "id": "engine",
