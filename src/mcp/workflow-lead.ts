@@ -378,6 +378,7 @@ export function buildAssumptionPacket(
     `Inspect the committed changes at ${head} in the worker checkout: ${job.cwd}`,
     `Escalation rule: ${q.escalation_rule ?? DEFAULT_ESCALATION_RULE}`,
     `Inspect the ticket, report and committed changes to judge the worker ${opts.blockers.length ? 'blockers and assumptions' : 'assumptions'} under the escalation rule. Do not edit the worktree or docs/spec.md.`,
+    ...(opts.trigger.startsWith('Frame gap:') ? ['The named frames win over the ticket’s prose. Verify the reported gap against the frames; a confirmed gap needs repair before landing, not a Todo.'] : []),
     'Use hud_report with one decision and a one-line `Reason:`:',
     '- `Decision: continue` if no owner decision or repair is needed before landing (a pending live try or owner try is never a blocker);',
     opts.blockers.length

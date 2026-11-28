@@ -28,6 +28,7 @@ import {
 } from './local-tickets.js';
 import { BUNDLED_ROOT, jobFiles } from './paths.js';
 import { piReportSettlement } from './pi-read-settlement.js';
+import { firstFrameGap } from './report-notes.js';
 import { directory, findJob, hudHome, jobCache, jobs, readRow } from './store/job-store.js';
 import { ensureJobWatcher } from './watch-pid.js';
 import {
@@ -170,7 +171,7 @@ export function judgeSettlement(
   const { lines: assumed, scopeAssumptions } = extractAssumedLines(text);
   const { blockers, tries } = extractReportNotes(text);
   const notes = { assumed, tries };
-  const trigger = assumptionTrigger(assumed, scopeAssumptions);
+  const trigger = firstFrameGap(text) ?? assumptionTrigger(assumed, scopeAssumptions);
   let head: string | undefined;
   if (!blockers.length && trigger && !deferAssumptions) {
     head = verifiedSourceHead(sourceJob);
@@ -1232,10 +1233,11 @@ function tickTicketQueue(
         if (needsHead && !head) { flag('worker', 'Verified worker commit unavailable'); continue; }
         if (blockers.length && head) {
           if (item.approved_assumptions_head !== head || item.approved_assumptions_sig !== sig) {
+            const blockerTrigger = trigger?.startsWith('Frame gap:') ? trigger : 'report declares Blockers:';
             if (q.handback_to === 'main' && !leadEnabled(q.root)) {
-              flag('blocker', 'report declares Blockers:', { assumption: { head, report_sig: sig } });
+              flag('blocker', blockerTrigger, { assumption: { head, report_sig: sig } });
             } else {
-              pendingAssumption ??= { item, job, head, sig, trigger: 'report declares Blockers:', assumed, blockers };
+              pendingAssumption ??= { item, job, head, sig, trigger: blockerTrigger, assumed, blockers };
             }
             continue;
           }

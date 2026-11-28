@@ -91,6 +91,35 @@ test('ticket add, update, get and mixed ready work from a linked checkout with t
   assert.deepEqual(readTicketWrites(f.home, f.main), { sample: sha256(bytes) }, 'no-op edit does not claim a hand edit');
 });
 
+test('ticket add and update require a golden acceptance item for named design frames', async t => {
+  const f = await checkout(t, ['true']);
+  const path = 'docs/design/x/preview.mjs';
+  const ticket = { ...draft('Match the preview'), what: `Build ${path} frame C1.` };
+  const add = tickets => ({ op: 'add', feature: 'sample', tickets });
+  const refuse = async (args, reason) => {
+    const { result } = await f.rpc('tools/call', { name: 'hud_tickets', arguments: args });
+    assert.equal(result.isError, true);
+    assert.match(JSON.parse(result.content[0].text).error, reason);
+  };
+  const error = /Golden-sample rule:.*docs\/design\/x\/preview\.mjs \(C1\)/;
+  await refuse(add([ticket]), error);
+  assert.equal(fs.existsSync(join(f.main, '.hud/tickets/sample.json')), false);
+  await refuse(add([{ ...ticket, acceptance: [`Golden test against ${path} frame C2.`] }]), error);
+  const { tickets: [first, second] } = await f.call('hud_tickets', add([
+    { ...ticket, acceptance: ['Golden test compares the render with frame C1 cell for cell.'] },
+    { ...draft('Update the documentation'), what: `Link to ${path}.` },
+  ]));
+  assert.deepEqual([first.number, second.number], [1, 2]);
+  const update = (ticket, patch) => ({ op: 'update', feature: 'sample', ticket, ...patch });
+  const before = fs.readFileSync(first.path, 'utf8');
+  await refuse(update(1, { acceptance: [{ id: 1, text: 'Behaviour is correct.' }] }), error);
+  const what = `Match the frames in \`${path}\`.`;
+  await refuse(update(2, { what }), /Golden-sample rule:.*docs\/design\/x\/preview\.mjs \(frames\)/);
+  assert.equal(fs.readFileSync(first.path, 'utf8'), before);
+  const fixed = await f.call('hud_tickets', update(2, { what, acceptance: [{ id: 1, text: 'Golden test against the named frames.' }] }));
+  assert.equal(fixed.ok, true);
+});
+
 test('an ordinary add reports receipt-save failure without changing the feature or duplicating tickets on retry', async t => {
   const f = await checkout(t, ['true'], { probe: `
     import fs from 'node:fs';

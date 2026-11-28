@@ -12,7 +12,7 @@ import { projectJobFilter } from '../roles/job-project.js';
 import { localProjectRoots, projectList, projectRoot } from '../roles/projects.js';
 import {
   compactHomePath, expandHomePath, legacyTicketRepo, LEGACY_TICKET_HEADER_END, normalizeHomePaths, parseMarkdownRepairRefs, parseTicketRef, readJsonTicketFeature,
-  renderTicketBrief, splitRemovals, storedTicket, ticketFeaturePath, ticketFeatureSlugs,
+  renderTicketBrief, sampledFrames, splitRemovals, storedTicket, ticketFeaturePath, ticketFeatureSlugs,
   TicketFeatureFull, type AcceptanceItem, type TicketFeatureDoc, type TicketRecord, type TicketRole,
 } from '../tickets/store.js';
 import { runTicketEdit } from '../tickets/archive.js';
@@ -112,7 +112,14 @@ export function ticketBrief(cwd: string, ticket: unknown, legacy: boolean, targe
   const matches = (repo?: string) => !target || (repo && registeredTicketRepo(target.home, repo) === target.root);
   const { mainRoot, checkout } = localProjectRoots(cwd);
   const stored = storedTicket(mainRoot, ticket);
-  if (stored) return stored.record ? (matches(stored.record.repo) ? renderTicketBrief(stored.record, stored.doc) : undefined) : null;
+  if (stored) {
+    if (!stored.record) return null;
+    if (!matches(stored.record.repo)) return;
+    const brief = renderTicketBrief(stored.record, stored.doc);
+    return sampledFrames(stored.record.what).length
+      ? `${brief.trimEnd()}\n\nThe named frames are the acceptance standard. Where the ticket’s words and a frame differ, the frame wins. Any difference you cannot close goes on a \`Frame gap:\` line in your report.\n`
+      : brief;
+  }
   if (!legacy) return;
   const path = namedTicketPath(checkout, ticket) ?? (checkout !== mainRoot ? namedTicketPath(mainRoot, ticket) : undefined);
   if (!path) return;

@@ -496,6 +496,37 @@ export function readTicketFeature(root: string, feature: string): TicketFeatureD
   }) };
 }
 
+const designPath = /(?<![\w.-])docs\/design\/[\w./-]*[\w/-]/g;
+const frameId = /\b[A-Z]\d+\b/g;
+
+/** A design path and a frame cue in the same sentence or line; no file or Markdown lookup. */
+export function sampledFrames(what: string) {
+  return what.split(/[.!?]\s+|[\r\n]+/).flatMap(clause => {
+    const paths = clause.match(designPath) ?? [];
+    const prose = clause.replace(designPath, ' ');
+    const ids = prose.match(frameId) ?? [];
+    return paths.length && (ids.length || /\bframes?\b/i.test(prose)) ? [{ paths, ids }] : [];
+  });
+}
+
+export function requireFrameGolden(ticket: TicketRecord): void {
+  const frames = sampledFrames(ticket.what);
+  if (!frames.length || ticket.acceptance.some(({ text }) => {
+    if (!/\bgolden[\s-]+(?:(?:frame|snapshot|render)[\s-]+)?tests?\b/i.test(text)) return false;
+    const paths: string[] = text.match(designPath) ?? [];
+    const ids: string[] = text.replace(designPath, ' ').match(frameId) ?? [];
+    if (!paths.length && !ids.length && /\b(?:the|named|sampled)\s+frames?\b/i.test(text)) return true;
+    return frames.every(frame => {
+      const namesPaths = frame.paths.every(path => paths.includes(path));
+      return frame.ids.length && ids.length
+        ? (!paths.length || namesPaths) && frame.ids.every(id => ids.includes(id))
+        : namesPaths;
+    });
+  })) return;
+  const found = frames.flatMap(({ paths, ids }) => paths.map(path => `${path} (${ids.join(', ') || 'frames'})`));
+  throw new Error(`Golden-sample rule: add an acceptance item naming a golden test against ${[...new Set(found)].join('; ')}`);
+}
+
 export function renderTicketBrief(ticket: TicketRecord, feature: Pick<TicketFeatureDoc, 'objective' | 'spec_path'> = {}): string {
   const objective = ticket.objective ?? feature.objective;
   return [

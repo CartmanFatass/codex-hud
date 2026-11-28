@@ -588,6 +588,17 @@ test('ready mixes JSON and legacy; hud_create renders a ticket-only brief and ig
   }
 });
 
+test('hud_create tells a sampled-ticket worker that the frame wins', async t => {
+  const f = await fixture(t);
+  const draft = { title: 'Match the preview', what: 'Build frame C1 from `docs/design/x/preview.mjs`.',
+    acceptance: ['Golden test against C1.'], blocked_by: [] };
+  await f.call('hud_tickets', { op: 'add', feature: 'sample', tickets: [draft] });
+  const job = await f.call('hud_create', { role: 'general', ticket: 'sample/01' });
+  const brief = fs.readFileSync(join(job.task_dir, 'brief.md'), 'utf8');
+  assert.equal(brief.split('\n').filter(line => line.includes('the frame wins')).length, 1);
+  assert.match(brief, /^The named frames are the acceptance standard\..*the frame wins\..*`Frame gap:` line/m);
+});
+
 test('hud_create renders a cross-repo ticket from the caller tracker, not the target with the same ref', async t => {
   const f = await fixture(t), cwd = initRepo(f.root);
   fs.writeFileSync(join(f.env.HUD_HOME, 'projects.json'), JSON.stringify({ version: 1, projects: [{ root: f.root }, { root: cwd }] }));

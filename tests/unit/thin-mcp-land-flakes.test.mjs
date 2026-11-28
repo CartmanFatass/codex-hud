@@ -2047,7 +2047,7 @@ test('promoted flake auto-land notifies main on land failure', { timeout: 35_000
     `expected land failure notice to main, got: ${JSON.stringify(mainNotices)}`);
 });
 
-test('flake report with a Blockers line or scope assumption does not land and notifies main', { timeout: 35_000 }, async t => {
+test('flake report with a Blockers line, scope assumption or frame gap does not land and notifies main', { timeout: 35_000 }, async t => {
   const f = await checkout(t, ['true'], { after: [] });
   setFlakesConfig(f, { feature: 'test-flakes' });
 
@@ -2077,6 +2077,13 @@ test('flake report with a Blockers line or scope assumption does not land and no
       commitFix: false,
       report: 'Could not reproduce the flake locally.\nBlockers: none\n',
       expectedReason: /without a commit/i,
+    },
+    {
+      id: 'j0000000000000a34',
+      ticket: 'test-flakes/04',
+      commitFix: true,
+      report: 'Fixed flake.\nBlockers: none\nFrame gap: C1 row 2 still wraps.\n',
+      expectedReason: /Frame gap: C1 row 2 still wraps/,
     },
   ];
 

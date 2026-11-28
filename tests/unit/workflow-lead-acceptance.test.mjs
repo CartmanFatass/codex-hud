@@ -141,6 +141,30 @@ for (const { label, handback_to, report, expectedKind } of [
   });
 }
 
+test('a sampled ticket queue brief says the frame wins and a Frame gap reaches the lead before land', { timeout: 45_000 }, async t => {
+  const f = await setupWorkflowProject(t, { count: 0 });
+  const added = await f.call('hud_tickets', { op: 'add', cwd: f.root, feature: 'sample', tickets: [{
+    title: 'Match the preview', what: 'Build `docs/design/x/preview.mjs` frame C1.',
+    acceptance: ['Golden test compares the output with C1.'], blocked_by: [],
+  }] });
+  assert.equal(added.ok, true);
+  const { flow } = await f.call('hud_tickets', { op: 'run', feature: 'sample', cwd: f.root });
+  const [job] = await f.jobs(flow, 1);
+  assert.match(fs.readFileSync(join(f.dir(job), 'brief.md'), 'utf8'),
+    /^The named frames are the acceptance standard\..*the frame wins\..*`Frame gap:` line/m);
+  await f.settle(job, { report: 'Done.\nBlockers: none\n- **Frame gap:** C1 row 2 still wraps.\nRemoves: none\n' });
+  await until(() => f.flow(flow).active_lead?.kind === 'assumption', t.signal);
+  const waiting = f.flow(flow), lead = waiting.active_lead.job;
+  assert.equal(waiting.active_lead.worker_job, job);
+  assert.equal(waiting.tickets[0].land, undefined);
+  const packet = fs.readFileSync(join(f.dir(lead), 'brief.md'), 'utf8');
+  assert.match(packet, /Trigger: Frame gap: C1 row 2 still wraps\./);
+  assert.match(packet, /a confirmed gap needs repair before landing/);
+  await f.settleLead(lead, 'Decision: repair\nReason: C1 row 2 must not wrap.\n');
+  await until(() => f.flow(flow).tickets[0].failed, t.signal);
+  assert.equal(f.flow(flow).tickets[0].land, undefined);
+});
+
 test('a report blocker goes to the assumption lead even with final acceptance to main; continue records it as a todo and lands', { timeout: 45_000 }, async t => {
   const f = await setupWorkflowProject(t, { count: 1 });
   const { flow } = await f.call('hud_tickets', { op: 'run', feature: 'sample', cwd: f.root, handback_to: 'main' });

@@ -1,4 +1,4 @@
-/** Pure parsers for worker report notes (Blockers:, Try:, Assumed:). */
+/** Pure parsers for worker report notes (Blockers:, Try:, Assumed:, Frame gap:). */
 
 export const declaresNone = (value: string) => /^none\p{P}*$/iu.test(value.trim());
 
@@ -29,7 +29,7 @@ const noteHeadingNoColon = new RegExp(
   'i',
 );
 const knownReportField = new RegExp(
-  `^[ \\t]*(?:[-*][ \\t]+|${REPORT_MARKDOWN_HEADING_PREFIX})?(?:\\*\\*)?(?:Blockers|Try|Removes|Assumed|Todo|Decision|Reason|Answer|Owner approval)(?:\\*\\*)?:|^[ \\t]*${REPORT_MARKDOWN_HEADING_PREFIX}(?:\\*\\*)?(?:Blockers|Try)(?:\\*\\*)?[ \\t]*$`,
+  `^[ \\t]*(?:[-*][ \\t]+|${REPORT_MARKDOWN_HEADING_PREFIX})?(?:\\*\\*)?(?:Blockers|Try|Removes|Assumed|Frame gap|Todo|Decision|Reason|Answer|Owner approval)(?:\\*\\*)?:|^[ \\t]*${REPORT_MARKDOWN_HEADING_PREFIX}(?:\\*\\*)?(?:Blockers|Try)(?:\\*\\*)?[ \\t]*$`,
   'i',
 );
 const inlineFieldStop = new RegExp(
@@ -256,6 +256,11 @@ export function extractReportNotes(reportText: string): { blockers: string[]; tr
     }
   }
   return { blockers, tries };
+}
+
+export function firstFrameGap(reportText: string): string | undefined {
+  const match = /^[ \t]*(?:[-*][ \t]+|#{1,6}[ \t]+)?(?:\*\*)?Frame gap(?:\*\*)?:(?:\*\*)?([^\r\n]*)/im.exec(reportText);
+  if (match) return `Frame gap: ${cleanInlineNote(match[1]).slice(0, 400)}`.trimEnd();
 }
 
 export function extractAssumedLines(reportText: string): { lines: string[]; scopeAssumptions: string[] } {

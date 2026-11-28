@@ -240,7 +240,7 @@
       "number": 7,
       "title": "Tickets that name a design sample must carry a frame golden test; dispatched briefs say the frame wins",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "owner_try": false,
       "live_try": "none",
       "approved_removals": [],
@@ -251,22 +251,29 @@
         {
           "id": 1,
           "text": "Test: adding a ticket whose `what` names `docs/design/x/preview.mjs` frame C1 without a golden acceptance item is refused; with one it is accepted",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Test: the dispatched brief of such a ticket carries the frame-wins line; a report with `Frame gap:` blocks auto-land",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "docs/reference.md documents the check; the land gate passes",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-28T21:10:25.718Z",
+        "job": "jcb7d64c531195bb8",
+        "flow": "fcb7d64c531195bb8",
+        "replay_base": "312e317c01a4f7ff13955b65e309803a04f987b3",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T20:41:02.779Z",
-      "updated_at": "2026-11-28T20:41:02.779Z"
+      "updated_at": "2026-11-28T21:10:25.718Z"
     },
     {
       "number": 8,

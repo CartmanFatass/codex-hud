@@ -44,7 +44,7 @@ function notDoneNotes(dir: string): string[] {
       open = true;
       numberedIndent = header[1] ? raw.length - raw.trimStart().length : undefined;
       if (header[2]) notes.push(header[2]);
-    } else if (/^#{1,6}\s|^(?:[-*]\s+)?(?:\*\*)?(?:Blockers|Try|Assumed|Removes|Todo)(?:\*\*)?:/i.test(line) ||
+    } else if (/^#{1,6}\s|^(?:[-*]\s+)?(?:\*\*)?(?:Blockers|Try|Assumed|Frame gap|Removes|Todo)(?:\*\*)?:/i.test(line) ||
                (numberedIndent !== undefined && /^\d+\.\s/.test(line) && raw.length - raw.trimStart().length <= numberedIndent)) {
       open = false;
     } else if (open && line) {

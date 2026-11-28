@@ -6,7 +6,7 @@ import { localProjectRoots } from '../roles/projects.js';
 import { runTicketEdit, type TicketEditWriter } from '../tickets/archive.js';
 import { commitTicketWrites } from '../tickets/commit.js';
 import {
-  canonicalTicketRef, legacyTicketPaths, normalizeHomePaths, parseTicketRef, readJsonTicketFeature, readTicketFeature, resolveArchivedTicket,
+  canonicalTicketRef, legacyTicketPaths, normalizeHomePaths, parseTicketRef, readJsonTicketFeature, readTicketFeature, requireFrameGolden, resolveArchivedTicket,
   splitRemovals, storedTicket, ticketFeaturePath, ticketNumber, ticketRef, TICKET_FEATURE, TICKET_KINDS, TICKET_ROLES,
   TICKET_STATUSES, type TicketFeatureDoc, type TicketRecord,
 } from '../tickets/store.js';
@@ -168,6 +168,7 @@ export async function editTickets(cwd: string, args: Record<string, unknown>, ho
       };
       patch(ticket, draft, at);
       if (extracted?.liveTry) ticket.what = extracted.what;
+      requireFrameGolden(ticket);
       doc!.tickets.push(ticket);
       return ticket;
     });
@@ -217,6 +218,7 @@ export async function editTickets(cwd: string, args: Record<string, unknown>, ho
       if (!Array.isArray(item.tick)) return invalid('tick');
       for (const id of item.tick) acceptance(id).done = true;
     }
+    requireFrameGolden(ticket);
     let path = ticketFeaturePath(mainRoot, doc.feature);
     if (JSON.stringify(ticket) !== base) {
       ticket.updated_at = at;

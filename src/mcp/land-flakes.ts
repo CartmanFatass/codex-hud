@@ -33,7 +33,7 @@ import { startLand, validLandConfig } from './land.js';
 import { ticketBlockersByKey } from './local-tickets.js';
 import { jobFiles } from './paths.js';
 import { piReportSettlement } from './pi-read-settlement.js';
-import { extractAssumedLines, extractReportNotes } from './report-notes.js';
+import { extractAssumedLines, extractReportNotes, firstFrameGap } from './report-notes.js';
 import { ensureJobWatcher } from './watch-pid.js';
 
 export { parseFlakeCases, type FlakeCase } from '../tickets/flake-cases.js';
@@ -862,6 +862,8 @@ export async function settleAutoLandFlakeJob(
       }
     }
 
+    const frameGap = firstFrameGap(reportText);
+    if (frameGap) return persistBlock(frameGap, sig);
     const { blockers } = extractReportNotes(reportText);
     if (blockers.length) {
       return persistBlock(`Blockers: ${blockers[0]}`, sig);
