@@ -210,7 +210,7 @@
     {
       "number": 5,
       "title": "hud objectives migrate: lossless preview and apply for one project",
-      "status": "ready-for-agent",
+      "status": "done",
       "main_review": true,
       "owner_try": false,
       "live_try": "On a copy of a registered project in a temporary HUD home: `hud objectives migrate --cwd DIR` prints the plan and changes nothing; with a comment line added inside the Waiting section it refuses naming the line; after removing it, `--apply` writes the JSON, removes the Objective file and the Waiting section, and makes one commit touching only those paths; a second `--apply` reports nothing to do.",
@@ -224,37 +224,44 @@
         {
           "id": 1,
           "text": "Preview changes no file, index entry or receipt and prints every Objective, request, assigned ID and the exact spans to be removed",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Each refusal in the design's list has a test and leaves every file byte-identical",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "After apply the typed projection equals the legacy projection (requests, order, dependencies, goals, links), and every byte of STATE.md outside the Waiting section is unchanged",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "Apply makes one commit containing only the JSON, the removed Objective file and STATE.md; unrelated staged or dirty files are untouched",
-          "done": false
+          "done": true
         },
         {
           "id": 5,
           "text": "A Git failure before HEAD moves restores the pre-write files; a repeated apply is a no-op; mixed inputs are refused",
-          "done": false
+          "done": true
         },
         {
           "id": 6,
           "text": "No synthetic receipts and no invented dates: fields without an exact receipt match stay undated",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-28T23:58:37.469Z",
+        "job": "j539abb682eb1ae49",
+        "flow": "f539abb682eb1ae49",
+        "replay_base": "8d218b45410459b935d09746e97af139bb404540",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T21:37:55.309Z",
-      "updated_at": "2026-11-28T21:37:55.309Z"
+      "updated_at": "2026-11-28T23:58:37.469Z"
     },
     {
       "number": 6,

@@ -25,6 +25,7 @@ export async function main(args: readonly string[], io: HudIO): Promise<number> 
     if (args[0] === 'trust') return await trustCommand(args.slice(1), io);
     if (args[0] === 'setup') return await setupCommand(args.slice(1), io);
     if (args[0] === 'tickets') return await ticketsCommand(args.slice(1), io);
+    if (args[0] === 'objectives') return await (await import('./objectives.js')).objectivesCommand(args.slice(1), io);
     if (args[0] === 'watch') return await watchCommand(args.slice(1), io);
     if (args[0] === 'council') {
       const mod = args.length === 4 && args[2] === '--via' && args[3] === 'claude-mod';
@@ -62,6 +63,7 @@ export async function main(args: readonly string[], io: HudIO): Promise<number> 
           '       hud tickets sync [--cwd DIR]  Mirror GitHub parent/sub-issues into .hud/tickets/\n' +
           '       hud tickets commit [--cwd DIR]  Commit HUD-written ticket files in main\n' +
           '       hud tickets migrate [--cwd DIR] [--delete-legacy]  Convert .scratch/*/issues/*.md into .hud/tickets/\n' +
+          '       hud objectives migrate [--cwd DIR] [--apply]  Preview or commit one project’s legacy Objective and request migration\n' +
           '       hud unattended --help     Keep selected Objectives moving without a main session\n' +
           '       hud handoff stamp|switch|ack <file>  Prepare, start or acknowledge a main-session handoff\n' +
           '       hud watch [--all]         Stream job change lines for this pane (or all jobs)\n' +
@@ -81,7 +83,7 @@ export async function main(args: readonly string[], io: HudIO): Promise<number> 
       );
       return 0;
     }
-    io.stderr('invalid_command: hud panel|statusline|import|trust|setup|tickets|unattended|handoff|watch|act|select-send|council|workflow|board|doctor|stats|day|archive|codex|codex-hud|uninstall\n');
+    io.stderr('invalid_command: hud panel|statusline|import|trust|setup|tickets|objectives|unattended|handoff|watch|act|select-send|council|workflow|board|doctor|stats|day|archive|codex|codex-hud|uninstall\n');
     return 2;
   } catch (error) {
     if (error instanceof CliError) {

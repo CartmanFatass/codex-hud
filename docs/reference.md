@@ -98,6 +98,7 @@ hud setup --remove        # drop project registration; leave .hud/
 hud tickets show <feature>[/<NN>]  # print one ticket or all tickets in a feature as Markdown
 hud tickets sync [--cwd DIR]  # mirror GitHub parent/sub-issues into .hud/tickets/
 hud tickets migrate [--cwd DIR] [--delete-legacy]  # convert .scratch/*/issues/*.md into .hud/tickets/
+hud objectives migrate [--cwd DIR] [--apply]       # preview or migrate one registered project’s legacy records
 hud board [--cwd DIR] [--out FILE] [--open]  # write the project's HTML review board, print its path
 hud codex --model gpt-5    # Codex arguments pass through; bar runs on the herdr pane strip
 ```
@@ -930,6 +931,8 @@ Use `hud_objective` with `op: "set"`, `cwd`, `id` and any changed fields (`title
 The tool writes atomically to the registered main checkout, not the calling worktree, and caps the document at 64 KiB. `hud tickets commit` sweeps matching HUD-written bytes. Commit or revert an uncommitted hand edit before asking HUD to write; hand edits do not create receipts. If only legacy records exist, edits require `hud objectives migrate` first. One receipt per material change (creation, state, title, then result, in that order if several apply) goes to private `$HUD_HOME/events/YYYY-MM.jsonl`. A changed result includes a bounded excerpt and a digest of its full text, regardless of the primary change kind.
 
 Use `hud_objective` with `op: "request"`, `cwd`, `text` (one line), optional `objective` (an existing ID), `waits: true` if work is waiting, and optional `waits_on` (an array of canonical ticket refs, e.g. `["sample/01"]`). Pass those as arguments, not as suffix markers in `text`. Use `op: "resolve"`, `cwd`, `request` (e.g. `r3`), and optional `resolution` (`resolved` by default, or `withdrawn`) and `note` to remove it. Both operations append a request receipt with project, request ID, Objective if linked, whether work waited, change, time and known caller identity. Resolving does not mark tickets.
+
+Run `hud objectives migrate --cwd DIR` to preview the Objectives, request IDs and exact byte spans the migration would remove from the registered main checkout. Move explanatory prose and decision notes out of the legacy Waiting section before retrying a refusal. Once the preview is reviewed and toktrack can read the typed file, drain pending Objective writes and commit the input files. Run the same command with `--apply` at a quiet moment to write `.hud/objectives.json`, remove `.hud/objectives.md` and only the Waiting section of STATE, and commit those changes without including unrelated staged work. The migration writes no event receipts.
 
 Each Project page keeps its own cursor and scroll, even across panel reloads. Esc or the crumb (`‹ Project › Page`) returns to the overview.
 Enter on `N more` reveals the remaining requests. Enter on a request opens its whole text, including continuation lines; Esc or the crumb returns to its row, and `o` opens STATE.md. Old accept records can still settle legacy slice IDs.
