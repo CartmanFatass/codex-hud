@@ -1,11 +1,10 @@
 import type { EngineInterface, On, ToolCallInput } from 'claude-code';
 import { reportRead } from './compact';
+import { IMPLEMENTERS, READ_ONLY } from './isolation-roles';
 import { field, record, slimRoster } from './short-convention';
 
 const HUD = /^mcp__((?:\w*_)?hud)__hud_(create|tickets|close|roster|wait|read)$/;
 const JOB = /^j[0-9a-f]{16}$/;
-const IMPLEMENTERS = ['imp', 'frontend-imp'];
-const READ_ONLY = ['sonic', 'oracle', 'architect', 'reviewer', 'pro', 'flow'];
 const SETTLED = ['idle_grace', 'closed', 'done', 'failed', 'stopped'];
 const WATCH_HINT = 'The HUD mod watch is live and wakes this session on events. Keep working until notified; use hud_read without wait_ms.';
 // Match a command, not prose mentioning it. `hud watch --help` does not start a watcher.
@@ -58,7 +57,7 @@ export function registerConvention(on: On, watchLive: () => boolean) {
     if (name === 'create') {
       const batch = Array.isArray(args.jobs) ? args.jobs : undefined;
       if ((batch ?? [args]).some(missingIsolation))
-        return { deny: 'Set isolation explicitly for imp and frontend-imp: "worktree" for code/build/test, "none" for docs/design samples.' };
+        return { deny: 'Set isolation explicitly for implementer roles: "worktree" for code/build/test, "none" for docs/design samples.' };
       const mcp = e as Extract<ToolCallInput, { tool: `mcp__${string}__${string}` }>;
       if (batch?.some(readOnlyWorktree))
         return next({ ...mcp, jobs: batch.map(item => readOnlyWorktree(item) ? { ...record(item), isolation: 'none' } : item) });

@@ -24,19 +24,19 @@ function tools(on: On, raw = passed) {
 test('implementers choose isolation explicitly on single and batch creates; retries inherit', async ($, on) => {
   mock.env(on, {});
   const calls = tools(on);
-  for (const role of ['imp', 'frontend-imp']) {
+  for (const role of ['imp', 'frontend-imp', 'frontier-imp', 'prototyper']) {
     expect((await $.tool.call({ tool: create, role, task: 'Write a patch' })).deny).toContain('Set isolation explicitly');
     for (const extra of [{ isolation: 'none' }, { isolation: 'worktree' }, { retry_of: job }])
       expect((await $.tool.call({ tool: create, role, task: 'A brief', ...extra })).result).toBe(passed);
   }
-  expect((await $.tool.call({ tool: create, jobs: [{ role: 'oracle' }, { role: 'frontend-imp' }] })).deny).toContain('Set isolation explicitly');
-  expect(calls.length).toBe(6);
+  expect((await $.tool.call({ tool: create, jobs: [{ role: 'oracle' }, { role: 'prototyper' }] })).deny).toContain('Set isolation explicitly');
+  expect(calls.length).toBe(12);
 });
 
 test('read-only roles use no worktree in a single create or a mixed batch', async ($, on) => {
   mock.env(on, {});
   const calls = tools(on);
-  for (const role of ['sonic', 'oracle', 'architect', 'reviewer', 'pro', 'flow']) {
+  for (const role of ['sonic', 'oracle', 'architect', 'reviewer', 'pro', 'flow', 'innovator']) {
     await $.tool.call({ tool: create, role, isolation: 'worktree' });
     expect(calls.at(-1)?.isolation).toBe('none');
   }

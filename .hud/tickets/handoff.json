@@ -150,7 +150,7 @@
       "number": 5,
       "title": "Sync worker rules: golden-sample rule, role lists, stale delegation refs",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "owner_try": false,
       "live_try": "none",
       "approved_removals": [],
@@ -161,27 +161,34 @@
         {
           "id": 1,
           "text": "Instruction files carry the golden-sample rule; frontend-implementer no longer invites free design when the brief names frames; their tests pass",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "convention.ts treats frontier-imp/prototyper as implementers and innovator as read-only, with a test that fails if a role is added to one source but not the other",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "delegation.md no longer names .scratch issues, brief_file on ticket dispatch or singular scout",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "The land gate passes",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-28T20:37:12.135Z",
+        "job": "jafa80fbb0f454cd3",
+        "flow": "fafa80fbb0f454cd3",
+        "replay_base": "add0be7b541157877b712d9699da853614401415",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T20:25:21.913Z",
-      "updated_at": "2026-11-28T20:25:21.913Z"
+      "updated_at": "2026-11-28T20:37:12.135Z"
     },
     {
       "number": 6,

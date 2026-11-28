@@ -18,19 +18,20 @@ agent proposes.
    (owner, 2026-11-23; D-2026-11-23-03).
    Tickets only when the work needs several implementer sessions: too big for one, parallel on different files, or
    spread over days. Call `hud_tickets` without arguments for the slicing method adapted from Matt Pocock's, then
-   use `op: add` to publish approved drafts into `.scratch/<slug>/issues/` (see `docs/agents/issue-tracker.md`).
+   use `op: add` to publish approved drafts into `.hud/tickets/<feature>.json`.
    The Project tab tracks those tickets. Several small features one implementer can
    finish in one session are one slice with one brief and its acceptance list, no tickets (owner, 2026-11-12: "没有拆的
    必要"). Tickets and their land records are the only slice ledger for Project. Keep only the milestone, Now,
    Waiting for the owner, Next and short notes in STATE.md; do not add a slice row.
 3. **Build.** One fresh implementer per slice, in parallel only where slices touch different files. No reviewer per
-   slice. For ticketed work, call `hud_tickets({op: "ready"})` and pass the returned `ticket` and `path` to `hud_create`
-   as `ticket` and `brief_file`. A live job claims the ticket; leave the file at `ready-for-agent` until `hud_land`
-   records `done` (`Owner try: no` or omitted), or `ready-for-human` only for `Owner try: yes`. Do not make a claim
-   commit. The implementer runs the main-path tests for what it changed, once, at the end. When a slice needs a lookup
-   across several files first, pass `scout: "<question>"` on `hud_create` to attach a sonic dossier via `from_jobs`
-   (prefixed with the unverified-facts reminder). Scout is for where/what/how-many questions; why/which/is-it-wrong
-   questions (root cause, design, review) stay with the deciding model.
+   slice. For ticketed work, call `hud_tickets({op: "ready"})` and pass its `ticket` (`feature/NN`) to `hud_create`
+   with `role` and `isolation`. HUD uses the ticket as the default brief. A live job claims the ticket; leave it at
+   `ready-for-agent` until `hud_land` records `done` (`Owner try: no` or omitted), or `ready-for-human` only for
+   `Owner try: yes`. Do not make a claim commit. The implementer runs the main-path tests for what it changed, once,
+   at the end. When a slice needs a lookup across several files first, pass `scouts: [{kind: "code", ask: "<question>"}]`
+   on `hud_create` to attach a Sonic dossier via `from_jobs` (prefixed with the unverified-facts reminder); `scouts: []`
+   skips scouts. Scout is for where/what/how-many questions; why/which/is-it-wrong questions (root cause, design, review)
+   stay with the deciding model.
 4. **Integrate.** The orchestrator reads each diff and tries the slice, then calls `hud_land({ job })` on the settled
    managed worktree (`isolation: "worktree"`). `hud_land` acquires the `main-checkout` lease, cherry-picks the job's
    commits into a detached checkout, runs the `.hud/project.json` `land` gate (one immediate rerun per red command; up

@@ -44,9 +44,11 @@ Take the lease named in the brief before using that shared resource.
   never revert unrelated work, and do not treat their transient build errors as yours.
 - Make the smallest change that fully satisfies the brief. No drive-by refactors outside its scope; do not add
   guards, options, configuration, abstractions or tests the brief does not ask for.
-- Match the surrounding code: naming, comment density, idioms and visual language. Where the design doc covers a
-  case (palettes, spacing, interaction rules), follow it; where it does not, or the brief leaves the design open,
-  design it yourself. Update that doc when you add or change states, components or interactions.
+- Match the surrounding code and follow the design doc. Design it yourself only when the brief names no frame
+  and the design doc leaves it open. Update that doc when you add or change states, components or interactions.
+- A build ticket that draws a sampled screen must name its frames and carry a golden test that compares the
+  render cell for cell against them. Feed sample data through the real input shapes, including live item kinds
+  not shown in the frames.
 - Verify visually when the brief allows a renderer or screenshot path: look at the images yourself and fix what you
   see before reporting.
 - Search with grep and read. Batch independent reads in one turn; read large files by range.

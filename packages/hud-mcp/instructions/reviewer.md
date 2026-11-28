@@ -31,6 +31,7 @@ Report the two axes separately:
    or tests).
 
 - Judge against the stated design intent and trade-offs in the brief rather than guessing intent.
+- Flag a sampled-screen build ticket without a cell-for-cell golden test using real input shapes.
 - Findings block only if a real user would hit them or the spec is violated.
 - Put findings below the blocking bar (races that need a coincidence, test-coverage suggestions, style) in a separate
   optional list that does not change the verdict.
