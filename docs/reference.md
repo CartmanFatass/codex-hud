@@ -90,6 +90,8 @@ hud doctor <jobId>        # print one job's local facts without changing it
 hud stats [--days N] [--by role|model|route|feature]  # per-job usage and outcomes
 hud day [--project]        # today's landings, worker outcomes, and flaky gates
 hud handoff stamp <file>   # add or refresh local Git and HUD facts on a handoff
+hud handoff switch <file>  # request a fresh main in the same herdr workspace
+hud handoff ack <file>     # successor only, after reading the requested file
 hud setup --detect        # print this project's worker setup as JSON
 hud setup --apply PLAN    # write .hud/ from a plan
 hud setup --remove        # drop project registration; leave .hud/
@@ -134,6 +136,11 @@ Working, queued and waiting-orchestrator jobs come first regardless of age: top-
 An unattended hold is `open` if the queue still has a run-level hold or the held ticket is confirmed nonterminal. Landed items and tickets now `done`, `wontfix`, or `ready-for-human` are omitted. A ticket whose status cannot be verified from the project ticket store is `unverified`, not open.
 Each list shows at most 50 rows, with `+N more` counting eligible rows beyond that limit and `unavailable` for unreadable sources.
 The command does not start a successor or mark reports read.
+
+Use `/handoff [slug]` in Claude mod, or run `hud handoff switch <file>` from a herdr-hud main session after stamping. There is no automatic trigger.
+The detached switcher starts the same client in the same workspace and working directory, carrying the account environment and launch flags except session and worker bindings. It does not add permissions or write launch environment values to the receipt.
+The successor receives one prompt naming the file and asking it to run `hud handoff ack <file>` after reading it. Leave the old tab open while the switch is pending; HUD closes it only after ack (up to ten minutes), with identity re-verified. It won't close a tab with other panes.
+An acknowledged successor gets the old pane's running jobs and open questions rather than another main in the project. Before cutover, a failure leaves the old tab open and rolls back the new tab. The switcher's private result or reason is recorded in `$HUD_HOME/handoff/<old-pane>.json` (up to 32 receipts, expiring after seven days).
 
 The MCP exposes **hud_roster**, **hud_create**, **hud_read**, **hud_wait**, **hud_peek**, **hud_send**, **hud_respond**, **hud_close**, **hud_land**, **hud_workflow**, **hud_lease**, **hud_objective**, **hud_schedule**, and **hud_tickets**.
 Call `hud_roster` when project dispatch context is missing or stale.
@@ -796,7 +803,7 @@ The panel uses the shared herdr dock.
   The band refreshes while the watch runs; after the ten-minute idle exit it updates at the next restart (a HUD call or panel decision).
 - **Owner commands.**
   In an owner session (not a worker's) the mod declares slash commands that run at once, even mid-turn, and print for the owner only: their output is shown and goes in no model request, and no MCP schema is added.
-  The exception is `/council <request>`: it authorizes one council and submits the request to the main session.
+  `/council <request>` authorizes one council and submits the request to main. `/handoff [slug]` asks main to write a handoff with the `hud-handoff` skill, stamp it, and request a switch.
   `/hud` shows or collapses the dock without stopping it and reports its state (`opened`, `shown`, `hidden`, or `closed`; in herdr, elsewhere the command handles it). `/hud on` opens or expands it, `/hud off` collapses it, `/hud close` stops its process, and `/hud status` reports `shown`, `hidden`, or `closed`.
   `/jobs` lists running jobs and unread reports and `/jobs <id>` peeks one, without marking a report read.
   `/answer <job> <qN> <answer>`, `/try` (Accept all), `/retry <job>` and `/stop <job>` run `hud act`, so they do what the panel does: an answer writes `qa/qN.answer.md` once, resumes a headless job and tells the main session (`ANSWERED qN from panel`); a retry records the request for the main session to decide; `/stop` asks first unless the job is finished.

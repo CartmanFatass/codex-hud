@@ -16,6 +16,7 @@ import { herdrEndpoint, request as herdrRequest, watchHerdrPane, type HerdrReply
 import { readJsonFile, writePrivateFile } from '../utils/atomic-fs.js';
 import { directRecipient } from '../workflows/scope.js';
 import { herdrId, herdrResult, isRecord, runCommand, runHerdr } from './herdr-run.js';
+import { readHandoff } from './handoff-state.js';
 import { getJobIndexCache } from './job-index-cache.js';
 import { jobCallerPane } from './job-pane.js';
 import {
@@ -1015,7 +1016,7 @@ const isMainAgentPane = (p: LivePane, workerPanes: ReadonlySet<string>) =>
 
 export type NoticeOrigin = {
   job?: string;
-  pane?: string | null; origin_mcp?: { pid: number; start: string }; project_root?: string | null; workspace?: string;
+  pane?: string | null; handoffPane?: string | null; origin_mcp?: { pid: number; start: string }; project_root?: string | null; workspace?: string;
 };
 
 /** Share one lazy snapshot across a scan. Pull/answer can take the own-origin fast path. */
@@ -1032,11 +1033,21 @@ export function noticeResolver(home: string, env = process.env, load = () => loa
     if (!live?.panes) return { kind: 'unknown' };
     const { panes, workerPanes } = live;
     const mains = panes.filter(p => isMainAgentPane(p, workerPanes));
-    if (pane && mains.some(p => p.pane_id === pane) && reader?.pane !== pane) return reader ? none : target(pane);
-    const candidates = mains.filter(p => {
+    const inProject = (p: LivePane) => {
       const cwd = p.foreground_cwd ?? p.cwd;
-      return (!reader || reader.use === 'wake' || p.pane_id === reader.pane) && root && cwd && (cwd === root || sharedRoot(cwd) === root);
-    });
+      return root && cwd && (cwd === root || sharedRoot(cwd) === root);
+    };
+    // A route is published before tab.close, but used only once the old pane is gone.
+    const predecessor = origin.handoffPane ?? origin.pane;
+    if (herdrId(predecessor) && !panes.some(p => p.pane_id === predecessor)) {
+      const rec = readHandoff(home, predecessor), next = rec?.next;
+      if (next && (rec.state === 'closing' || rec.state === 'complete') && mains.some(p =>
+        p.pane_id === next.paneId && p.tab_id === next.tabId && p.launch_id === next.launchId && p.terminal_id === next.terminalId && inProject(p))) {
+        return !reader || reader.pane === next.paneId ? target(next.paneId) : none;
+      }
+    }
+    if (pane && mains.some(p => p.pane_id === pane) && reader?.pane !== pane) return reader ? none : target(pane);
+    const candidates = mains.filter(p => (!reader || reader.use === 'wake' || p.pane_id === reader.pane) && inProject(p));
     const score = (p: LivePane) => (watching(p.pane_id, home) ? 4 : 0) + (origin.workspace && p.workspace_id === origin.workspace ? 2 : 0);
     const best = candidates.sort((a, b) => score(b) - score(a) || a.pane_id.localeCompare(b.pane_id))[0];
     return best && (!reader || best.pane_id === reader.pane) ? target(best.pane_id) : none;

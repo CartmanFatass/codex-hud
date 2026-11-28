@@ -63,7 +63,7 @@ export async function main(args: readonly string[], io: HudIO): Promise<number> 
           '       hud tickets commit [--cwd DIR]  Commit HUD-written ticket files in main\n' +
           '       hud tickets migrate [--cwd DIR] [--delete-legacy]  Convert .scratch/*/issues/*.md into .hud/tickets/\n' +
           '       hud unattended --help     Keep selected Objectives moving without a main session\n' +
-          '       hud handoff stamp <file>   Stamp local runtime facts onto a handoff\n' +
+          '       hud handoff stamp|switch|ack <file>  Prepare, start or acknowledge a main-session handoff\n' +
           '       hud watch [--all]         Stream job change lines for this pane (or all jobs)\n' +
           '       hud act answer|try|retry|stop|pause|resume  Owner actions from a command (--help)\n' +
           '       hud select-send --help    Send a herdr pane selection to the responsible main session\n' +

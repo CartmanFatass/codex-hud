@@ -51,7 +51,7 @@ const run = ($: Engine, command: string, args = '') =>
 test('an owner session gets the commands; a worker session gets none', async ($, on) => {
   const f = session(on, {});
   await $.session.start(start);
-  expect(f.registered).toEqual(['council', 'jobs', 'answer', 'try', 'retry', 'land', 'stop']);
+  expect(f.registered).toEqual(['council', 'handoff', 'jobs', 'answer', 'try', 'retry', 'land', 'stop']);
 });
 
 test('/council is a composer-only command and passes the owner request after granting', async ($, on) => {

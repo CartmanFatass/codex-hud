@@ -72,7 +72,8 @@ export interface HerdrReply {
       agent_status?: string;
       agent_session?: { kind?: string; value?: string };
     }>;
-    tab?: { tab_id: string; launch_id?: string; terminal_id?: string; label?: string; hidden?: boolean; peek?: boolean };
+    tab?: { tab_id: string; launch_id?: string; terminal_id?: string; label?: string; hidden?: boolean; peek?: boolean; pane_count?: number };
+    tabs?: Array<{ tab_id: string; launch_id?: string; label?: string }>;
     root_pane?: { pane_id: string; tab_id?: string; launch_id?: string; terminal_id?: string };
     argv?: string[];
     pid?: number;

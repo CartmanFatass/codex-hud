@@ -1,0 +1,176 @@
+import { spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { readlinkSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { readGitCheckoutRoot } from '../collectors/git.js';
+import { getHudHome } from '../hud-home.js';
+import { parseDirectStartReply, waitDirectReady, type DirectStartIdentity } from '../mcp/dispatch/direct-exec.js';
+import { directExecEnv } from '../mcp/dispatch/proc.js';
+import { handoffPaneId, handoffs, readHandoff, writeHandoff, type Handoff } from '../roles/handoff-state.js';
+import { herdrId } from '../roles/herdr-run.js';
+import { herdrEndpoint, request } from '../runtime/herdr-socket.js';
+import { tryAbstractLock } from '../utils/abstract-lock.js';
+import { isProcAlive, isValidPid, procStat, readProcCmdline, readProcCwd, readProcEnviron } from '../utils/proc.js';
+import { installationRoot } from './compat.js';
+import { handoffArtifact } from './handoff.js';
+import type { HudIO } from './hud.js';
+import { CliError } from './private-home.js';
+
+type Main = DirectStartIdentity & { workspace: string; kind: string };
+const rpc = (env: NodeJS.ProcessEnv) => (method: string, params: Record<string, unknown>, timeoutMs?: number) =>
+  request(method, params, { env, timeoutMs });
+const fail = (reason: string): never => { throw new CliError(`handoff: ${reason}`); };
+
+async function mainProcess(call: ReturnType<typeof rpc>, paneId: string, expected?: DirectStartIdentity): Promise<Main> {
+  const target = { pane_id: paneId };
+  const pane = (await call('pane.get', target))?.result?.pane;
+  if (!pane || pane.pane_id !== paneId || !herdrId(pane.tab_id) || !herdrId(pane.terminal_id) || !herdrId(pane.launch_id) ||
+      !herdrId(pane.workspace_id) || !pane.agent || !['claude', 'codex', 'pi', 'agy'].includes(pane.agent)) return fail('main pane identity unavailable');
+  // pane.get binds layout; the fork exposes the actual PTY root and foreground PIDs via process-info.
+  const proc = (await call('pane.process_info', target))?.result?.process_info;
+  const bound = (pid: number) => proc?.pane_id === paneId && (pid === proc.shell_pid || proc.foreground_processes?.some(p => p.pid === pid));
+  let pid = expected?.pid;
+  if (pid === undefined) {
+    for (let p = process.ppid; p > 1; p = procStat(p)?.ppid ?? 0) {
+      if (!bound(p)) continue;
+      const argv = readProcCmdline(p);
+      const client = argv?.slice(0, 2).some(arg => [pane.agent, `${pane.agent}.js`].includes(basename(arg))) ||
+        pane.agent === 'pi' && /\/pi-coding-agent\/dist\/cli\.js$/.test(argv?.[1] ?? '') ||
+        pane.agent === 'claude' && /\/claude-code\/cli\.js$/.test(argv?.[1] ?? '');
+      if (client) { pid = p; break; }
+    }
+  }
+  const pidStart = isValidPid(pid) && procStat(pid)?.start;
+  if (!isValidPid(pid) || !pidStart || !bound(pid) || !isProcAlive(pid, pidStart) || expected &&
+      (pane.tab_id !== expected.tabId || pane.terminal_id !== expected.terminalId || pane.launch_id !== expected.launchId || pidStart !== expected.pidStart)) {
+    return fail('main process identity changed or could not be verified');
+  }
+  return { paneId, tabId: pane.tab_id, terminalId: pane.terminal_id, launchId: pane.launch_id, pid, pidStart,
+    workspace: pane.workspace_id, kind: pane.agent };
+}
+
+function freshArgs(args: string[], kind: string) {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i], flag = arg.split('=', 1)[0];
+    if (arg === '--') return [...out, ...args.slice(i)];
+    const resume = kind === 'codex' && arg === 'resume';
+    if (resume || /^(--resume|--session-id|--conversation|--session|-r)$/.test(flag)) {
+      if ((resume || arg === flag) && args[i + 1] !== undefined && !args[i + 1].startsWith('-')) i++;
+    } else if (!/^(--continue|--fork-session)$/.test(flag) && !(kind === 'codex' ? flag === '--last' || flag === '--all' : flag === '-c')) {
+      out.push(arg);
+      // In Codex -c is a config override, not a session flag. Never strip its value (including "resume").
+      if (kind === 'codex' && /^(?:-c|--config|-m|--model|-p|--profile|-C|--cd|-s|--sandbox|-a|--ask-for-approval|--add-dir)$/.test(arg) && args[i + 1] !== undefined) out.push(args[++i]);
+    }
+  }
+  return out;
+}
+
+const digest = (file: string, bytes: Buffer) => createHash('sha256').update(file).update('\0').update(bytes).digest('hex');
+const endpoint = (env: NodeJS.ProcessEnv) => herdrEndpoint(env) ?? fail('requires herdr-hud');
+const mainPane = (env: NodeJS.ProcessEnv) => env.HUD_JOB_DIR === undefined && handoffPaneId(env.HERDR_PANE_ID ?? '')
+  ? env.HERDR_PANE_ID! : fail('requires a herdr main session');
+
+export async function switchOrAck(ack: boolean, file: string, io: HudIO) {
+  const { env } = io, pane = mainPane(env), call = rpc(env), home = resolve(getHudHome(env));
+  endpoint(env);
+  if (ack) {
+    const stamp = digest(file, (await handoffArtifact(file)).original.bytes);
+    for (const old of handoffs(home)) {
+      const rec = readHandoff(home, old);
+      if (rec?.state !== 'pending' || rec.digest !== stamp || rec.next?.paneId !== pane) continue;
+      const caller = await mainProcess(call, pane);
+      if (caller.pid !== rec.next.pid || caller.pidStart !== rec.next.pidStart || caller.launchId !== rec.next.launchId ||
+          caller.terminalId !== rec.next.terminalId || caller.tabId !== rec.next.tabId) return fail('successor identity changed');
+      await writeHandoff(home, old, latest => latest?.state === 'pending' && latest.digest === stamp && latest.next?.launchId === caller.launchId
+        ? { ...latest, state: 'acked' } : fail('no pending acknowledgement'));
+      await io.stdout('Handoff acknowledged\n');
+      return 0;
+    }
+    return fail('no pending acknowledgement');
+  }
+  const old = await mainProcess(call, pane);
+  const child = spawn(process.execPath, [join(installationRoot(), 'bin/hud'), 'handoff', '_switch', file, JSON.stringify(old)],
+    { env, detached: true, stdio: 'ignore' });
+  await new Promise<void>((ok, bad) => { child.once('spawn', ok); child.once('error', bad); }).catch(() => fail('could not start switcher'));
+  child.unref();
+  await io.stdout('Handoff switch requested\n');
+  return 0;
+}
+
+export async function custody(file: string, identity: string, env: NodeJS.ProcessEnv) {
+  const pane = mainPane(env), call = rpc(env), home = resolve(getHudHome(env));
+  const release = await tryAbstractLock('handoff-switch', `${endpoint(env)}\0${pane}`);
+  if (!release) return 2;
+  let reason = 'predecessor launch or stamped handoff unavailable', name: string | undefined, next: DirectStartIdentity | null = null;
+  let closing = false;
+  const save = (state: Handoff['state'], fields?: Omit<Handoff, 'state'>) => writeHandoff(home, pane, () => ({ state, ...fields }));
+  try {
+    const expected = JSON.parse(identity) as Main;
+    const old = await mainProcess(call, pane, expected);
+    const { file: path, stamped, original, checkout } = await handoffArtifact(file);
+    const argv = readProcCmdline(old.pid), source = readProcEnviron(old.pid), cwd = readProcCwd(old.pid);
+    const executable = readlinkSync(`/proc/${old.pid}/exe`);
+    if (old.workspace !== expected.workspace || old.kind !== expected.kind || !stamped || !herdrId(path) || !argv?.length || !source || !cwd ||
+        source.HUD_JOB_DIR !== undefined || source.HERDR_PANE_ID !== pane || herdrEndpoint(source) !== endpoint(env) ||
+        resolve(getHudHome(source)) !== home || await readGitCheckoutRoot(cwd) !== checkout || !isProcAlive(old.pid, old.pidStart)) throw Error();
+    const hash = digest(path, original.bytes);
+    reason = 'could not record switch';
+    await save('starting');
+    reason = 'successor launch failed';
+    name = `handoff-${randomUUID()}`;
+    const reply = await call('agent.start', { name, label: name, kind: old.kind, executable, argv: freshArgs(argv.slice(1), old.kind),
+      cwd, env: directExecEnv({}, source), workspace_id: old.workspace, hidden: false, on_exit: 'close' }, 15_000);
+    const successor = reply && !reply.error ? parseDirectStartReply(reply) : null;
+    if (!successor || successor.tabId === old.tabId || successor.paneId === pane) throw Error();
+    next = successor;
+    reason = 'successor not ready';
+    if ((await waitDirectReady({ ...next, name, kind: old.kind, timeoutMs: 30_000 })).exit_code !== 0) throw Error();
+    const ready = await mainProcess(call, next.paneId, next);
+    if (ready.workspace !== old.workspace || ready.kind !== old.kind) throw Error();
+    await save('pending', { next, digest: hash });
+    reason = 'successor prompt failed';
+    const commandPath = `'${path.replaceAll("'", "'\\''")}'`;
+    if ((await call('agent.prompt', { target: next.paneId, guarded: true,
+      text: `Read the handoff file at ${JSON.stringify(path)}. After reading it, run hud handoff ack ${commandPath}` }, 20_000))?.result?.type !== 'agent_prompted') throw Error();
+    reason = 'successor acknowledgement timed out or exited';
+    const deadline = performance.now() + 600_000;
+    while (readHandoff(home, pane)?.state !== 'acked') {
+      if (performance.now() >= deadline || !isProcAlive(next.pid, next.pidStart)) throw Error();
+      await delay(250);
+    }
+    reason = 'predecessor or successor changed, handoff edited, or predecessor tab has other panes';
+    await mainProcess(call, next.paneId, next);
+    if (digest(path, (await handoffArtifact(path)).original.bytes) !== hash) throw Error();
+    await save('closing', { next }); // Publish the adoption route before the old pane can become an orphan.
+    await mainProcess(call, pane, old);
+    const tab = (await call('tab.get', { tab_id: old.tabId }))?.result?.tab;
+    if (tab?.tab_id !== old.tabId || tab.launch_id !== old.launchId || tab.terminal_id !== old.terminalId || tab.pane_count !== 1 ||
+        !isProcAlive(next.pid, next.pidStart)) throw Error();
+    reason = 'predecessor tab close refused';
+    const closed = await call('tab.close', { tab_id: old.tabId }, 5000);
+    if (closed && closed.result?.type !== 'ok' && closed.error?.code !== 'tab_not_found') throw Error();
+    closing = true;
+    if (!closed && (await call('tab.get', { tab_id: old.tabId }))?.error?.code !== 'tab_not_found') {
+      await save('closing', { next, reason: 'predecessor tab close unconfirmed; successor kept' });
+      return 1;
+    }
+    await save('complete', { next });
+    return 0;
+  } catch {
+    // Recover a partial launch even if agent.start lost its reply. Only close the uniquely labeled new tab.
+    if (name && !closing) {
+      const tabs = (await call('tab.list', {}))?.result?.tabs;
+      const matches = Array.isArray(tabs) && tabs.filter(t => herdrId(t?.tab_id) && (next
+        ? t.tab_id === next.tabId && t.launch_id === next.launchId
+        : t.label === name));
+      if (!matches || matches.length > 1 || matches.length === 1 &&
+          (await call('tab.close', { tab_id: matches[0].tab_id }, 5000))?.result?.type !== 'ok') reason += '; successor cleanup unconfirmed';
+    }
+    // Keep an established route if an already-queued duplicate reaches custody after cutover.
+    await writeHandoff(home, pane, prior => (closing || !name) && prior?.next && ['closing', 'complete'].includes(prior.state)
+      ? prior : { state: 'failed', reason }).catch(() => {});
+    return 1;
+  } finally { await release(); }
+}

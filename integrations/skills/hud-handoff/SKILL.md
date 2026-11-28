@@ -34,11 +34,12 @@ restamp if the facts need refreshing. Keep the file at the same path until the s
 
 ## Continue
 
-- For a **main-session successor**, the owner starts a fresh main session, or main opens a new herdr tab running
-  the same client. Tell that session to read the handoff file. Do not use `hud_create`: it starts a worker, not main.
+- For a **main-session successor** in herdr, use Claude mod's `/handoff [slug]` or run `hud handoff switch <file>`
+  from main after stamping. Switch only when asked, not merely because you're writing a handoff for a pause.
+  Do not use `hud_create`: it starts a worker, not main.
+- When you are the successor, read the requested file, then run `hud handoff ack <file>` before continuing.
+  HUD closes the old tab only after the acknowledgement. Its running jobs and open questions move to your pane;
+  use `hud_read` to inspect them and `hud_respond` to answer. Leave the old tab alone while the switch is pending.
 - Use `hud_create` only when continuing a worker task **as a worker**; point its brief at the handoff file.
-- Prefer settling or closing active jobs (`hud_close`) before handing off. Pane-scoped `hud watch` and MCP `changes`
-  belong to the dispatching session. The successor can inspect retained jobs with `hud_read` and answer questions
-  with `hud_respond`.
 - Settled job directories are deleted about a day after closure on a later watcher scan, taking reports and QA
   files with them. Record needed conclusions in the tracker or repo docs before handing off, then point there.

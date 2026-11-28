@@ -163,7 +163,7 @@
       "number": 5,
       "title": "hud handoff switch and /handoff: on-request main-session successor",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "owner_try": false,
       "live_try": "From a scratch main session in a test herdr workspace, run /handoff and check that the successor reads the file, acks, the old tab closes and a running sonic job moves to the new pane",
       "approved_removals": [],
@@ -176,27 +176,34 @@
         {
           "id": 1,
           "text": "Test (synthetic herdr): happy path starts the successor with the cloned launch minus session flags, waits for ack, closes the old tab, and adoption assigns the old pane's job to the successor even when another main pane in the project calls first",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Test: spawn failure or ack timeout stops the new tab and keeps the old session; the switcher survives the old tab's process group being killed",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Test: an unstamped file or a file outside tmp/handoff/ is refused; no permission flag is added; no env value is written",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "/handoff command, skill and docs/reference.md updated; the land gate passes",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-28T22:21:38.832Z",
+        "job": "j5521f165205e90f2",
+        "flow": "f5521f165205e90f2",
+        "replay_base": "5ba68ad3563370aa9605d1cb07d17967ba72a475",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T20:55:06.930Z",
-      "updated_at": "2026-11-28T20:55:06.930Z"
+      "updated_at": "2026-11-28T22:21:38.832Z"
     }
   ]
 }

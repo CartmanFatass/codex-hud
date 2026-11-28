@@ -24,7 +24,7 @@ const ROWS = 50;
 const UNREAD_WINDOW_MS = 24 * 60 * 60_000;
 const END = '<!-- end HUD runtime -->';
 const STAMP = /^## HUD runtime \(stamped \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\)\r?\n\r?\n- repo_root: [\s\S]*?^<!-- end HUD runtime -->\r?\n?/gm;
-const usage = 'Usage: hud handoff stamp <file>';
+const usage = 'Usage: hud handoff stamp|switch|ack <file>';
 const quoted = (value: string) => JSON.stringify(value);
 type List = { rows: string[]; unavailable?: boolean };
 const list = (): List => ({ rows: [] });
@@ -139,12 +139,10 @@ function flowLists(home: string, root: string) {
     ...render('Unattended holds', holds), ...render('Unattended diagnostics', diagnostics)];
 }
 
-export async function handoffCommand(args: readonly string[], io: HudIO): Promise<number> {
-  if (args.length === 1 && args[0] === '--help') { await io.stdout(`${usage}\n`); return 0; }
-  if (args.length !== 2 || args[0] !== 'stamp' || !args[1]) throw new CliError(usage);
+export async function handoffArtifact(path: string) {
   const cwd = process.cwd();
   const checkout = await readGitCheckoutRoot(cwd).catch(() => { throw new CliError('handoff: run inside a Git checkout'); });
-  const raw = isAbsolute(args[1]) ? args[1] : `${cwd}${sep}${args[1]}`;
+  const raw = isAbsolute(path) ? path : `${cwd}${sep}${path}`;
   const file = resolve(raw), dir = dirname(file), rel = relative(join(checkout, 'tmp/handoff'), file);
   if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new CliError('handoff: file must be under tmp/handoff/');
   const checkDir = () => { if (realpathSync.native(dir) !== dir) throw new CliError('handoff: symlinked directories are not allowed'); };
@@ -158,9 +156,27 @@ export async function handoffCommand(args: readonly string[], io: HudIO): Promis
     throw new CliError('handoff: expected an existing regular file, not a symlink');
   }
   if (original.truncated) throw new CliError('handoff: file exceeds 32 KiB');
-  try { body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(original.bytes).replace(STAMP, ''); }
+  try { body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(original.bytes); }
   catch { throw new CliError('handoff: file must be UTF-8'); }
+  const stamp = [...body.matchAll(STAMP)];
+  const stamped = stamp.length === 1 && body.endsWith(stamp[0][0]) && stamp[0][0].split(/\r?\n/)[2] === `- repo_root: ${quoted(checkout)}`;
+  return { checkout, file, checkDir, original, body, stamped };
+}
 
+export async function handoffCommand(args: readonly string[], io: HudIO): Promise<number> {
+  if (args.length === 1 && args[0] === '--help') { await io.stdout(`${usage}\n`); return 0; }
+  if (args[0] === '_switch' && args.length === 3) {
+    const { custody } = await import('./handoff-switch.js');
+    return custody(args[1]!, args[2]!, io.env);
+  }
+  if (args.length !== 2 || !['stamp', 'switch', 'ack'].includes(args[0]!) || !args[1]) throw new CliError(usage);
+  const { checkout, file, checkDir, original, body: text, stamped } = await handoffArtifact(args[1]);
+  if (args[0] !== 'stamp') {
+    if (!stamped) throw new CliError('handoff: run hud handoff stamp first');
+    const { switchOrAck } = await import('./handoff-switch.js');
+    return switchOrAck(args[0] === 'ack', file, io);
+  }
+  const body = text.replace(STAMP, '');
   const git = await readGitPorcelain(checkout, 'normal').catch(() => null);
   const status = git === null ? null : parseGitStatusPorcelainV2(git);
   const root = sharedRoot(checkout), home = getHudHome(io.env);

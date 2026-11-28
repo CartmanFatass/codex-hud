@@ -1,11 +1,12 @@
 import type { EngineInterface, On } from 'claude-code';
 
-// The owner's commands run without a model turn: a plain `command.run` answer is shown, never put in a request.
+// Commands display their result locally. Council and handoff explicitly queue a separate model turn.
 const SERVER = { plugin: 'hud-mod', key: 'server' } as const;
 const JOB = /^j[0-9a-f]{16}$/;
 const SETTLED = ['idle_grace', 'closed', 'done', 'failed', 'stopped'];
 const COMMANDS = [
   { name: 'council', description: 'Authorize one council and submit its request', argumentHint: '<request>' },
+  { name: 'handoff', description: 'Prepare a handoff to a fresh main session', argumentHint: '[slug]' },
   { name: 'jobs', description: 'HUD jobs, or one job without marking its report read', argumentHint: '[job]' },
   { name: 'answer', description: 'Answer a HUD job question', argumentHint: '<job> <q1> <answer>' },
   { name: 'try', description: 'Accept all slices to try' },
@@ -99,6 +100,17 @@ export function registerCommands(on: On) {
       if (!sent || 'deny' in sent || 'drop' in sent) await $.ui.toast('Could not submit council request');
     });
     return show('Council request queued');
+  });
+  on('command.run', { command: 'handoff', origin: { kind: 'composer' } }, async ($, e) => {
+    if (await $.env.get('HUD_JOB_DIR') !== undefined || !(await $.env.get('HERDR_PANE_ID'))) return show('Requires a herdr main session');
+    const slug = e.args.trim();
+    if (slug && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return usage('handoff');
+    $.clock.after(1, async () => {
+      const text = `Use the hud-handoff skill to write a pointer-only handoff${slug ? ` with slug ${slug}` : ''}. Run hud handoff stamp <file>, then hud handoff switch <file>.`;
+      const sent = await $.prompt.submit({ text, asUser: true }).catch(() => undefined);
+      if (!sent || 'deny' in sent || 'drop' in sent) await $.ui.toast('Could not submit handoff request');
+    });
+    return show('Handoff request queued');
   });
   on('command.run', { command: 'jobs' }, async ($, e) => {
     const job = e.args.trim();

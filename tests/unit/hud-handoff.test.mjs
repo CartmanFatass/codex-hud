@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import * as fs from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { adoptionAttention } from '../../dist/collectors/thin-jobs.js';
+import { adoptProjectJobs } from '../../dist/roles/job-project.js';
+import { noticeReader } from '../../dist/roles/select-send.js';
+import { procStat } from '../../dist/utils/proc.js';
+import { offerCommands, registerCommands } from '../../integrations/claude-mod/hooks/commands.ts';
 
 const bin = fileURLToPath(new URL('../../bin/hud', import.meta.url));
 const delta = '# Handoff: synthetic\n\n## Immediate Next Action\nCheck the queue.\n';
@@ -150,8 +158,197 @@ test('handoff skill teaches pointer-only main-session continuation and stamping'
   const skill = fs.readFileSync(new URL('../../integrations/skills/hud-handoff/SKILL.md', import.meta.url), 'utf8');
   assert.match(skill, /Pointer-only rule.*Never paraphrase.*docs\/spec.md.*Objectives.*tickets.*STATE.md.*committed diffs/);
   assert.match(skill, /hud handoff stamp <file>/);
-  assert.match(skill, /main-session successor.*owner starts a fresh main session/);
+  assert.match(skill, /main-session successor.*\/handoff \[slug\]/);
+  assert.match(skill, /hud handoff ack <file>/);
   assert.match(skill, /Do not use `hud_create`: it starts a worker, not main/);
   assert.match(skill, /Use `hud_create` only when continuing a worker task/);
   assert.match(skill, /Settled job directories are deleted about a day after closure/);
+});
+
+async function fakeHerdr(t, f, { kind = 'claude', args = [], failStart = false } = {}) {
+  const endpoint = join(f.root, 'herdr.sock'), env = { ...process.env, HUD_HOME: f.home, HERDR_SOCKET_PATH: endpoint };
+  delete env.HUD_JOB_DIR;
+  const panes = new Map(), children = new Set(), calls = [], waiters = new Map();
+  const script = join(f.root, kind);
+  f.write(script, `
+    const { spawnSync } = require('node:child_process');
+    const { createInterface } = require('node:readline');
+    createInterface({input: process.stdin}).on('line', raw => {
+      const {stdout, stderr, status} = spawnSync(process.execPath, ${JSON.stringify([bin, 'handoff'])}.concat(JSON.parse(raw)), { encoding: 'utf8' });
+      process.stdout.write(JSON.stringify({stdout, stderr, status}) + '\\n');
+    });
+  `);
+  const kill = child => { try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; } };
+  const pane = (n, label) => ({ pane_id: `w1:p${n}`, tab_id: `w1:t${n}`, terminal_id: `term-${n}`, launch_id: `launch-${n}`,
+    workspace_id: 'w1', agent: kind, cwd: f.repo, agent_status: 'idle', label });
+  function client(info, executable, argv, cwd, inherited) {
+    const child = spawn(executable, argv, { detached: true, cwd, env: { ...inherited, HERDR_PANE_ID: info.pane_id }, stdio: ['pipe', 'pipe', 'ignore'] });
+    children.add(child);
+    child.stdin.on('error', () => {});
+    const lines = createInterface({ input: child.stdout });
+    return { info, child, run: async (...argv) => {
+      const reply = once(lines, 'line', { signal: AbortSignal.timeout(8000) });
+      child.stdin.write(JSON.stringify(argv) + '\n');
+      return JSON.parse((await reply)[0]);
+    } };
+  }
+  const old = client(pane(1, 'old'), process.execPath, [script, ...args], f.repo, {
+    ...env, CLAUDE_CONFIG_DIR: 'synthetic-claude-account', CODEX_HOME: 'synthetic-codex-account',
+    SYNTHETIC_AUTH: 'synthetic-do-not-log', CLAUDE_CODE_SESSION_ID: 'synthetic-old-session',
+  });
+  panes.set(old.info.pane_id, old);
+  panes.set('w1:p2', { info: pane(2, 'other-main') });
+  const server = createServer(socket => {
+    const lines = createInterface({ input: socket });
+    lines.once('line', line => {
+      const { id, method, params } = JSON.parse(line);
+      const row = panes.get(params.pane_id);
+      const tab = () => [...panes.values()].find(p => p.info.tab_id === params.tab_id);
+      const reply = (result, code) => socket.end(JSON.stringify({ id, ...(code ? { error: { code } } : { result }) }) + '\n');
+      calls.push({ method, params });
+      waiters.get(method)?.();
+      if (method === 'pane.get') return row ? reply({ pane: row.info }) : reply(null, 'pane_not_found');
+      if (method === 'pane.process_info') return reply({ process_info: { pane_id: params.pane_id, shell_pid: row?.child?.pid } });
+      if (method === 'pane.list') return reply({ panes: [...panes.values()].map(p => p.info) });
+      if (method === 'tab.list') return reply({ tabs: [...panes.values()].map(p => p.info) });
+      if (method === 'tab.get') return tab() ? reply({ tab: { ...tab().info, pane_count: 1 } }) : reply(null, 'tab_not_found');
+      if (method === 'agent.start') {
+        const info = pane(3, params.label);
+        const next = client(info, params.executable, params.argv, params.cwd, params.env);
+        panes.set(info.pane_id, next);
+        if (failStart) return reply(null, 'agent_start_failed');
+        return reply({ tab: info, root_pane: info, pid: next.child.pid, pid_start_time: procStat(next.child.pid).start });
+      }
+      if (method === 'agent.get') return reply({ agent: { ...panes.get('w1:p3').info, interactive_ready: true } });
+      if (method === 'agent.prompt') return reply({ type: 'agent_prompted' });
+      if (method === 'tab.close') {
+        const p = tab();
+        panes.delete(p.info.pane_id);
+        kill(p.child);
+        return reply({ type: 'ok' });
+      }
+      return reply(null, 'unknown_method');
+    });
+  });
+  server.listen(endpoint);
+  await once(server, 'listening');
+  t.after(() => { server.close(); for (const child of children) kill(child); });
+  const receipt = join(f.home, 'handoff', `${old.info.pane_id}.json`);
+  const waitFor = async method => {
+    if (!calls.some(c => c.method === method)) await new Promise((ok, reject) => {
+      const timer = setTimeout(() => reject(Error(`missing ${method}`)), 8000);
+      waiters.set(method, () => { clearTimeout(timer); waiters.delete(method); ok(); });
+    });
+  };
+  const settled = state => new Promise((ok, reject) => {
+    const dir = dirname(receipt);
+    const check = () => {
+      if (fs.existsSync(receipt) && JSON.parse(fs.readFileSync(receipt, 'utf8')).state === state) {
+        clearTimeout(timer); watcher.close(); ok();
+      }
+    };
+    const watcher = fs.watch(dir, check);
+    const timer = setTimeout(() => { watcher.close(); reject(Error(`missing ${state} receipt`)); }, 8000);
+    check();
+  });
+  return { old, calls, panes, script, env, receipt, waitFor, settled };
+}
+
+test('switch clones the launch, requires its successor ack, survives old group death and reserves adoption', async t => {
+  const f = fixture(t), h = await fakeHerdr(t, f, { args: [
+    '--model', 'synthetic', '--resume=old', '--session-id', 'old-id', '--conversation', 'old-conversation', '--continue', '-c', '--permission-mode', 'default',
+  ] });
+  const dir = f.job(1, 'working', { role: 'sonic', caller_pane: h.old.info.pane_id });
+  f.write(join(dir, 'qa/q1.md'), 'Synthetic outstanding question');
+  assert.equal(f.stamp().status, 0);
+  assert.equal((await h.old.run('switch', f.file)).status, 0);
+  await h.waitFor('agent.prompt');
+  const start = h.calls.find(c => c.method === 'agent.start').params;
+  assert.equal(start.executable, fs.realpathSync(process.execPath));
+  assert.deepEqual(start.argv, [h.script, '--model', 'synthetic', '--permission-mode', 'default']);
+  assert.equal(start.workspace_id, 'w1');
+  assert.equal(start.cwd, f.repo);
+  assert.equal(start.hidden, false);
+  assert.equal(start.env.HUD_HOME, f.home);
+  assert.equal(start.env.CLAUDE_CONFIG_DIR, 'synthetic-claude-account');
+  assert.equal(start.env.CODEX_HOME, 'synthetic-codex-account');
+  assert.equal(start.env.HUD_JOB_DIR, undefined);
+  assert.equal(start.env.CLAUDE_CODE_SESSION_ID, undefined);
+  assert.equal(h.calls.filter(c => c.method === 'agent.prompt').length, 1);
+  const prompt = h.calls.find(c => c.method === 'agent.prompt').params;
+  assert.equal(prompt.target, 'w1:p3');
+  assert.match(prompt.text, /Read the handoff file.*After reading it, run hud handoff ack/);
+  assert.ok(prompt.text.includes(f.file));
+  assert.equal((await h.old.run('ack', f.file)).status, 2, 'the predecessor cannot acknowledge');
+  assert.equal((await h.old.run('switch', f.file)).status, 0, 'a duplicate request must not start another agent');
+  const copy = join(f.dir, 'copy.md');
+  fs.copyFileSync(f.file, copy);
+  const next = h.panes.get('w1:p3');
+  assert.equal((await next.run('ack', copy)).status, 2, 'the successor must acknowledge the requested path');
+  assert.ok(!h.calls.some(c => c.method === 'tab.close'));
+  const gone = once(h.old.child, 'exit');
+  assert.equal((await next.run('ack', f.file)).status, 0);
+  assert.deepEqual(await gone, [null, 'SIGKILL']);
+  await h.settled('complete');
+  assert.equal(h.calls.filter(c => c.method === 'agent.start').length, 1);
+  assert.deepEqual(h.calls.filter(c => c.method === 'tab.close').map(c => c.params.tab_id), ['w1:t1']);
+  assert.equal(fs.statSync(h.receipt).mode & 0o777, 0o600);
+  assert.doesNotMatch(fs.readFileSync(h.receipt, 'utf8'), /synthetic-(?:do-not-log|claude-account|codex-account)|HUD_HOME|CLAUDE_CONFIG_DIR|CODEX_HOME/);
+  const jobFile = join(dir, 'job.json'), job = JSON.parse(fs.readFileSync(jobFile, 'utf8'));
+  const owes = adoptionAttention(f.home, [job], f.repo);
+  const origin = { job: job.job, pane: job.caller_pane, project_root: f.repo };
+  assert.equal(await noticeReader(f.home, 'w1:p2', f.repo, h.env)(origin, 'wake'), false);
+  assert.equal(await noticeReader(f.home, 'w1:p3', f.repo, h.env)(origin, 'wake'), true);
+  assert.equal(await adoptProjectJobs(f.home, 'w1:p2', f.repo, [job], h.env, owes), false);
+  assert.equal(await adoptProjectJobs(f.home, 'w1:p3', f.repo, [job], h.env, owes), true);
+  assert.equal(JSON.parse(fs.readFileSync(jobFile, 'utf8')).caller_pane, 'w1:p3');
+});
+
+test('partial spawn failure rolls back only the new tab; Codex resume does not strip config overrides', async t => {
+  const f = fixture(t), h = await fakeHerdr(t, f, { kind: 'codex', failStart: true, args: ['-c', 'resume', 'resume', 'session', '--last', '--model', 'synthetic'] });
+  const records = dirname(h.receipt), stale = join(records, 'w2:p2.json');
+  for (let n = 2; n <= 34; n++) f.write(join(records, `w2:p${n}.json`), { state: 'complete' });
+  fs.utimesSync(stale, new Date(0), new Date(0));
+  assert.equal(f.stamp().status, 0);
+  assert.equal((await h.old.run('switch', f.file)).status, 0);
+  await h.waitFor('agent.start');
+  await h.settled('failed');
+  assert.deepEqual(h.calls.find(c => c.method === 'agent.start').params.argv, [h.script, '-c', 'resume', '--model', 'synthetic']);
+  assert.deepEqual(h.calls.filter(c => c.method === 'tab.close').map(c => c.params.tab_id), ['w1:t3']);
+  assert.equal(h.old.child.exitCode, null);
+  assert.ok(h.panes.has('w1:p1'));
+  assert.equal(JSON.parse(fs.readFileSync(h.receipt, 'utf8')).reason, 'successor launch failed');
+  assert.equal(fs.readdirSync(records).length, 32);
+  assert.equal(fs.existsSync(stale), false);
+});
+
+test('switch refuses unstamped and out-of-tree artifacts without contacting herdr', async t => {
+  const f = fixture(t), h = await fakeHerdr(t, f);
+  assert.match((await h.old.run('switch', f.file)).stderr, /run hud handoff stamp first/);
+  assert.equal(f.stamp().status, 0);
+  const outside = join(f.repo, 'stamped.md');
+  fs.copyFileSync(f.file, outside);
+  assert.match((await h.old.run('switch', outside)).stderr, /under tmp\/handoff/);
+  assert.equal(h.calls.length, 0);
+  assert.ok(!fs.existsSync(h.receipt));
+});
+
+test('Claude mod /handoff queues writing, stamping and switching only from the composer in main', async () => {
+  const hooks = [], offered = [], submitted = [], queued = [];
+  const env = { HERDR_PANE_ID: 'w1:p1' };
+  const $ = { command: { register: async command => offered.push(command) }, env: { get: async key => env[key] },
+    clock: { after: (_delay, fn) => queued.push(fn) }, prompt: { submit: async prompt => { submitted.push(prompt); return {}; } } };
+  registerCommands((name, filter, run) => hooks.push({ name, filter, run }));
+  await offerCommands($);
+  assert.ok(offered.some(c => c.name === 'handoff' && c.argumentHint === '[slug]'));
+  const { filter, run } = hooks.find(h => h.name === 'command.run' && h.filter.command === 'handoff');
+  assert.equal(filter.origin.kind, 'composer');
+  assert.equal((await run($, { args: 'synthetic-goal' })).text, 'Handoff request queued');
+  assert.deepEqual(submitted, []);
+  await queued.shift()();
+  assert.match(submitted[0].text, /hud-handoff.*slug synthetic-goal.*hud handoff stamp.*hud handoff switch/);
+  assert.equal(submitted[0].asUser, true);
+  env.HUD_JOB_DIR = 'synthetic-worker';
+  assert.equal((await run($, { args: '' })).text, 'Requires a herdr main session');
+  assert.deepEqual(queued, []);
 });

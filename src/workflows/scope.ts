@@ -25,7 +25,8 @@ export function jobNoticeOrigin(home: string, job: Job): NoticeOrigin {
   if (id && /^[bqwf][a-f0-9]{16}(?:-\d+)?$/.test(id)) {
     try { run = readJsonFile(join(home, 'flows', `${id}.json`)) as typeof run; } catch { /* Legacy/unbound job. */ }
   }
-  return { job: job.job, pane: run?.pane ?? jobCallerPane(job), origin_mcp: run?.origin_mcp ?? run?.workflow?.origin_mcp ?? job.origin_mcp,
+  return { job: job.job, pane: run?.pane ?? jobCallerPane(job), handoffPane: jobCallerPane(job),
+    origin_mcp: run?.origin_mcp ?? run?.workflow?.origin_mcp ?? job.origin_mcp,
     project_root: job.project_root ?? job.worktree?.main_root ?? run?.project_root ?? run?.root ?? jobProjectRoot(job),
     workspace: job.herdr_workspace ?? run?.workspace };
 }
