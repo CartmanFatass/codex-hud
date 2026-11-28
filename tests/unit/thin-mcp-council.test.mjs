@@ -25,20 +25,22 @@ async function setup(t) {
   enableOptionalRoles(f, 'council', 'pro');
   put(join(f.env.HOME, 'hold-turn'), '');
   put(join(f.env.HOME, 'defer-pi-report'), '');
+  // The fake Herdr otherwise gives every concurrent seat the same pane.
+  put(join(f.env.HOME, 'tab-seq'), '1');
   await f.startCliSocket();
   f.grant = await allow(f);
   return f;
 }
-async function members(f, id) {
-  await until(() => receipt(f, id).council_members.every(m => m.job || m.failure), 30000);
+async function members(f, id, signalOrLimit = 30000) {
+  await until(() => receipt(f, id).council_members.every(m => m.job || m.failure), signalOrLimit, 'council members did not launch');
   return receipt(f, id).council_members;
 }
 function finish(f, { job }, report, failure) {
   if (report) put(join(dir(f, job), 'report.md'), report);
   put(join(dir(f, job), 'STATUS.json'), JSON.stringify({ state: failure ? 'failed' : 'closed', exit_reason: failure, ended_at: new Date().toISOString() }));
 }
-async function outcome(f, job) {
-  await until(() => ['closed', 'failed'].includes(states(f, job).state), 30000);
+async function outcome(f, job, signalOrLimit = 30000) {
+  await until(() => ['closed', 'failed'].includes(states(f, job).state), signalOrLimit, 'council did not settle');
   return f.call('hud_read', { job, mode: 'full' });
 }
 
@@ -59,7 +61,7 @@ test('shipped council runs three independent members and one browser synthesis; 
   const lines = [];
   t.after(startSessionWatch(f.env.HUD_HOME, f.env.HERDR_PANE_ID, f.root, batch => lines.push(...batch), 10));
   const { job } = await f.call('hud_create', { role: 'council', brief_file: 'brief.md', synthesizer: 'pro', context_files: ['public.md', 'changed.md', 'local.md'] });
-  const seats = await members(f, job);
+  const seats = await members(f, job, t.signal);
   assert.equal(f.grant.via, 'cli');
   assert.deepEqual(receipt(f, job).grant, f.grant);
   assert.equal((await f.call('hud_create', { role: 'council', task: 'Another council.' })).code, 'owner_grant_required');
@@ -75,8 +77,8 @@ test('shipped council runs three independent members and one browser synthesis; 
     for (const other of seats.filter(o => o !== m)) assert.ok(!brief(f, m.job).includes(other.job));
     finish(f, m, `Independent idea ${i}.`);
   }
-  await until(() => lines.some(l => l.includes(job)), 30000);
-  const result = await outcome(f, job);
+  await until(() => lines.some(l => l.includes(job)), t.signal, 'council did not notify');
+  const result = await outcome(f, job, t.signal);
   assert.equal(result.report, 'Synthetic Jev answer.', JSON.stringify(result));
   const synth = receipt(f, result.synthesis_job), prompt = brief(f, synth.job);
   assert.deepEqual(synth.council, { id: job, part: 'synthesizer' });
@@ -106,11 +108,11 @@ test('shipped council defaults to main synthesis and returns member digests and 
   const lines = [];
   t.after(startSessionWatch(f.env.HUD_HOME, f.env.HERDR_PANE_ID, f.root, batch => lines.push(...batch), 10));
   const { job } = await f.call('hud_create', { role: 'council', task: 'Compare plans.' });
-  const seats = await members(f, job);
+  const seats = await members(f, job, t.signal);
   const plans = seats.map(m => `Plan from ${m.preset}.`);
   seats.forEach((m, i) => finish(f, m, plans[i]));
-  await until(() => states(f, job).state === 'closed', 30000);
-  await until(() => lines.some(l => l.includes(job)), 30000);
+  await until(() => states(f, job).state === 'closed', t.signal, 'main council did not close');
+  await until(() => lines.some(l => l.includes(job)), t.signal, 'council did not notify');
   assert.equal(states(f, job).reason, undefined);
   assert.equal(states(f, job).exit_reason, undefined);
   assert.equal(receipt(f, job).read_at, undefined);

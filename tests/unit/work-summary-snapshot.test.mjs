@@ -25,14 +25,16 @@ import { makeHudData } from '../../dist-test/fixtures/hud-data.js';
 import { parityFixture } from '../../dist-test/fixtures/pi-footer.js';
 import { writePrivateFile } from '../../dist/utils/atomic-fs.js';
 import { procStat } from '../../dist/utils/proc.js';
+import { cleanupFixture, stopChild } from '../helpers/process-cleanup.mjs';
 import { until } from '../helpers/until.mjs';
 
 const PANE_A = 'w4E:p1';
 const PANE_B = 'w4E:p2';
 
-function makeFixture(t) {
+function makeFixture(t, stop) {
   const home = fs.mkdtempSync(join(tmpdir(), 'hud-work-summary-'));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  if (stop) cleanupFixture(t, { root: home, hudHome: home }, stop);
+  else t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   let seq = 0;
   function addJob(opts = {}) {
     const n = ++seq;
@@ -407,7 +409,9 @@ test('Claude, Antigravity, pi and Codex show identical machine load in every pan
 });
 
 test('hud-mcp updates work-summary.v1.json on hud_respond without overriding a fresh matching hud-watch snapshot', { timeout: 15_000 }, async (t) => {
-  const { home, addJob } = makeFixture(t);
+  let stopMcp;
+  // Stop MCP, then reap any watcher started by hud_respond, before deleting HUD_HOME.
+  const { home, addJob } = makeFixture(t, () => stopMcp?.());
   const j1 = addJob({ role: 'imp', pane: PANE_A, status: { state: 'working' } });
   writePrivateFile(join(j1.dir, 'qa', 'q1.md'), '# Question q1 from imp\n\nSynthetic?');
 
@@ -427,15 +431,7 @@ test('hud-mcp updates work-summary.v1.json on hud_respond without overriding a f
     stdio: ['pipe', 'pipe', 'ignore'],
   });
   const exited = once(mcp, 'exit');
-  t.after(async () => {
-    mcp.stdin.end();
-    if (mcp.exitCode === null) { mcp.kill('SIGTERM'); await exited; }
-    // Also clean up any watcher spawned by hud_respond.
-    try {
-      const pid = Number(fs.readFileSync(join(home, 'watch.pid'), 'utf8').trim());
-      if (pid > 1) process.kill(pid, 'SIGKILL');
-    } catch { /* gone */ }
-  });
+  stopMcp = () => stopChild(mcp, exited, { closeStdin: true });
 
   const rpc = (msg) => {
     mcp.stdin.write(JSON.stringify(msg) + '\n');
@@ -463,7 +459,8 @@ test('hud-mcp updates work-summary.v1.json on hud_respond without overriding a f
   const resp = await call(2, 'tools/call', { name: 'hud_respond', arguments: { job: j1.id, request_id: 'q1', answer: 'Synthetic' } });
   assert.ok(!resp.result?.isError);
 
-  const summary = await waitFor(() => readFreshWorkSummary(home, PANE_A), 3_000, 10);
+  let summary;
+  await until(() => (summary = readFreshWorkSummary(home, PANE_A)), t.signal, 'hud_respond did not publish a fresh work summary');
   assert.equal(summary.scope.running, 1);
   assert.equal(summary.scope.asking, 0);
 });

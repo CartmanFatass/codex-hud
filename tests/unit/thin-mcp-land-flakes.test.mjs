@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 import {
   collectAndRecordLandFlakes, collectGateFlakes, flakeDispatchKey, hasPendingFlakeCollection, retryPendingFlakeCollections, settleAutoLandFlakeJob,
 } from '../../dist/mcp/land-flakes.js';
@@ -25,10 +26,12 @@ import { runUnattendedScanStep } from '../../dist/unattended/service.js';
 import { controlPath } from '../../dist/unattended/state.js';
 import { publishQuestion } from '../../dist/worker/qa.js';
 import { cleanupFixture } from '../helpers/process-cleanup.mjs';
+import { writeFixtureFile } from '../helpers/thin-mcp-files.mjs';
 import { taskRpc, until } from '../helpers/thin-mcp-harness.mjs';
 import { checkout, job as sourceJob, repair, seedJsonTickets, settle } from '../helpers/thin-mcp-land.mjs';
 
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+const execFileAsync = promisify(execFile);
 
 function setFlakesConfig(f, flakes) {
   const file = join(f.main, '.hud', 'project.json');
@@ -849,18 +852,18 @@ test('selected Objective cannot admit a promoted running list until the active f
     try { execFileSync(process.execPath, [hudBin, 'unattended', 'off'], { cwd: f.main, env, stdio: 'ignore', timeout: 10_000 }); }
     catch {}
   });
-  execFileSync(process.execPath, [hudBin, 'unattended', 'on', '--objective', 'synth-obj'], {
-    cwd: f.main, env, encoding: 'utf8', timeout: 15_000,
+  await execFileAsync(process.execPath, [hudBin, 'unattended', 'on', '--objective', 'synth-obj'], {
+    cwd: f.main, env, signal: t.signal,
   });
-  await until(() => listFlakeJobs(f, 'zz-probe').some(j => j.dispatch_exit_code === 0), t.signal);
+  await until(() => listFlakeJobs(f, 'zz-probe').some(j => j.dispatch_exit_code === 0), t.signal, 'ordinary Objective ticket was not admitted');
   assert.equal(readJson(status).state, 'working');
   assert.deepEqual(listFlakeJobs(f).map(j => j.ticket), ['test-flakes/01']);
   assert.equal(f.flowState(flow).flake_collection.state, 'pending');
 
-  fs.writeFileSync(status, JSON.stringify({ state: 'stopped', ended_at: new Date().toISOString() }));
+  writeFixtureFile(status, JSON.stringify({ state: 'stopped', ended_at: new Date().toISOString() }));
   const jobsFor02 = () => listFlakeJobs(f).filter(j => j.ticket === 'test-flakes/02');
   await until(() => f.flowState(flow).flake_collection.state === 'done' &&
-    jobsFor02().some(j => j.dispatch_exit_code === 0), t.signal);
+    jobsFor02().some(j => j.dispatch_exit_code === 0), t.signal, 'waiting flake was not admitted after stop');
   assert.equal(jobsFor02().length, 1);
 });
 
@@ -868,10 +871,10 @@ test('an unrelated clean land admits a waiting flake list after the active imp f
   const f = await checkout(t, ['true'], { after: [] });
   setFlakesConfig(f, { feature: 'test-flakes' });
   const { flow, status } = seedWaitingFlake(f);
-  fs.writeFileSync(status, JSON.stringify({ state: 'failed', exit_reason: 'synthetic failure', ended_at: new Date().toISOString() }));
+  writeFixtureFile(status, JSON.stringify({ state: 'failed', exit_reason: 'synthetic failure', ended_at: new Date().toISOString() }));
   const { flow: cleanLand } = await f.call('hud_land', { job: 'j0000000000000123' });
   await until(() => f.flowState(cleanLand).state === 'completed' &&
-    f.flowState(flow).flake_collection.state === 'done', t.signal);
+    f.flowState(flow).flake_collection.state === 'done', t.signal, 'clean land did not admit the waiting flake after failure');
   const admitted = listFlakeJobs(f).filter(j => j.ticket === 'test-flakes/02');
   assert.equal(admitted.length, 1);
   assert.equal(f.flowState(flow).flake_collection.job, admitted[0].job);
