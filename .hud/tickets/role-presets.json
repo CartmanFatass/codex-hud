@@ -91,7 +91,7 @@
       "number": 3,
       "title": "Remove general, instruction borrowing and imp overflow; move internal users",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "owner_try": false,
       "live_try": "none",
       "approved_removals": [
@@ -110,22 +110,29 @@
         {
           "id": 1,
           "text": "rg finds no dispatch path that launches role `general`; council, batch, composed and prewalk tests pass on their new roles",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Test: hud_create role general is refused with a presets hint; an old job record with role general still renders in hud_read and the panel",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Settings no longer shows general cap or imp overflow; docs/reference.md and i18n updated; the land gate passes",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T00:04:29.568Z",
+        "job": "j6ca481df64af30ec",
+        "flow": "f6ca481df64af30ec-2",
+        "replay_base": "05038b8c425cfbb49e202cd51bcb2a2eceff9f85",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T20:55:06.930Z",
-      "updated_at": "2026-11-28T20:55:06.930Z"
+      "updated_at": "2026-11-29T00:04:29.568Z"
     },
     {
       "number": 4,

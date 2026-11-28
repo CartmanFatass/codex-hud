@@ -748,6 +748,42 @@
       "comments": [],
       "created_at": "2026-11-28T20:50:17.083Z",
       "updated_at": "2026-11-28T22:58:26.436Z"
+    },
+    {
+      "number": 32,
+      "title": "Gate flakes collected after test-flakes/31",
+      "kind": "flake-list",
+      "status": "needs-triage",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Running list of gate flakes that passed on immediate rerun; dispatches when a named test repeats or the list reaches 4 cases. Fix each flaky test to wait on observable events instead of fixed timing without weakening assertions or product bounds (fix the product if it is a real bug).",
+      "cases": [
+        {
+          "step": "gate[3]: TZ=UTC node tests/run-mjs.mjs 8",
+          "test": "tests/unit/thin-mcp-land-flakes.test.mjs",
+          "case_name": "a promoted flake that asks, reports, then times out lands without a main call or completion notice",
+          "flow": "f539abb682eb1ae49",
+          "log": "~/.hud/flows/f539abb682eb1ae49.json.gate-1.log",
+          "recorded_at": "2026-11-28T23:58:42.361Z"
+        }
+      ],
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Each listed case passes 20 consecutive runs under parallel load",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "No assertion or product bound weakened",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T23:58:42.361Z",
+      "updated_at": "2026-11-28T23:58:42.361Z"
     }
   ]
 }

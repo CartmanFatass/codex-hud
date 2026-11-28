@@ -138,6 +138,8 @@ function seedHistoricalJobs(f, count = 60) {
 
 test('warm MCP hud_roster, hud_read, hud_respond, hud_create and hud_send reuse JobIndexCache across 60 jobs', { timeout: 30000 }, async (t) => {
   const f = await fixture(t, { probe: FS_SPY_PROBE });
+  // Exercise launches and sends even when the fixture already has six active Imp jobs.
+  writeFixtureFile(f.env.HUD_SETTINGS_PATH, JSON.stringify({ autoPrewalk: false, roleCaps: { imp: 0 } }));
   const logFile = join(f.env.HUD_HOME, 'fs-spy.jsonl');
   const drain = () => {
     if (!fs.existsSync(logFile)) return [];
@@ -219,7 +221,7 @@ test('warm MCP hud_roster, hud_read, hud_respond, hud_create and hud_send reuse 
     request_key: 'warm-create-2',
     task: '# Second task\nSynthetic.',
   });
-  assert.ok(created.job);
+  assert.equal(created.state, 'working');
   const createStats = summarizeFs(drain());
   assert.ok(createStats.readdirJobs <= 1, JSON.stringify(createStats));
   assert.equal(createStats.readJobJson, 0, JSON.stringify(createStats));
