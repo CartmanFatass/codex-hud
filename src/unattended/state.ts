@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { ticketFileEvidence } from '../collectors/ticket-evidence.js';
 import { completedLandForJob } from '../mcp/land-state.js';
 import { isTicketQueueId, queueCancelled, queueFile, queueIds, readTicketQueue, type TicketHandbackKind, type TicketQueue, type TicketQueueItem } from '../mcp/ticket-queue-state.js';
-import { storedTicket } from '../tickets/store.js';
+import { legacyTicketPaths, parseTicketRef, storedTicket, TICKET_STATUSES } from '../tickets/store.js';
 import { readFileBounded, readJsonBounded } from '../utils/atomic-fs.js';
 import { isProcAlive, isValidPid, readBootId } from '../utils/proc.js';
 import { workflowHeaders } from '../workflows/header-scan.js';
@@ -21,7 +21,7 @@ interface QueueHandback {
   reason: string; at: string;
   kind?: TicketHandbackKind; owner_approval?: OwnerApproval;
 }
-export interface UnattendedHandback extends QueueHandback { objective: string }
+export interface UnattendedHandback extends QueueHandback { objective: string; unverified?: true }
 export const controlPath = (home: string) => join(home, 'unattended.json');
 export const identityPath = (home: string) => join(home, 'unattended.pid.json');
 export const indexPath = (home: string) => join(home, 'unattended-runs.json');
@@ -57,17 +57,25 @@ export function unattendedOn(home: string): boolean {
 }
 
 type TicketSource = Pick<TicketQueue['tickets'][number], 'path' | 'ticket'>;
-function ticketClosedState(root: string, { path, ticket }: TicketSource): boolean | undefined {
+function ticketClosedState(root: string, { path, ticket }: TicketSource, storeOnly = false): boolean | undefined {
   const closed = /^(?:done|wontfix|ready-for-human)$/i;
   try {
     const stored = storedTicket(root, ticket);
     if (stored) return stored.record ? closed.test(stored.record.status) : undefined;
-    return unchanged(path, () => {
+    if (storeOnly) {
+      // Never follow an arbitrary legacy path from a queue receipt when stamping.
+      const ref = parseTicketRef(ticket);
+      const files = ref ? legacyTicketPaths(root, ref.feature).filter(f => f.number === ref.number) : [];
+      if (files.length !== 1 || files[0].path !== path) return;
+    }
+    const status = unchanged(path, () => {
       const { bytes, truncated } = readFileBounded(path, 64 * 1024);
-      return !truncated && closed.test(ticketFileEvidence(bytes.toString('utf8')).status ?? '');
+      return truncated ? null : ticketFileEvidence(bytes.toString('utf8')).status ?? null;
     });
+    if (status === undefined || (storeOnly && !TICKET_STATUSES.some(s => s === status?.toLowerCase()))) return;
+    return closed.test(status ?? '');
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : false;
+    return storeOnly || (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : false;
   }
 }
 
@@ -86,11 +94,16 @@ function itemHandback(q: TicketQueue, item: TicketQueueItem): QueueHandback {
     reason, at, ...(kind && { kind }), ...(owner_approval && { owner_approval }) };
 }
 
-export function openHoldsInRun(q: TicketQueue, runtimeOnly = false): UnattendedHandback[] {
+export function openHoldsInRun(q: TicketQueue, stampRoot?: string): UnattendedHandback[] {
   if (!q.unattended) return [];
   const { objective } = q.unattended;
-  const holds = (q.tickets ?? []).flatMap(item => item.held && !(runtimeOnly ? item.landed : itemClosed(q.root, item))
-    ? [{ ...itemHandback(q, item), objective }] : []);
+  const holds: UnattendedHandback[] = [];
+  for (const item of q.tickets ?? []) {
+    if (!item.held || (stampRoot !== undefined && item.landed)) continue;
+    const closed = stampRoot === undefined ? itemClosed(q.root, item) :
+      q.root === stampRoot ? ticketClosedState(stampRoot, item, true) : undefined;
+    if (!closed) holds.push({ ...itemHandback(q, item), objective, ...(closed === undefined && { unverified: true }) });
+  }
   if ((q.state === 'paused' || q.state === 'cancelled') && q.held) {
     holds.push({
       flow: q.flow, root: q.root, objective: q.unattended.objective,

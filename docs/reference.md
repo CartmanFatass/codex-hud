@@ -127,10 +127,12 @@ Missing cost is unknown, not free: sums include only jobs with reported totals, 
 
 `hud handoff stamp <file>` adds or replaces the timestamped `HUD runtime` block of an existing UTF-8 file under the current Git checkout's `tmp/handoff/`.
 It refuses symlinks and files over 32 KiB (including the finished artifact), and atomically replaces the file at mode `0600`.
-It reads local Git status (branch, HEAD, tracked changes and untracked entries) and `$HUD_HOME` only; no model or network is used.
+It reads local Git status (branch, HEAD, tracked changes and untracked entries), `$HUD_HOME`, and the project's ticket store to check holds; no model or network is used.
 In a linked worktree, the Git facts describe that checkout and HUD facts are scoped to its shared project.
 The block lists active or paused flows and their steps, unattended Objectives and recorded holds, active jobs and unread report paths, open question IDs, and pending permission requests.
-Each list shows at most 50 rows, with `+N more` for omitted rows and `unavailable` for unreadable sources.
+Working, queued and waiting-orchestrator jobs come first regardless of age: top-level jobs as in `hud_read`, then active children, newest job first within each group. Remaining job rows are unread reports from top-level, non-scout jobs in this project, newest report first. The stamp has no MCP session ownership, so it uses reports modified in the last 24 hours.
+An unattended hold is `open` if the queue still has a run-level hold or the held ticket is confirmed nonterminal. Landed items and tickets now `done`, `wontfix`, or `ready-for-human` are omitted. A ticket whose status cannot be verified from the project ticket store is `unverified`, not open.
+Each list shows at most 50 rows, with `+N more` counting eligible rows beyond that limit and `unavailable` for unreadable sources.
 The command does not start a successor or mark reports read.
 
 The MCP exposes **hud_roster**, **hud_create**, **hud_read**, **hud_wait**, **hud_peek**, **hud_send**, **hud_respond**, **hud_close**, **hud_land**, **hud_workflow**, **hud_lease**, **hud_objective**, **hud_schedule**, and **hud_tickets**.

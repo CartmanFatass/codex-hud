@@ -872,12 +872,24 @@ test('held item stays on Home, excludes itself and dependents from shared admiss
   assert.equal(off.requests.length, 1);
   assert.match(off.requests[0].item.value, /sample\/01/);
 
+  const stampHolds = () => {
+    const dir = join(f.root, 'tmp/handoff'), file = join(dir, 'sample.md');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, '# Synthetic handoff\n');
+    execFileSync(process.execPath, [resolve('bin/hud'), 'handoff', 'stamp', file], { cwd: f.root, env: f.env });
+    const section = fs.readFileSync(file, 'utf8').split('### Unattended holds\n')[1].split('\n\n')[0];
+    fs.unlinkSync(file);
+    return section;
+  };
+  assert.match(stampHolds(), /^- open: .*"sample\/01"/);
+
   // Explicit owner manual `hud_land` on held item succeeds and clears the hold!
   const manualLand = await f.call('hud_land', { job: w1 });
   assert.match(manualLand.flow, /^f[0-9a-f]{16}/);
   await until(() => readJson(join(f.home, 'flows', `${manualLand.flow}.json`)).state === 'completed', 20_000);
   const afterResolve = await new HomePortfolioCollector(f.home).read([], {}, Date.now());
   assert.equal(afterResolve.requests.length, 0);
+  assert.equal(stampHolds(), '- none');
 });
 
 test('unattended deterministic gates hold spec edits and unapproved removals with zero pre-land leads; exact-SHA guard blocks tampered commits', { timeout: 60_000 }, async t => {

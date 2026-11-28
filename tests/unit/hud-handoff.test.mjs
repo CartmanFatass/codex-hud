@@ -47,8 +47,10 @@ test('stamp records scoped Git and runtime facts and replaces its block', (t) =>
   f.git('config', 'status.showUntrackedFiles', 'no');
   f.write(join(f.home, 'unattended.json'), { enabled: true, root: f.repo, objectives: ['synthetic-goal'] });
   f.write(join(f.home, 'unattended-diagnostics.json'), [{ objective: 'synthetic-goal', reason: 'Synthetic diagnostic' }]);
+  const outside = join(f.root, 'not-a-ticket.md');
+  f.write(outside, '**Status:** done\n');
   f.flow(id('q', 1), { root: f.repo, state: 'paused', handback: { step: 'review' }, todo: [{}],
-    tickets: [{ ticket: 'sample/01', held: { reason: 'Synthetic hold' } }], unattended: { objective: 'synthetic-goal' } });
+    tickets: [{ ticket: 'sample/01', path: outside, held: { reason: 'Synthetic hold' } }], unattended: { objective: 'synthetic-goal' } });
   f.flow(id('w', 2), { state: 'working', steps: { a: { state: 'ready' }, check: { state: 'running' } } });
   f.flow(id('b', 3), { state: 'paused' });
   f.flow(id('f', 4), { state: 'running', wt: { main_root: f.repo }, step: 'gate[1]: npm test' });
@@ -71,7 +73,7 @@ test('stamp records scoped Git and runtime facts and replaces its block', (t) =>
   assert.ok(text.startsWith(delta));
   for (const fact of [
     `repo_root: ${JSON.stringify(f.repo)}`, 'branch: "synthetic"', `HEAD: ${f.git('rev-parse', 'HEAD')}`,
-    'dirty tracked: 1', 'untracked: 1', 'synthetic-goal', 'sample/01', 'Synthetic diagnostic',
+    'dirty tracked: 1', 'untracked: 1', 'synthetic-goal', `unverified: ${id('q', 1)} "synthetic-goal" "sample/01"`, 'Synthetic diagnostic',
     `${id('q', 1)} ticket-queue paused — step: "review"; todo: 1`, `${id('w', 2)} workflow working — step: "check"`,
     `${id('b', 3)} batch paused — step: "items"`, `${id('f', 4)} land running — step: "gate[1]"`,
     `${id('j', 1)} "imp" working`, `${id('j', 2)} "reviewer" closed (unread report) — report: ${JSON.stringify(unread)}`,
@@ -91,6 +93,26 @@ test('stamp records scoped Git and runtime facts and replaces its block', (t) =>
   assert.doesNotMatch(refreshed, / q1\n|\+1 more/);
 });
 
+test('stamp reserves the first job rows for active work and bounds recent project unread reports', t => {
+  const f = fixture(t), now = Date.now();
+  for (let n = 1; n <= 110; n++) {
+    const fields = n === 109 ? { parent_job: id('j', 111) } : n === 110 ? { project_root: '/synthetic-other' } : {};
+    const file = join(f.job(n, 'closed', fields), 'report.md');
+    f.write(file, 'Synthetic report');
+    const at = new Date(now - (n <= 56 ? 25 * 3_600_000 : (110 - n) * 60_000));
+    fs.utimesSync(file, at, at);
+  }
+  f.job(0, 'queued', { parent_job: id('j', 111) });
+  f.job(111, 'working');
+  const result = f.stamp();
+  assert.equal(result.status, 0, result.stderr);
+  const section = fs.readFileSync(f.file, 'utf8').split('### Jobs: active or unread\n')[1].split('\n\n')[0];
+  const rows = section.split('\n');
+  assert.deepEqual(rows.slice(0, -1).map(row => row.split(' ')[1]),
+    [111, 0, ...Array.from({ length: 48 }, (_, i) => 108 - i)].map(n => id('j', n)));
+  assert.equal(rows.at(-1), '- +4 more'); // 52 eligible unread reports; 48 fit.
+});
+
 test('stamp refuses unsafe input without writing and marks unreadable runtime sources', (t) => {
   const f = fixture(t);
   const outside = join(f.repo, 'outside.md'), link = join(f.dir, 'link.md'), parent = join(f.dir, 'alias');
@@ -108,6 +130,7 @@ test('stamp refuses unsafe input without writing and marks unreadable runtime so
   }
   f.write(join(f.home, 'flows'), 'not a directory');
   const job = f.job(1, 'working');
+  fs.mkdirSync(join(job, 'report.md')); // The report is unreadable; the active job is still known.
   f.write(join(job, 'qa'), 'not a directory');
   f.write(join(job, 'permissions.json'), 'not JSON');
   f.write(join(f.home, 'unattended.json'), 'not JSON');

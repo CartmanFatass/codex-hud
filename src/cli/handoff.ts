@@ -21,6 +21,7 @@ import { CliError } from './private-home.js';
 
 const LIMIT = 32 * 1024;
 const ROWS = 50;
+const UNREAD_WINDOW_MS = 24 * 60 * 60_000;
 const END = '<!-- end HUD runtime -->';
 const STAMP = /^## HUD runtime \(stamped \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\)\r?\n\r?\n- repo_root: [\s\S]*?^<!-- end HUD runtime -->\r?\n?/gm;
 const usage = 'Usage: hud handoff stamp <file>';
@@ -39,7 +40,8 @@ function render(label: string, { rows, unavailable }: List): string[] {
 function jobLists(home: string, root: string) {
   const jobs = list(), questions = list(), permissions = list(), idx = getJobIndexCache(home);
   const incomplete = () => { jobs.unavailable = questions.unavailable = permissions.unavailable = true; };
-  const matches = projectJobFilter(root);
+  const matches = projectJobFilter(root), cutoff = Date.now() - UNREAD_WINDOW_MS;
+  const candidates: { group: number; at: number; text: string }[] = [];
   for (const id of [...idx.listJobIds({ onError: incomplete })].sort()) {
     try {
       if (!idx.readJobDirMeta(id)) continue;
@@ -57,20 +59,25 @@ function jobLists(home: string, root: string) {
       });
       observe(jobs, () => {
         const status = idx.readStatus<JobStatus>(id);
-        const report = idx.readReportStat(id, true);
+        let report;
+        try { report = idx.readReportStat(id, true); } catch { jobs.unavailable = true; }
         const row = jobRow(job, status.status === 'ok' ? status.value : null, {
-          dir, cache: idx, questionIds: [], reportPresent: report.present,
-          reportAt: report.mtimeMs, reportStamp: report.stamp,
+          dir, cache: idx, questionIds: [], reportPresent: report?.present ?? false,
+          reportAt: report?.mtimeMs, reportStamp: report?.stamp,
         });
         const state = row.state && /^\w+$/.test(row.state) ? row.state : null;
         if (!state || (status.status !== 'ok' && status.status !== 'missing')) jobs.unavailable = true;
-        if (row.report_unread || ['working', 'queued', 'waiting_orchestrator'].includes(state ?? '')) {
-          jobs.rows.push(`${id} ${row.role ? quoted(row.role) : 'unavailable'} ${state ?? 'unavailable'}` +
-            `${row.report_unread ? ' (unread report)' : ''} — report: ${quoted(join(dir, jobFiles.report))}`);
-        }
+        const active = ['working', 'queued', 'waiting_orchestrator'].includes(state ?? '');
+        const reportAt = row.report_mtime ?? -Infinity;
+        if (!active && (!row.report_unread || job.parent_job || job.scout_only || reportAt < cutoff)) return;
+        const text = `${id} ${row.role ? quoted(row.role) : 'unavailable'} ${state ?? 'unavailable'}` +
+          `${row.report_unread ? ' (unread report)' : ''} — report: ${quoted(join(dir, jobFiles.report))}`;
+        const group = !active ? 2 : job.parent_job ? 1 : 0; // hud_read lists active parents, not their children.
+        candidates.push({ group, at: active ? Date.parse(job.created_at) || 0 : reportAt, text });
       });
     } catch { incomplete(); }
   }
+  jobs.rows = candidates.sort((a, b) => a.group - b.group || b.at - a.at).map(c => c.text);
   return [...render('Jobs: active or unread', jobs), ...render('Open questions', questions), ...render('Pending worker permissions', permissions)];
 }
 
@@ -111,8 +118,8 @@ function flowLists(home: string, root: string) {
         if ('tickets' in run && run.unattended) {
           if (isOpenTicketRun(run)) ids.add(run.unattended.objective);
           observe(holds, () => {
-            for (const hold of openHoldsInRun(run, true)) {
-              holds.rows.push(`${id} ${quoted(hold.objective)}${hold.ticket ? ` ${quoted(hold.ticket)}` : ''} — ${quoted(hold.reason.slice(0, 200))}`);
+            for (const hold of openHoldsInRun(run, root)) {
+              holds.rows.push(`${hold.unverified ? 'unverified' : 'open'}: ${id} ${quoted(hold.objective)}${hold.ticket ? ` ${quoted(hold.ticket)}` : ''} — ${quoted(hold.reason.slice(0, 200))}`);
             }
           });
         }
