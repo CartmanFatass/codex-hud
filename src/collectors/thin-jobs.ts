@@ -76,7 +76,7 @@ function sameStamps(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, strin
   return true;
 }
 // Persist only receipt/STATUS facts, never reports, questions or transcript text.
-const factKeys = new Set(['job', 'role', 'request_key', 'herdr_pane', 'caller_pane', 'created_at', 'queued_at', 'overflow_from', 'route', 'headless', 'title', 'package', 'ticket', 'objective', 'slice', 'target_hint', 'observed_at', 'retry_of', 'repair_of', 'from_jobs', 'project_root', 'cwd', 'task_length', 'parent_job', 'scout_only', 'scout_state', 'scout_error', 'dispatch_exit_code', 'auto_land', 'auto_land_blocked',
+const factKeys = new Set(['job', 'role', 'request_key', 'herdr_pane', 'caller_pane', 'created_at', 'queued_at', 'route', 'headless', 'title', 'package', 'ticket', 'objective', 'slice', 'target_hint', 'observed_at', 'retry_of', 'repair_of', 'from_jobs', 'project_root', 'cwd', 'task_length', 'parent_job', 'scout_only', 'scout_state', 'scout_error', 'dispatch_exit_code', 'auto_land', 'auto_land_blocked',
   'state', 'started_at', 'settled_at', 'ended_at', 'read_at', 'read_report_stamp', 'output_written', 'harness', 'model', 'provider', 'thinking', 'exit_reason', 'error', 'reason', 'blocked', 'blocked_at', 'updated_at', 'agent', 'quiet_decision']);
 function restore(home: string, idx: JobIndexCache): void {
   if (hydrated.has(idx)) return;
@@ -228,7 +228,6 @@ export interface JobRow extends Partial<JobProgress> {
   state: string | null;
   display_state: 'queued' | 'working' | 'done' | 'failed' | 'stopped';
   queue_position?: number;
-  overflow_from?: string;
   reason: string | null;
   blocked: boolean;
   permission?: PermissionEntry;
@@ -354,7 +353,6 @@ export function jobRow(
   const reportPresent = extras?.reportPresent ?? (extras?.dir ? !!rep?.present : s.output_written === true);
   const reportMtime = extras?.reportAt ?? rep?.mtimeMs ?? null;
   const parent = word(j.parent_job);
-  const overflowFrom = word(j.overflow_from);
   const autoLand = isAutoLandFlakeJob(j);
   const autoLandBlocked = typeof j.auto_land_blocked?.reason === 'string' && j.auto_land_blocked.reason.trim()
     ? j.auto_land_blocked.reason.trim() : undefined;
@@ -368,7 +366,6 @@ export function jobRow(
     ...(j.workflow && { workflow: j.workflow }),
     ...(j.batch_flow && { batch_flow: j.batch_flow }),
     role: word(j.role),
-    ...(overflowFrom ? { overflow_from: overflowFrom } : {}),
     package: word(j.package),
     state,
     display_state: displayState,
@@ -1035,7 +1032,6 @@ export function readThinJobs(
                     ? 'fixing'
                     : verb;
     const queuePosition = state === 'queued' ? queuePositions.get(id) : undefined;
-    const overflowFrom = word(job.overflow_from);
     const route = job.route as Partial<JobRoute> | undefined;
     const sessionFile = state === 'working' ? latestSession(directory) : undefined;
     const outputAt = state === 'working' && job.headless === true ? headlessOutputAt(directory) : undefined;
@@ -1114,7 +1110,6 @@ export function readThinJobs(
           ...(typeof route.mode_reason === 'string' && { mode_reason: route.mode_reason }),
         } } : {}),
       ...(job.headless === true ? { headless: true as const } : {}),
-      ...(overflowFrom ? { overflowFrom } : {}),
       startedAt: when(s.started_at) ?? created,
       settledAt,
       phase,

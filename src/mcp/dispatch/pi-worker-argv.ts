@@ -50,20 +50,13 @@ export function piWorkerArgv(
   const headless = Boolean(job.headless);
   const sonic = job.role === 'sonic';
   const protocols = sonic ? sonicProtocolTools : sessionProtocolTools;
-  const borrowed = job.borrowed_instructions;
   const selected = piRoleDefaults[profile];
-  const borrowedProfile = isPiProfile(borrowed?.pi_role) ? piRoleDefaults[borrowed.pi_role] : undefined;
-  const tabProfile = borrowed?.pi_role ?? profile;
-  if (!headless && !isPiProfile(tabProfile)) throw Error(piProfileError);
-  const requested = borrowed?.name ?? role.instructions ?? role.role;
+  const requested = role.instructions ?? role.role;
   const name = requested === 'architect' ? 'oracle' : requested;
   const instructions = /^[\w-]+$/.test(name) && existsSync(new URL(`../../../packages/hud-mcp/instructions/${name}.md`, import.meta.url))
-    ? name : (borrowed ? borrowedProfile : selected)?.instructions;
-  if (!instructions) throw Error('Missing bundled pi worker instructions');
-  // Borrowing changes the prompt and can tighten, but never relax, the selected place's guard.
-  const guardModes = [selected.guard, borrowedProfile?.guard];
-  const guard = guardModes.includes('strict') || job.role === 'reviewer' || instructions === 'reviewer' ? 'strict'
-    : guardModes.includes('oracle') || job.role === 'oracle' || instructions === 'oracle' ? 'oracle' : undefined;
+    ? name : selected.instructions;
+  const guard = selected.guard === 'strict' || job.role === 'reviewer' || instructions === 'reviewer' ? 'strict'
+    : selected.guard === 'oracle' || job.role === 'oracle' || instructions === 'oracle' ? 'oracle' : undefined;
   const ext = resolveWorkerEntry(home, 'hud-worker.mjs');
   const args = ['-ne', ...(job.skills ? [] : ['-ns']), '-np', '--no-themes', '--no-mcp', '-e', ext];
   if (!headless) {
@@ -134,8 +127,8 @@ export function piWorkerArgv(
     thinking,
     explicitTools,
     tps: job.tps !== false,
-    ...(!headless && isPiProfile(tabProfile)
-      ? { tab: { profile: tabProfile, ...(effortSource ? { effortSource } : {}) } }
+    ...(!headless
+      ? { tab: { profile, ...(effortSource ? { effortSource } : {}) } }
       : {}),
   });
   if (model && explicitModel === undefined) args.push('--model', model);

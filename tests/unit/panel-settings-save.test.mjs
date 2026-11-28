@@ -48,7 +48,7 @@ test('saving a theme edit leaves newer settings and Decision API choices intact'
   f.input('settings-save');
   const saved = loadSettings();
   assert.equal(saved.theme, 'titanium');
-  assert.deepEqual(saved.roleCaps, { imp: 6, general: 3 });
+  assert.deepEqual(saved.roleCaps, { imp: 6 });
   assert.deepEqual(saved.impEvenPool, ['second', 'third']);
   assert.equal(saved.decisionApi, 'gemini');
   assert.equal(f.applied(), 1);
@@ -116,7 +116,7 @@ test('first save merges onto a settings file created by another writer between o
   f.input('settings-save');
   const saved = loadSettings();
   assert.equal(saved.claudePaneStrip, true);
-  assert.deepEqual(saved.roleCaps, { imp: 6, general: 3 });
+  assert.deepEqual(saved.roleCaps, { imp: 6 });
   assert.equal(saved.theme, 'latte');
   assert.equal(saved.barStyle, 'line');
   assert.equal(saved.treeWidth, 56);

@@ -19,7 +19,7 @@ import type { registry } from './places.js';
 
 type Registry = ReturnType<typeof registry>;
 export type CouncilSeat = { preset: string; place: RolePlace };
-export type CouncilPlan = { members: CouncilSeat[]; synthesizer: CouncilSeat | 'main'; instructions: string; browserInstructions?: string };
+export type CouncilPlan = { members: CouncilSeat[]; synthesizer: CouncilSeat | 'main'; browserInstructions?: string };
 export function prepareCouncil(args: Args, role: Role, found: Registry, configured: Map<string, Role>, routing: ReturnType<Registry['routing']>): CouncilPlan | { ok: false; code: string; reason: string } {
   const members = args.members === undefined ? role.members : args.members;
   const synthesizer = args.synthesizer === undefined ? role.synthesizer : args.synthesizer;
@@ -37,14 +37,18 @@ export function prepareCouncil(args: Args, role: Role, found: Registry, configur
       return invalid(`Browser preset ${name} requires pro. Enable pro in Control → Roles (Space) or $HUD_HOME/role-switches.json and allow it in this project`, 'role_unavailable');
     seats.set(name, { preset: name, place });
   }
-  const instructions = role.instructions ?? 'oracle', source = configured.get(instructions);
-  if (!source || source.optionalEnabled === false) return invalid(`Instructions role ${instructions} is unavailable`, 'role_unavailable');
+  const oracle = configured.get('oracle');
   const chosen = members.map(name => seats.get(name)!);
-  const name = source.instructions ?? source.role;
-  if ([...seats.values()].some(s => s.place.harness === 'cli') && (!plainSkillName(name) || !existsSync(join(bundled, 'instructions', `${name}.md`))))
-    return invalid(`Missing CLI instructions for ${instructions}`, 'role_unavailable');
+  const local = [...seats.values()].filter(s => s.place.harness !== 'bro');
+  if (local.length && (!oracle || oracle.optionalEnabled === false)) return invalid('Oracle is unavailable', 'role_unavailable');
+  const oracleInstructions = oracle?.instructions ?? 'oracle';
+  if (local.some(s => s.place.harness === 'cli') && (!plainSkillName(oracleInstructions) || !existsSync(join(bundled, 'instructions', `${oracleInstructions}.md`))))
+    return invalid('Missing CLI instructions for oracle', 'role_unavailable');
   let browserInstructions: string | undefined;
   if (chosen.some(seat => seat.place.harness === 'bro')) {
+    const instructions = role.instructions ?? 'oracle', source = configured.get(instructions);
+    if (!source || source.optionalEnabled === false) return invalid(`Instructions role ${instructions} is unavailable`, 'role_unavailable');
+    const name = source.instructions ?? source.role;
     try {
       if (!plainSkillName(name)) throw new Error();
       const file = readFileBounded(join(bundled, 'instructions', `${name}.md`), 64 * 1024);
@@ -52,7 +56,7 @@ export function prepareCouncil(args: Args, role: Role, found: Registry, configur
       browserInstructions = file.bytes.toString('utf8');
     } catch { return invalid(`Browser member cannot read instructions for ${instructions}`, 'role_unavailable'); }
   }
-  return { members: chosen, synthesizer: synthesizer === 'main' ? 'main' : seats.get(synthesizer as string)!, instructions, browserInstructions };
+  return { members: chosen, synthesizer: synthesizer === 'main' ? 'main' : seats.get(synthesizer as string)!, browserInstructions };
 }
 
 const memberInstruction = 'Write an independent plan for the original brief. Do not implement changes or delegate. Put open questions in your report.';
@@ -86,7 +90,7 @@ export async function runCouncil(parent: Job, plan: CouncilPlan, task: string, s
         const local = seat.place.harness !== 'bro';
         const result = member.job ? { job: member.job } : await start(seat, 'member', {
           task: `${local ? '' : plan.browserInstructions + '\n\n'}${memberInstruction}\n\nOriginal brief:\n${task}${local ? '' : index}`,
-          ...(local && { instructions: plan.instructions, context_files: parent.context_files, from_jobs: parent.from_jobs }),
+          ...(local && { context_files: parent.context_files, from_jobs: parent.from_jobs }),
         }, `member-${i}`);
         member.job = result.job;
         save(parent);
@@ -110,7 +114,7 @@ export async function runCouncil(parent: Job, plan: CouncilPlan, task: string, s
     else {
       const local = plan.synthesizer.place.harness !== 'bro';
       const result = parent.synthesis_job ? { job: parent.synthesis_job } : await start(plan.synthesizer, 'synthesizer', { task: prompt + (local ? '' : index), from_jobs: reports,
-        ...(local && { context_files: parent.context_files, instructions: plan.instructions }) }, 'synthesis');
+        ...(local && { context_files: parent.context_files }) }, 'synthesis');
       parent.synthesis_job = result.job;
       save(parent);
       if (!result.job || result.failure) throw new Error(result.failure ?? 'synthesis did not start');

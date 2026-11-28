@@ -53,7 +53,7 @@ test('CLI state trust defaults, owner overrides, roster facts and dispatch snaps
   // Dispatch through the normal MCP path, rejecting the fake launch before any worker is started.
   fs.writeFileSync(join(f.env.HOME, 'fail-start'), '');
   const agy = await f.call('hud_create', { role: 'agy-check', request_key: 'trust-agy', task: 'Synthetic task.' });
-  const grok = await f.call('hud_create', { role: 'general', on: 'grok', request_key: 'trust-grok', task: 'Synthetic task.' });
+  const grok = await f.call('hud_create', { role: 'imp', on: 'grok', request_key: 'trust-grok', task: 'Synthetic task.' });
   const record = (job) => JSON.parse(fs.readFileSync(join(job.task_dir, 'job.json'), 'utf8'));
   assert.equal(record(agy).cli.state_trust, 'turn');
   assert.equal(record(grok).cli.state_trust, 'advisory');
@@ -451,10 +451,8 @@ test('thin roles load a custom role file and dispatch its mapped pi role', { tim
     assert.deepEqual(r.presets[0].run, r.run);
   }
   assert.deepEqual(imp.presets.map((p) => p.name), ['default', 'hydrogen', 'astra']);
-  for (const name of ['sonic', 'general']) {
-    const r = roster.roles.find((r) => r.role === name);
-    if (r) assert.deepEqual([r.presets, r.preset], [[], null]);
-  }
+  const sonic = roster.roles.find((r) => r.role === 'sonic');
+  if (sonic) assert.deepEqual([sonic.presets, sonic.preset], [[], null]);
   assert.deepEqual(withoutHint(await f.call('hud_create', { role: 'unknown', request_key: 'unknown', task: 'Synthetic task.' })), {
     ok: false,
     code: 'role_unavailable',
@@ -482,12 +480,12 @@ test('thin roles load a custom role file and dispatch its mapped pi role', { tim
   assert.equal(Object.hasOwn(await f.call('hud_read', { job: job.job }), 'preset'), false);
 });
 
-test('general uses a named preset for one job and falls back within it without editing roles', { timeout: 10000 }, async (t) => {
+test('preset-check uses a named preset for one job and falls back within it without editing roles', { timeout: 10000 }, async (t) => {
   const f = await fixture(t);
   const roles = join(f.env.HUD_HOME, 'roles');
-  const file = join(roles, 'general.json');
+  const file = join(roles, 'preset-check.json');
   const role = {
-    role: 'general', instructions: 'implementer', can_continue: true,
+    role: 'preset-check', instructions: 'implementer', can_continue: true,
     run: [{ harness: 'pi', model: 'synthetic/normal', skills: ['normal-only'] }],
     presets: [{ name: 'default', run: [
       { harness: 'pi', model: 'synthetic/primary', thinking: 'low' },
@@ -497,12 +495,12 @@ test('general uses a named preset for one job and falls back within it without e
   const original = JSON.stringify(role, null, 2) + '\n';
   fs.mkdirSync(roles);
   fs.writeFileSync(file, original);
-  const roster = async () => (await f.call('hud_roster', { detail: true })).roles.find((r) => r.role === 'general');
+  const roster = async () => (await f.call('hud_roster', { detail: true })).roles.find((r) => r.role === 'preset-check');
   const before = await roster();
   assert.equal(before.runs_on.model, 'synthetic/normal');
-  assert.deepEqual(before.accepts_options, ['on', 'instructions', 'preset', 'model', 'thinking', 'lens', 'mcp', 'tps', 'ui_ext', 'skills', 'split', 'pi_args']);
+  assert.deepEqual(before.accepts_options, ['on', 'preset', 'model', 'thinking', 'lens', 'mcp', 'tps', 'ui_ext', 'skills', 'split', 'pi_args']);
 
-  const args = { role: 'general', preset: 'default', task: 'Synthetic task.' };
+  const args = { role: 'preset-check', preset: 'default', task: 'Synthetic task.' };
   const receipt = (job) => JSON.parse(fs.readFileSync(join(job.task_dir, 'job.json'), 'utf8'));
   const piArgv = () => f.commands().filter((c) => c.args[0] === 'agent' && c.args[1] === 'start').at(-1).args;
   const first = await f.call('hud_create', { ...args, request_key: 'preset-primary' });
@@ -542,7 +540,7 @@ test('general uses a named preset for one job and falls back within it without e
   assert.deepEqual(unavailable.exhausted.map((p) => p.key), ['pi:synthetic/primary', 'pi:synthetic/backup']);
   assert.equal(f.commands().filter((c) => c.args[0] === 'agent' && c.args[1] === 'start').length, 3);
   assert.deepEqual(await roster(), before);
-  assert.deepEqual(fs.readdirSync(roles), ['general.json']);
+  assert.deepEqual(fs.readdirSync(roles), ['preset-check.json']);
   assert.equal(fs.readFileSync(file, 'utf8'), original);
 });
 
@@ -1092,7 +1090,7 @@ test('unregistered skill names are skipped and a CLI role is not given skill fla
   assert.equal(read.worker_prompt, null);
 
   const cli = await f.call('hud_create', {
-    role: 'general',
+    role: 'reviewer',
     on: 'grok',
     request_key: 'cli-untouched',
     task: 'Synthetic cli task.',

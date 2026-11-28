@@ -78,7 +78,7 @@ test('closing MCP stdin leaves the live scout adoptable across restart', { timeo
 test('queued prewalk uses the same template and a stop from another host never starts its target', { timeout: 30000 }, async t => {
   const f = await fixture(t), home = f.env.HUD_HOME;
   sonicTask(f);
-  fs.writeFileSync(f.env.HUD_SETTINGS_PATH, JSON.stringify({ autoPrewalk: false, impOverflow: false, roleCaps: { imp: 1 } }));
+  fs.writeFileSync(f.env.HUD_SETTINGS_PATH, JSON.stringify({ autoPrewalk: false, roleCaps: { imp: 1 } }));
   fs.writeFileSync(join(f.env.HOME, 'defer-pi-report'), '');
   const first = await f.call('hud_create', { role: 'imp', task: 'Hold the synthetic slot.' });
   const target = await f.call('hud_create', { role: 'imp', task: 'Wait for the synthetic slot.', scouts });

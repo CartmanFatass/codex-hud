@@ -254,7 +254,7 @@ export function archiveJob(home: string, dir: string, id: string, receipt: Job |
       v: 1, ...projectJobFacts(home, dir, id, job, status, !!receipt), archived_at: new Date(now).toISOString(),
       thinking: text(job.thinking) ?? text(status.thinking), preset: text(job.preset) ?? text(job.route?.preset),
       model_source: text(job.model_source), thinking_source: text(job.thinking_source),
-      imp_preset: text(job.imp_preset) ?? ((job.overflow_from ?? job.role) === 'imp' ? text(job.route?.preset) : undefined),
+      imp_preset: text(job.imp_preset) ?? (job.role === 'imp' ? text(job.route?.preset) : undefined),
       requested_on: text(createOptions.on), requested_model: text(createOptions.model),
       had_worktree: receipt ? Boolean(job.worktree) : undefined,
       worktree_removed_at: text(job.worktree_removed_at),

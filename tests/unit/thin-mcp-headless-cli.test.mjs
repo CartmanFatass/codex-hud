@@ -167,7 +167,7 @@ test('working headless Claude resumes queued input after a plain turn end', { ti
   assert.match(result.result.content[0].text, /Synthetic next CLI turn/);
 });
 
-for (const [agent, role] of [['claude', 'frontend-imp'], ['agy', 'general']]) {
+for (const [agent, role] of [['claude', 'frontend-imp'], ['agy', 'imp']]) {
   test(`${agent} headless runs one MCP-enabled process per question, answer, send and repair turn`, async t => {
     const f = await fixture(t);
     f.overrideBin(agent, fakeCli(agent));
@@ -175,7 +175,7 @@ for (const [agent, role] of [['claude', 'frontend-imp'], ['agy', 'general']]) {
     const roles = join(f.env.HUD_HOME, 'roles');
     fs.mkdirSync(roles, { recursive: true });
     write(join(roles, `${role}.json`), JSON.stringify({ role, harness: 'cli', agent, can_continue: true,
-      instructions: agent === 'claude' ? 'frontend-implementer' : 'general' }));
+      instructions: agent === 'claude' ? 'frontend-implementer' : 'implementer' }));
     const config = join(f.env.HOME, '.gemini/config/mcp_config.json');
     const registered = JSON.stringify({ mcpServers: { hud: { command: entry, disabled: false, env: { HUD_MCP_SURFACE: 'roles' } } } });
     if (agent === 'agy') {

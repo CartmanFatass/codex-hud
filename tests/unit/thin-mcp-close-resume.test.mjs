@@ -201,7 +201,7 @@ for (const closeCurrent of [false, true]) test(closeCurrent
   write(join(f.env.HOME, 'tab-seq'), '1');
   write(join(f.env.HOME, 'defer-pi-report'), '');
   // Keep the watcher subscribed across the original turn's settlement.
-  const sibling = await f.call('hud_create', { role: 'general', on: 'pi', task: 'Synthetic sibling.' });
+  const sibling = await f.call('hud_create', { role: 'imp', on: 'pi', task: 'Synthetic sibling.' });
   const worker = fakeCliWithChild(t, f);
   const job = await f.call('hud_create', { role: 'imp', task: 'Synthetic Pi brief.' });
   const dir = job.task_dir, file = join(f.env.PI_CODING_AGENT_DIR, 'example.jsonl'), id = 'synthetic-pi-session';

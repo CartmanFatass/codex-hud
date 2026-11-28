@@ -277,7 +277,7 @@ test('worker metadata tokens resolve registered project groups and task subgroup
   assert.equal(workerSubgroup(cycleA, findParent), undefined);
 });
 
-test('sidebar glyphs cover legacy roles and follow custom or borrowed instructions', (t) => {
+test('sidebar glyphs cover legacy roles and follow custom instructions', (t) => {
   const root = fs.mkdtempSync(join(tmpdir(), 'hud-sidebar-icons-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const roles = join(root, 'roles');
@@ -287,7 +287,7 @@ test('sidebar glyphs cover legacy roles and follow custom or borrowed instructio
   for (const [role, expected] of [['frontier-imp', '⚒'], ['prototyper', '⚒'], ['innovator', '◈'], ['custom', '◈'], ['reviewer', '⚖'], ['unmapped', '▫']]) {
     assert.equal(icon(role, { role, cwd: root }), expected, role);
   }
-  assert.equal(icon('general', { role: 'general', cwd: root, borrowed_instructions: { name: 'implementer' } }), '⚒');
+  assert.equal(icon('general', { role: 'general', cwd: root }), '✦');
 });
 
 test('main session panes report hud_group for their registered project via reportMainPaneGroup, pi extension, hud watch, and hud-mcp', async (t) => {

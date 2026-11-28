@@ -17,7 +17,7 @@ import {
   workerFor,
 } from '../helpers/thin-mcp-harness.mjs';
 import { writeFixtureFile } from '../helpers/thin-mcp-files.mjs';
-import { defaultSettings, loadSettings, saveSettings } from '../../dist/settings.js';
+import { defaultSettings, loadSettings } from '../../dist/settings.js';
 import {
   SETTING_ROWS,
   handleSettingsInput,
@@ -52,7 +52,7 @@ function selectImpPreset(f) {
   }));
 }
 
-test('settings defaults, validation, Settings UI rows, dirty tracking and group reset for roleCaps and impOverflow', (t) => {
+test('settings defaults, validation, Settings UI, dirty tracking and group reset for role caps', (t) => {
   const saved = { ...process.env };
   const dir = fs.mkdtempSync(join(process.env.HOME || '/tmp', 'hud-cap-settings-'));
   process.env.HUD_SETTINGS_PATH = join(dir, 'hud-settings.json');
@@ -62,25 +62,21 @@ test('settings defaults, validation, Settings UI rows, dirty tracking and group 
   });
 
   const defaults = defaultSettings();
-  assert.deepEqual(defaults.roleCaps, { imp: 3, general: 3 });
-  assert.equal(defaults.impOverflow, true);
-  assert.deepEqual(loadSettings().roleCaps, { imp: 3, general: 3 });
-  assert.equal(loadSettings().impOverflow, true);
+  assert.deepEqual(defaults.roleCaps, { imp: 3 });
+  assert.deepEqual(loadSettings().roleCaps, { imp: 3 });
+  assert.equal(loadSettings().impOverflow, undefined);
 
   // Partial roleCaps keeps other defaults; invalid entries are ignored.
   fs.writeFileSync(process.env.HUD_SETTINGS_PATH, JSON.stringify({ roleCaps: { imp: 5, reviewer: 2 }, impOverflow: false }));
-  assert.deepEqual(loadSettings().roleCaps, { imp: 5, general: 3, reviewer: 2 });
-  assert.equal(loadSettings().impOverflow, false);
+  assert.deepEqual(loadSettings().roleCaps, { imp: 5, reviewer: 2 });
+  assert.equal(loadSettings().impOverflow, undefined);
 
   fs.writeFileSync(process.env.HUD_SETTINGS_PATH, JSON.stringify({ roleCaps: { imp: -1 }, impOverflow: 'yes' }));
-  assert.deepEqual(loadSettings().roleCaps, { imp: 3, general: 3 });
-  assert.equal(loadSettings().impOverflow, true);
+  assert.deepEqual(loadSettings().roleCaps, { imp: 3 });
+  assert.equal(loadSettings().impOverflow, undefined);
 
-  // Settings UI shows Workers group with imp cap, general cap, imp→general overflow.
   const impIdx = SETTING_ROWS.findIndex((r) => r.group === 'Workers' && r.role === 'imp');
-  const genIdx = SETTING_ROWS.findIndex((r) => r.group === 'Workers' && r.role === 'general');
-  const ovfIdx = SETTING_ROWS.findIndex((r) => r.group === 'Workers' && r.key === 'impOverflow');
-  assert.ok(impIdx >= 0 && genIdx >= 0 && ovfIdx >= 0);
+  assert.deepEqual(SETTING_ROWS.filter(r => r.group === 'Workers').map(r => r.label), ['imp cap']);
 
   const original = loadSettings();
   let state = { draft: { ...original, roleCaps: { ...original.roleCaps } }, original, selected: impIdx, offset: 0, message: '' };
@@ -90,8 +86,7 @@ test('settings defaults, validation, Settings UI rows, dirty tracking and group 
   const text1 = frame1.lines.map(stripAnsi).join('\n');
   assert.match(text1, /Workers/);
   assert.match(text1, /imp cap\s+‹ 3 ›/);
-  assert.match(text1, /general cap\s+3/);
-  assert.match(text1, /imp→general overflow\s+on/);
+  assert.doesNotMatch(text1, /general cap|imp→general overflow/);
 
   state = handleSettingsInput(state, { type: 'key', key: 'right' }, frame1).state;
   assert.equal(state.draft.roleCaps.imp, 4);
@@ -102,47 +97,23 @@ test('settings defaults, validation, Settings UI rows, dirty tracking and group 
   assert.equal(state.draft.roleCaps.imp, 3);
   assert.equal(settingsDirty(state), false);
 
-  // Toggle overflow off and save.
-  state = { ...state, selected: ovfIdx };
-  state = handleSettingsInput(state, { type: 'key', key: 'right' }, renderSettingsPage(state, 80, 48)).state;
-  assert.equal(state.draft.impOverflow, false);
-  saveSettings(state.draft);
-  assert.equal(loadSettings().impOverflow, false);
-
   // Reset Workers group restores defaults.
-  const reset = resetSettingsGroup({ ...state.draft, roleCaps: { imp: 8, general: 1 } }, 'Workers');
-  assert.deepEqual(reset.roleCaps, { imp: 3, general: 3 });
-  assert.equal(reset.impOverflow, true);
+  const reset = resetSettingsGroup({ ...state.draft, roleCaps: { imp: 8, reviewer: 1 } }, 'Workers');
+  assert.deepEqual(reset.roleCaps, { imp: 3, reviewer: 1 });
 });
 
-test('three working imps overflow fourth imp to general and queue once both caps are full', { timeout: 25000 }, async (t) => {
+test('Imp queues at cap even with legacy overflow settings and role definition', { timeout: 25000 }, async (t) => {
   const f = await fixture(t);
   selectImpPreset(f);
-  const imps = [];
+  writeHudSettings(f, { roleCaps: { general: 1 }, impOverflow: true });
+  fs.writeFileSync(join(f.env.HUD_HOME, 'roles', 'general.json'), JSON.stringify({ role: 'general', can_continue: true, run: [{ harness: 'pi', pi_role: 'general' }] }));
   for (let i = 1; i <= 3; i++) {
     const job = await f.call('hud_create', { role: 'imp', task: `Synthetic imp ${i}.`, request_key: `imp-${i}` });
     assert.equal(job.role, 'imp');
     assert.equal(job.state, 'working');
-    assert.equal(job.overflowed, undefined);
-    imps.push(job);
+
   }
 
-  // With 3 working imps and <3 generals, imp create overflows to general and says so.
-  const overflow1 = await f.call('hud_create', { role: 'imp', task: 'Synthetic overflow 1.', request_key: 'ovf-1' });
-  assert.equal(overflow1.role, 'general');
-  assert.equal(overflow1.overflowed, true);
-  assert.equal(overflow1.overflow_from, 'imp');
-  assert.equal(overflow1.state, 'working');
-  assert.equal(overflow1.used_place, 'pi (synthetic/active)');
-
-  const overflow2 = await f.call('hud_create', { role: 'imp', task: 'Synthetic overflow 2.', request_key: 'ovf-2' });
-  const overflow3 = await f.call('hud_create', { role: 'imp', task: 'Synthetic overflow 3.', request_key: 'ovf-3' });
-  assert.equal(overflow2.role, 'general');
-  assert.equal(overflow2.overflowed, true);
-  assert.equal(overflow3.role, 'general');
-  assert.equal(overflow3.overflowed, true);
-
-  // Now 3 imps and 3 generals are working (6 implementers): next imp queues!
   const q1 = await f.call('hud_create', { role: 'imp', task: '# Queued task one\n\nWait for a slot.', request_key: 'q-1', package: 'cap-pkg' });
   assert.equal(q1.role, 'imp');
   assert.equal(q1.state, 'queued');
@@ -273,7 +244,7 @@ test('main-session sonic jobs queue at the cap and start headless in order', { t
 
 test('queued imp starts automatically when a working imp settles, picking the first available place at start time', { timeout: 45000 }, async (t) => {
   const f = await fixture(t);
-  writeHudSettings(f, { roleCaps: { imp: 3, general: 3 }, impOverflow: false });
+  writeHudSettings(f, { roleCaps: { imp: 3 } });
 
   // Give imp two pi places so we can exhaust place 0 while queued and verify start-time selection.
   fs.mkdirSync(join(f.env.HUD_HOME, 'roles'), { recursive: true });
@@ -298,7 +269,7 @@ test('queued imp starts automatically when a working imp settles, picking the fi
     working.push(j);
   }
 
-  // Fourth and fifth imp queue (overflow is off).
+  // Fourth and fifth imp queue.
   const objectives = join(f.root, '.hud/objectives.md'), issues = join(f.root, '.scratch/sample/issues');
   fs.mkdirSync(join(f.root, '.hud'));
   fs.mkdirSync(issues, { recursive: true });
@@ -343,10 +314,10 @@ test('queued imp starts automatically when a working imp settles, picking the fi
   assert.equal((await f.call('hud_read', { job: q2.job })).queue_position, 1);
 });
 
-test('raising a cap or enabling overflow in Settings starts queued jobs at once', { timeout: 25000 }, async (t) => {
+test('raising a cap in Settings starts queued jobs at once', { timeout: 25000 }, async (t) => {
   const f = await fixture(t);
   selectImpPreset(f);
-  writeHudSettings(f, { roleCaps: { imp: 1, general: 2 }, impOverflow: false });
+  writeHudSettings(f, { roleCaps: { imp: 1 } });
 
   const w1 = await f.call('hud_create', { role: 'imp', task: 'First imp.', request_key: 'cap-w1' });
   assert.equal(w1.state, 'working');
@@ -359,27 +330,15 @@ test('raising a cap or enabling overflow in Settings starts queued jobs at once'
   assert.equal(q3.queue_position, 3);
 
   // Raise imp cap from 1 to 2: q1 starts at once, q2 and q3 stay queued.
-  writeHudSettings(f, { roleCaps: { imp: 2, general: 2 }, impOverflow: false });
+  writeHudSettings(f, { roleCaps: { imp: 2 } });
   await until(() => cliState(q1.task_dir)?.state === 'working', 10000);
   assert.equal(cliState(q2.task_dir)?.state, 'queued');
   assert.equal(cliState(q3.task_dir)?.state, 'queued');
-
-  // Enable imp→general overflow: q2 and q3 overflow into the 2 free general slots at once!
-  writeHudSettings(f, { roleCaps: { imp: 2, general: 2 }, impOverflow: true });
-  await until(() => cliState(q2.task_dir)?.state === 'working' && cliState(q3.task_dir)?.state === 'working', 10000);
-  const r2 = JSON.parse(fs.readFileSync(join(q2.task_dir, 'job.json'), 'utf8'));
-  const r3 = JSON.parse(fs.readFileSync(join(q3.task_dir, 'job.json'), 'utf8'));
-  assert.equal(r2.role, 'general');
-  assert.equal(r2.overflow_from, 'imp');
-  assert.equal(r3.role, 'general');
-  assert.equal(r3.overflow_from, 'imp');
-  assert.equal(r2.model, 'synthetic/active');
-  assert.equal(r3.model, 'synthetic/active');
 });
 
-test('batch hud_create overflows and queues items past the cap in input order', { timeout: 25000 }, async (t) => {
+test('batch hud_create queues every item past the cap in input order', { timeout: 25000 }, async (t) => {
   const f = await fixture(t);
-  writeHudSettings(f, { roleCaps: { imp: 2, general: 1 }, impOverflow: true });
+  writeHudSettings(f, { roleCaps: { imp: 2 } });
 
   const res = await f.call('hud_create', {
     jobs: [
@@ -396,21 +355,16 @@ test('batch hud_create overflows and queues items past the cap in input order', 
   assert.equal(res.jobs[0].state, 'working');
   assert.equal(res.jobs[1].role, 'imp');
   assert.equal(res.jobs[1].state, 'working');
-  assert.equal(res.jobs[2].role, 'general');
-  assert.equal(res.jobs[2].overflowed, true);
-  assert.equal(res.jobs[2].overflow_from, 'imp');
-  assert.equal(res.jobs[2].state, 'working');
-  assert.equal(res.jobs[3].role, 'imp');
-  assert.equal(res.jobs[3].state, 'queued');
-  assert.equal(res.jobs[3].queue_position, 1);
-  assert.equal(res.jobs[4].role, 'imp');
-  assert.equal(res.jobs[4].state, 'queued');
-  assert.equal(res.jobs[4].queue_position, 2);
+  for (const [index, job] of res.jobs.slice(2).entries()) {
+    assert.equal(job.role, 'imp');
+    assert.equal(job.state, 'queued');
+    assert.equal(job.queue_position, index + 1);
+  }
 });
 
 test('sonic children and non-working jobs are excluded from caps; panel shows queued jobs with position in EN and ZH', { timeout: 25000 }, async (t) => {
   const f = await fixture(t);
-  writeHudSettings(f, { roleCaps: { imp: 1, general: 1 }, impOverflow: false });
+  writeHudSettings(f, { roleCaps: { imp: 1 } });
 
   // Pre-seed a done imp, a closed imp, and a sonic child with parent_job — none count toward the cap.
   for (const [id, role, state, extra] of [
@@ -478,7 +432,7 @@ test('sonic children and non-working jobs are excluded from caps; panel shows qu
 
 test('MCP task client tracks a queued job from queued (#1) through watcher start to completion', { timeout: 25000 }, async (t) => {
   const f = await fixture(t);
-  writeHudSettings(f, { roleCaps: { imp: 1, general: 1 }, impOverflow: false });
+  writeHudSettings(f, { roleCaps: { imp: 1 } });
   const rpc = taskRpc(f.rpc);
   await rpc('server/discover');
 

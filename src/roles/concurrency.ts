@@ -1,4 +1,4 @@
-/** Shared per-role concurrency cap, overflow and queue-order helpers. */
+/** Shared per-role concurrency cap and queue-order helpers. */
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { jobFiles } from '../mcp/paths.js';
@@ -22,21 +22,19 @@ export function removeQueuedJob(dir: string, state: unknown) {
   return 'cancelled';
 }
 
-export type ConcurrencySettings = Pick<HudSettings, 'roleCaps' | 'impOverflow'>;
+export type ConcurrencySettings = Pick<HudSettings, 'roleCaps'>;
 
 export function loadConcurrencySettings(env = process.env): ConcurrencySettings {
   try {
-    const settings = loadSettings(env);
-    return { roleCaps: settings.roleCaps, impOverflow: settings.impOverflow };
+    return { roleCaps: loadSettings(env).roleCaps };
   } catch {
-    const defaults = defaultSettings();
-    return { roleCaps: defaults.roleCaps, impOverflow: defaults.impOverflow };
+    return { roleCaps: defaultSettings().roleCaps };
   }
 }
 
 /** Configured cap for `role`; 0 means uncapped. */
 export function capForRole(settings: Pick<HudSettings, 'roleCaps'>, role: string): number {
-  const cap = settings.roleCaps[role];
+  const cap = role === 'general' ? undefined : settings.roleCaps[role]; // Ignore legacy caps without changing owner preferences.
   return typeof cap === 'number' && Number.isInteger(cap) && cap > 0 ? cap : 0;
 }
 

@@ -70,9 +70,6 @@ export interface Job extends PiOptions {
   created_at: string;
   queued_at?: string;
   imp_preset?: string | null;
-  overflow_from?: string;
-  instructions_from?: string;
-  borrowed_instructions?: { name: string; pi_role: string }; // Keep launch selectors across queueing and native resume.
   route?: JobRoute;
   scout_question?: string; // Legacy queued jobs only.
   queued_scouts?: { kind: PrewalkScoutKind; ask: string }[]; // Retained until queued launch starts scouts.

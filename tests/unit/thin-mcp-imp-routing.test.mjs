@@ -75,7 +75,7 @@ test('Imp placement defaults and resets to fixed; legacy switches migrate withou
   }
 });
 
-test('Even rotates in pool order, skips unavailable presets, wraps around and pins overflow, retry and repair', async t => {
+test('Even rotates in pool order, skips unavailable presets, wraps around and pins queued placement, retry and repair', async t => {
   const { f, api } = await setup(t, body => answer(body, 'hard', 'tab'));
   role(f, undefined);
   const pool = { impPlacement: 'even', impEvenPool: ['deep', 'missing', 'small'] };
@@ -89,14 +89,14 @@ test('Even rotates in pool order, skips unavailable presets, wraps around and pi
   assert.match(cardText(workerFor(f, first.job)), /Placement: even · deep/);
 
   waitFixtureJob(f, 1);
-  settings(f, { ...pool, impOverflow: false, roleCaps: { imp: 1, general: 0 } });
+  settings(f, { ...pool, roleCaps: { imp: 1 } });
   const second = await create(f, 'Queue the second even placement.');
   assert.equal(second.state, 'queued');
   assert.equal(second.route.preset, 'small');
   assert.match(second.route.fallback, /Skipped unavailable presets: missing/);
-  settings(f, { ...pool, impEvenPool: ['deep'], impOverflow: true, roleCaps: { imp: 1, general: 0 } });
+  settings(f, { ...pool, impEvenPool: ['deep'], roleCaps: { imp: 0 } });
   await until(() => receipt(second).dispatch_exit_code === 0, t.signal);
-  assert.equal(receipt(second).overflow_from, 'imp');
+  assert.equal(receipt(second).role, 'imp');
   assert.equal(receipt(second).model, 'synthetic/small');
 
   write(join(second.task_dir, 'STATUS.json'), JSON.stringify({ state: 'failed', exit_reason: 'Synthetic exit' }));
@@ -228,18 +228,18 @@ test('Queued Imp even launch rotates from its pinned preset on quota refusal', a
   const f = await fixture(t);
   role(f, undefined);
   waitFixtureJob(f, 1);
-  const pool = { impPlacement: 'even', impEvenPool: ['deep', 'small', 'daily'], roleCaps: { imp: 1, general: 0 } };
-  settings(f, { ...pool, impOverflow: false });
+  const pool = { impPlacement: 'even', impEvenPool: ['deep', 'small', 'daily'], roleCaps: { imp: 1 } };
+  settings(f, pool);
   write(join(f.env.HOME, 'quota-pi-model'), 'synthetic/deep');
   const queued = await create(f, 'Queued even quota refusal.');
   assert.equal(queued.state, 'queued');
   assert.equal(queued.route.preset, 'deep');
-  settings(f, { ...pool, impOverflow: true });
+  settings(f, { ...pool, roleCaps: { imp: 2 } });
   await until(() => receipt(queued).dispatch_exit_code !== null, 8000);
   const ran = receipt(queued);
   assert.equal(ran.dispatch_exit_code, 0, JSON.stringify(ran.attempts));
   assert.equal(ran.job, queued.job);
-  assert.equal(ran.overflow_from, 'imp');
+  assert.equal(ran.role, 'imp');
   assert.equal(ran.route.preset, 'small');
   assert.match(ran.route.fallback, /Skipped preset deep: invalid_request: HTTP 429/);
   assert.equal(ran.model, 'synthetic/small');
@@ -456,40 +456,35 @@ test('API error and timeout are visible; explicit headless wins and asks only fo
   assert.equal(api.requests.length, 3);
 });
 
-test('overflow, queued overflow and retry keep the routed imp chain', async t => {
-  const { f, api } = await setup(t, body => JSON.stringify(body).includes('One-shot overflow')
+test('queued promotion, retry and explicit overrides keep the expected Imp placement', async t => {
+  const { f, api } = await setup(t, body => JSON.stringify(body).includes('One-shot')
     ? answer(body, 'light', 'headless') : answer(body, 'hard', 'tab'));
   role(f, routing);
-  write(join(f.env.HUD_HOME, 'roles', 'general.json'), JSON.stringify({ role: 'general', can_continue: false, run: [pi('general')] }));
   waitFixtureJob(f, 1);
-  settings(f, { impOverflow: false, roleCaps: { imp: 1, general: 0 } });
+  settings(f, { roleCaps: { imp: 1 } });
   const queued = await create(f, 'Synthetic queued work.');
   assert.equal(queued.state, 'queued');
   assert.equal(queued.route.tier, 'hard');
-  settings(f, { impOverflow: true, roleCaps: { imp: 1, general: 0 } });
+  settings(f, { roleCaps: { imp: 0 } });
   await until(() => receipt(queued).dispatch_exit_code === 0, t.signal);
-  assert.equal(receipt(queued).role, 'general');
+  assert.equal(receipt(queued).role, 'imp');
   assert.equal(receipt(queued).model, 'synthetic/deep');
   assert.equal(api.requests.length, 1);
 
-  const overflow = await create(f, 'Synthetic immediate overflow.');
-  assert.equal(overflow.role, 'general');
-  assert.equal(overflow.overflow_from, 'imp');
-  assert.equal(receipt(overflow).model, 'synthetic/deep');
-  write(join(overflow.task_dir, 'STATUS.json'), JSON.stringify({ state: 'failed', exit_reason: 'Synthetic exit' }));
-  const retry = await f.call('hud_create', { retry_of: overflow.job });
+  const routed = await create(f, 'Synthetic routed work.');
+  assert.equal(routed.role, 'imp');
+  assert.equal(receipt(routed).model, 'synthetic/deep');
+  write(join(routed.task_dir, 'STATUS.json'), JSON.stringify({ state: 'failed', exit_reason: 'Synthetic exit' }));
+  const retry = await f.call('hud_create', { retry_of: routed.job });
   assert.equal(retry.route?.tier, 'hard', JSON.stringify(retry));
-  assert.equal(retry.overflow_from, 'imp');
   assert.equal(receipt(retry).model, 'synthetic/deep');
   assert.equal(api.requests.length, 2);
 
-  const manual = await f.call('hud_create', { retry_of: overflow.job, model: 'synthetic/manual', request_key: 'manual-general-retry' });
-  assert.equal(manual.overflow_from, undefined);
+  const manual = await f.call('hud_create', { retry_of: routed.job, model: 'synthetic/manual', request_key: 'manual-imp-retry' });
   assert.equal(receipt(manual).model, 'synthetic/manual');
   assert.equal(api.requests.length, 2);
 
-  const headless = await create(f, 'One-shot overflow for a small edit.');
-  assert.equal(headless.overflow_from, 'imp');
+  const headless = await create(f, 'One-shot for a small edit.');
   assert.equal(headless.route.mode, 'headless');
   assert.equal(receipt(headless).model, 'synthetic/small');
 });

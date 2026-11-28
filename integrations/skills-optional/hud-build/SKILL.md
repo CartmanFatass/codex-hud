@@ -20,7 +20,7 @@ The tickets are not a list of steps. They are a **task graph**: the tickets whos
 ## Steps
 
 1. **Read** the spec and the tickets; draw the graph (ticket, blocked by, files it will likely touch).
-2. **Explore (optional).** When several tickets need the same investigation, dispatch one `oracle` or `general` job for
+2. **Explore (optional).** When several tickets need the same investigation, dispatch one `oracle` job for
    it first. Its report is the notes file; later briefs point to it instead of repeating it. Copy what must outlive
    the job (job directories are deleted about a day after closing) into the tracker or the repo docs.
 3. **Integration branch.** Branch from the current base, or use the milestone branch the project already has. If the

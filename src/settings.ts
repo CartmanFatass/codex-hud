@@ -59,12 +59,10 @@ export interface HudSettings extends Omit<HudDisplayConfig, 'density' | 'glyphs'
   icons: IconMode;
   /** Per-role soft caps on concurrently working jobs; 0 or omitted means uncapped. */
   roleCaps: Record<string, number>;
-  /** Start an imp create as general when imp is at its cap and general has a free slot. */
-  impOverflow: boolean;
 }
 
 const DEFAULT_REPAIR_PRESET = 'frontier';
-export const DEFAULT_ROLE_CAPS: Readonly<Record<string, number>> = Object.freeze({ imp: 3, general: 3 });
+export const DEFAULT_ROLE_CAPS: Readonly<Record<string, number>> = Object.freeze({ imp: 3 });
 
 /** Built-in defaults; callers apply environment or runtime display overrides. */
 export function defaultSettings(): HudSettings {
@@ -105,7 +103,6 @@ export function defaultSettings(): HudSettings {
     openPreviews: true,
     icons: 'nerd',
     roleCaps: { ...DEFAULT_ROLE_CAPS },
-    impOverflow: true,
   };
 }
 
@@ -170,7 +167,6 @@ const validators: Record<keyof HudSettings, (value: unknown) => boolean> = {
     Object.entries(value as Record<string, unknown>).every(
       ([role, cap]) => /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(role) && isIntegerBetween(cap, 0, 100)
     ),
-  impOverflow: isBoolean,
 };
 
 function mergeValidated(base: HudSettings, raw: unknown): HudSettings {

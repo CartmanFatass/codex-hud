@@ -186,7 +186,7 @@ test('selection advisor popup hides and reopens one native conversation, with in
   f.overrideBin('pi', fakePi);
   const home = f.env.HUD_HOME, roles = join(home, 'roles');
   fs.mkdirSync(roles, { recursive: true });
-  for (const role of ['oracle', 'general']) write(join(roles, `${role}.json`), JSON.stringify({ role,
+  for (const role of ['oracle', 'second-advisor']) write(join(roles, `${role}.json`), JSON.stringify({ role,
     instructions: role, run: [{ harness: 'pi', pi_role: 'architect' }], prewalk: 'on', can_continue: false }));
   write(join(home, 'projects.json'), JSON.stringify({ version: 1, projects: [{ root: f.root }] }));
   fs.mkdirSync(join(f.root, '.hud', 'agents'), { recursive: true });
@@ -259,12 +259,12 @@ test('selection advisor popup hides and reopens one native conversation, with in
   await reopened.see('The guard still runs once.');
   await reopened.hide();
 
-  write(f.env.HUD_SETTINGS_PATH, JSON.stringify({ selectionAdvisorRole: 'general' }));
+  write(f.env.HUD_SETTINGS_PATH, JSON.stringify({ selectionAdvisorRole: 'second-advisor' }));
   fs.unlinkSync(join(f.env.HOME, 'release-first'));
   const second = await select('+ guard()');
   const [other] = excerpts(), otherDir = join(home, 'jobs', other.target);
   assert.notEqual(other.target, original.target);
-  assert.equal(other.role, 'general');
+  assert.equal(other.role, 'second-advisor');
   second.send('/end\r');
   await second.see('Advisor ended');
   assert.equal(cliState(otherDir).state, 'stopped');
@@ -336,42 +336,12 @@ test('resumed Pi rejects a replacement session ID or file before delivering the 
   }
 });
 
-test('headless general resumes its own pi session with the borrowed role selectors', async t => {
-  const f = await fixture(t);
-  f.overrideBin('pi', fakePi);
-  write(join(f.env.HOME, 'ask'), '');
-  const roles = join(f.env.HUD_HOME, 'roles');
-  fs.mkdirSync(roles);
-  const source = join(roles, 'imp.json');
-  write(source, JSON.stringify({ role: 'imp', instructions: 'implementer', can_continue: true,
-    run: [{ harness: 'pi', pi_role: 'implementer' }], active_preset: 'synthetic',
-    presets: [{ name: 'synthetic', run: [{ harness: 'cli', agent: 'agy' }, { harness: 'pi', pi_role: 'reviewer' }] }] }));
-  const job = await f.call('hud_create', { role: 'general', mode: 'headless', instructions: 'imp', task: 'Synthetic comparison.' });
-  const dir = job.task_dir;
-  await until(() => cliState(dir)?.state === 'waiting_orchestrator', t.signal);
-  const session = cliState(dir).session_id;
-  assert.ok(session);
-  // Changing the source's active chain must not change an existing session's launch selectors.
-  write(source, JSON.stringify({ role: 'imp', instructions: 'reviewer', can_continue: true,
-    run: [{ harness: 'pi', pi_role: 'reviewer' }] }));
-  assert.equal((await f.call('hud_respond', { job: job.job, request_id: 'q1', answer: 'Choose B.' })).continuation, 'resumed');
-  await closed(job, t.signal);
-  assert.equal(cliState(dir).session_id, session);
-  assert.equal(read(join(dir, 'job.json')).instructions_from, 'imp');
-  const contract = readContract(dir);
-  assert.equal(contract.instructions, 'implementer');
-  assert.equal(contract.guard, 'strict');
-  assert.equal(contract.model, undefined, 'use the general seat’s native defaults, not the borrowed role defaults');
-  assert.equal(contract.thinking, undefined);
-  assert.equal(fs.readFileSync(join(dir, 'role-section'), 'utf8'), fs.readFileSync('packages/hud-mcp/instructions/implementer.md', 'utf8').trim());
-});
-
 test('headless presets resolve profile defaults and report Sonic ready once on a closed PATH', async t => {
   const f = await rolePlacesFixture(t);
   f.overrideBin('pi', fakePi);
   const roles = join(f.env.HUD_HOME, 'roles');
   fs.mkdirSync(roles);
-  write(join(roles, 'general.json'), JSON.stringify({ role: 'general', instructions: 'general', can_continue: true,
+  write(join(roles, 'preset-check.json'), JSON.stringify({ role: 'preset-check', instructions: 'implementer', can_continue: true,
     run: [{ harness: 'pi' }], presets: [
       { name: 'review', run: [{ harness: 'pi', pi_role: 'reviewer' }] },
       { name: 'advice', run: [{ harness: 'pi', pi_role: 'architect', thinking: 'low' }] },
@@ -380,7 +350,7 @@ test('headless presets resolve profile defaults and report Sonic ready once on a
     ['review', 'openai/gpt-6.2-sol', 'xhigh', 'strict'], ['advice', 'openai/gpt-6.2-astra', 'low', 'oracle'],
   ]) {
     const task = preset === 'review' ? 'Notify when ready.' : 'Synthetic advice.';
-    const job = await f.call('hud_create', { role: 'general', preset, mode: 'headless', task });
+    const job = await f.call('hud_create', { role: 'preset-check', preset, mode: 'headless', task });
     assert.ok(job.task_dir, JSON.stringify(job));
     await closed(job, t.signal);
     const contract = readContract(job.task_dir);
@@ -499,34 +469,28 @@ test('the panel Answer action resumes the paused session and records who answere
   assert.ok(noTab(f));
 });
 
-test('queued headless Imp keeps its chain on overflow, then escalates an expired repair', async t => {
+test('queued headless Imp keeps its chain, then escalates an expired repair', async t => {
   const f = await fixture(t);
   writeRepairPreset(f);
-  const roles = join(f.env.HUD_HOME, 'roles');
-  fs.mkdirSync(roles, { recursive: true });
-  write(join(roles, 'general.json'), JSON.stringify({ role: 'general', instructions: 'general', can_continue: false,
-    run: [{ harness: 'pi', model: 'synthetic/general' }] }));
-  const settings = { autoPrewalk: false, roleCaps: { imp: 1, general: 1 }, impOverflow: false };
+  const settings = { autoPrewalk: false, roleCaps: { imp: 1 } };
   write(f.env.HUD_SETTINGS_PATH, JSON.stringify(settings));
   assert.equal((await f.call('hud_create', { role: 'imp', task: 'Fill the imp slot.' })).state, 'working');
   f.overrideBin('pi', fakePi);
   const queued = await create(f);
   assert.equal(queued.state, 'queued');
-  write(f.env.HUD_SETTINGS_PATH, JSON.stringify({ ...settings, impOverflow: true }));
+  write(f.env.HUD_SETTINGS_PATH, JSON.stringify({ ...settings, roleCaps: { imp: 2 } }));
   await closed(queued, t.signal);
   const receipt = read(join(queued.task_dir, 'job.json'));
-  assert.equal(receipt.role, 'general');
-  assert.equal(receipt.overflow_from, 'imp');
+  assert.equal(receipt.role, 'imp');
   assert.equal(receipt.headless, true);
   assert.equal(receipt.model, 'openai/gpt-6.2-sol');
   write(join(queued.task_dir, 'STATUS.json'), JSON.stringify({ ...cliState(queued.task_dir), ended_at: new Date(0).toISOString() }));
   write(f.env.HUD_SETTINGS_PATH, JSON.stringify({ ...settings, roleCaps: { imp: 0 } }));
-  const replacement = await f.call('hud_send', { job: queued.job, text: 'Expired overflow follow-up.' });
+  const replacement = await f.call('hud_send', { job: queued.job, text: 'Expired follow-up.' });
   assert.equal(replacement.continuation, 'repair');
   assert.equal(replacement.role, 'imp', JSON.stringify(replacement));
   assert.equal(replacement.route.preset, 'frontier');
   assert.equal(replacement.route.source, 'repair-route');
-  assert.equal(replacement.overflow_from, undefined);
   await closed(replacement, t.signal);
   const repair = read(join(replacement.task_dir, 'job.json'));
   assert.equal(repair.headless, true);
@@ -538,21 +502,21 @@ test('direct and queued unrouted headless creates skip incompatible places and p
   const f = await fixture(t);
   const roles = join(f.env.HUD_HOME, 'roles');
   fs.mkdirSync(roles, { recursive: true });
-  write(join(roles, 'general.json'), JSON.stringify({ role: 'general', instructions: 'general', can_continue: true, run: [
+  write(join(roles, 'headless-fallback.json'), JSON.stringify({ role: 'headless-fallback', instructions: 'implementer', can_continue: true, run: [
     { harness: 'cli', agent: 'codex' }, { harness: 'cli', agent: 'claude' }, { harness: 'pi', model: 'synthetic/fallback' },
   ] }));
   write(join(f.env.CLAUDE_CONFIG_DIR, '.claude.json'), '{}');
   f.overrideBin('pi', fakePi);
   for (const queued of [false, true]) {
     if (queued) {
-      write(f.env.HUD_SETTINGS_PATH, JSON.stringify({ roleCaps: { general: 1 } }));
-      assert.equal((await f.call('hud_create', { role: 'general', task: 'Hold a slot.', on: 'pi' })).state, 'working');
+      write(f.env.HUD_SETTINGS_PATH, JSON.stringify({ roleCaps: { 'headless-fallback': 1 } }));
+      assert.equal((await f.call('hud_create', { role: 'headless-fallback', task: 'Hold a slot.', on: 'pi' })).state, 'working');
     }
-    const job = await f.call('hud_create', { role: 'general', mode: 'headless', task: `Fallback (queued: ${queued}).` });
+    const job = await f.call('hud_create', { role: 'headless-fallback', mode: 'headless', task: `Fallback (queued: ${queued}).` });
     assert.ok(job.job, JSON.stringify(job));
     if (queued) {
       assert.equal(job.state, 'queued');
-      write(f.env.HUD_SETTINGS_PATH, JSON.stringify({ roleCaps: { general: 0 } }));
+      write(f.env.HUD_SETTINGS_PATH, JSON.stringify({ roleCaps: { 'headless-fallback': 0 } }));
     }
     await closed(job, t.signal);
     const receipt = read(join(job.task_dir, 'job.json'));
@@ -570,7 +534,7 @@ test('old report cannot settle a resumed turn and unsupported launches refuse he
   for (const options of [{ role: 'reviewer' }, { role: 'imp', pi_args: ['--no-session'] }]) {
     assert.equal((await f.call('hud_create', { ...options, mode: 'headless', task: 'Synthetic rejection.' })).code, 'invalid_arguments');
   }
-  const cli = await f.call('hud_create', { role: 'general', on: 'codex', mode: 'headless', task: 'Synthetic rejection.' });
+  const cli = await f.call('hud_create', { role: 'imp', on: 'codex', mode: 'headless', task: 'Synthetic rejection.' });
   assert.equal(cli.code, 'invalid_arguments');
   assert.equal(cli.error, 'headless mode requires pi, claude or agy');
   f.overrideBin('pi', fakePi);

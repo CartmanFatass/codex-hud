@@ -26,7 +26,7 @@ import type { PrewalkRun } from '../mcp/prewalk-flow.js';
 import { workflowHeaders } from '../workflows/header-scan.js';
 import { batchActive, isBatchId, type Batch } from '../mcp/batch-state.js';
 import { isTicketQueueId, liveQueueTask, type TicketQueue } from '../mcp/ticket-queue-state.js';
-import { canOverflowImpJob, startQueuedJob } from '../mcp/thin-main.js';
+import { startQueuedJob } from '../mcp/thin-main.js';
 import { resumeHeadlessQueue } from '../mcp/dispatch/orchestrator.js';
 import { hasHeadlessSends, headlessFollowupReady, noHeadlessReport } from '../mcp/headless-sends.js';
 import { isGenericNoReportReason, lastTurnError, missingRunnerEvidence, missingRunnerReceipt, publishSalvagedSonicReport } from '../mcp/sonic-failure.js';
@@ -817,10 +817,10 @@ function startReap(job: ReapInput) {
   });
   inFlightReaps.set(id, entry);
 }
-function startQueued(id: string, targetRole: string, overflowed: boolean) {
-  trackStart(id, targetRole, async () => {
-    const res = await startQueuedJob(id, targetRole, overflowed);
-    if (res.started) log(`queue start ${id} role=${targetRole}${overflowed ? ' (overflow from imp)' : ''}`);
+function startQueued(id: string, role: string) {
+  trackStart(id, role, async () => {
+    const res = await startQueuedJob(id);
+    if (res.started) log(`queue start ${id} role=${role}`);
     else if (res.failed) warn(`queue ${id}`, `queue start failed ${id}: ${res.reason ?? 'unknown'}`);
   });
 }
@@ -1470,31 +1470,11 @@ function scan(retryWatch = false) {
     ensureSettingsWatch();
     queuedJobs.sort(queueOrderCompare);
     const concurrency = loadConcurrencySettings();
-    const dispatched = new Set<string>();
     for (const { id, job } of queuedJobs) {
       const cap = capForRole(concurrency, job.role);
       if (cap === 0 || (workingByRole.get(job.role) ?? 0) < cap) {
         countWorking(job.role);
-        dispatched.add(id);
-        startQueued(id, job.role, false);
-      }
-    }
-    if (concurrency.impOverflow) {
-      const generalCap = capForRole(concurrency, 'general');
-      const overflowCandidates = queuedJobs.filter(({ id, job }) => !dispatched.has(id) && job.role === 'imp');
-      if (overflowCandidates.length && (generalCap === 0 || (workingByRole.get('general') ?? 0) < generalCap)) {
-        const freeSlots = generalCap === 0 ? overflowCandidates.length : generalCap - (workingByRole.get('general') ?? 0);
-        // Check preset/place compatibility after the scan, before claiming overflow.
-        void Promise.resolve().then(() => {
-          if (stopped || pauseReady) return;
-          let started = 0;
-          for (const { id, job } of overflowCandidates) {
-            if (started >= freeSlots) break;
-            if (inFlightStarts.has(id) || !canOverflowImpJob(job)) continue;
-            started++;
-            startQueued(id, 'general', true);
-          }
-        }).catch(() => {});
+        startQueued(id, job.role);
       }
     }
   } else if (settingsWatcher) {

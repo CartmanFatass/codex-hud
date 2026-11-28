@@ -19,13 +19,11 @@ const EXPECTED_ADVANCED_LABELS = [
   'Mouse',
   'Decision cap',
   'imp cap',
-  'general cap',
-  'imp→general overflow',
 ];
 
 const plain = (frame) => frame.lines.map((line) => stripAnsi(line).trimEnd()).join('\n');
 
-test('Settings folds the 8 rarely changed rows under Advanced by default and shows Models on the first screen at 40 and 100 columns', () => {
+test('Settings folds the 6 rarely changed rows under Advanced by default and shows Models on the first screen at 40 and 100 columns', () => {
   const prevLang = setLanguage('en');
   const prevDisplay = setDisplayConfig({ theme: 'none', icons: 'unicode' });
   try {
@@ -47,29 +45,29 @@ test('Settings folds the 8 rarely changed rows under Advanced by default and sho
     assert.doesNotMatch(narrowText, /Model text|Call cap/);
     assert.match(narrowText, /Sonic auto-thinking/);
 
-    // A tall frame fits the Repair preset row, pane strips and Advanced (8) at both widths.
+    // A tall frame fits the Repair preset row, pane strips and Advanced (6) at both widths.
     for (const width of [40, 100]) {
       const tall = renderSettingsPage(state, width, 37);
       for (const line of tall.lines) assert.equal(visualLength(line), width, `${width}: ${stripAnsi(line)}`);
       const text = plain(tall);
       assert.match(text, /Herdr pane strips ─+.*\n.*Claude Code\s+off\n.*pi\s+off\n.*Antigravity\s+off/);
-      assert.match(text, /Advanced \(8\)/);
+      assert.match(text, /Advanced \(6\)/);
       assert.match(text, /Models ─+/);
       assert.match(text, /Repair preset\s+frontier/);
       for (const row of advancedRows) assert.doesNotMatch(text, new RegExp(`\\b${row.label}\\b`), `${width}:${row.label}`);
     }
 
-    // Also verify Advanced (8) at 40x24 when selected on ADVANCED.
+    // Also verify Advanced (6) at 40x24 when selected on ADVANCED.
     const atAdvanced = renderSettingsPage({ ...state, selected: ADVANCED }, 40, 24);
     for (const line of atAdvanced.lines) assert.equal(visualLength(line), 40, stripAnsi(line));
-    assert.match(plain(atAdvanced), /Advanced \(8\)/);
+    assert.match(plain(atAdvanced), /Advanced \(6\)/);
   } finally {
     setLanguage(prevLang);
     setDisplayConfig(prevDisplay);
   }
 });
 
-test('Enter, Left/Right and mouse click on Advanced toggle the 8 rows with source-group prefixes', () => {
+test('Enter, Left/Right and mouse click on Advanced toggle the 6 rows with source-group prefixes', () => {
   const prevLang = setLanguage('en');
   const prevDisplay = setDisplayConfig({ theme: 'none', icons: 'unicode' });
   try {
@@ -78,7 +76,7 @@ test('Enter, Left/Right and mouse click on Advanced toggle the 8 rows with sourc
     let frame = renderSettingsPage(state, 80, 48);
     assert.equal(frame.state.advanced, false);
 
-    // 2. Enter expands Advanced and shows all 8 rows with source group prefixes.
+    // 2. Enter expands Advanced and shows all 6 rows with source group prefixes.
     state = handleSettingsInput(state, { type: 'key', key: 'enter' }, frame).state;
     assert.equal(state.advanced, true);
     frame = renderSettingsPage(state, 80, 48);
@@ -128,7 +126,7 @@ test('Folded unsaved changes and non-default values show * and active highlight 
     // 3. Collapsed Advanced row shows * and active colour when a folded row changed.
     const frame = renderSettingsPage(state, 60, 40);
     const advLine = frame.lines[frame.rows.indexOf(ADVANCED)];
-    assert.match(stripAnsi(advLine), /^\* Advanced \(8\)/);
+    assert.match(stripAnsi(advLine), /^\* Advanced \(6\)/);
     assert.ok(advLine.includes(theme.board.attention('*')), 'attention ink on *');
     assert.ok(advLine.includes(theme.board.active('closed ›')), 'active ink on folded non-default tail');
   } finally {
@@ -223,7 +221,7 @@ test('Chinese locale localizes Advanced section, toggle, help, reset hint, and e
     for (const line of collapsed.lines) assert.equal(visualLength(line), 40, stripAnsi(line));
     const collapsedText = plain(collapsed);
     assert.match(collapsedText, /高级 ─+/);
-    assert.match(collapsedText, /高级（8）/);
+    assert.match(collapsedText, /高级（6）/);
     assert.match(collapsedText, /关闭 ›/);
     assert.match(collapsedText, /较少修改的设置/);
 
@@ -238,7 +236,7 @@ test('Chinese locale localizes Advanced section, toggle, help, reset hint, and e
     assert.match(expandedText, /显示 · 底栏样式/);
     assert.match(expandedText, /面板 · 刷新/);
     assert.match(expandedText, /模型 · 决策调用上限/);
-    assert.match(expandedText, /工作者 · imp→general 溢出/);
+    assert.match(expandedText, /工作者 · imp 上限/);
   } finally {
     setLanguage(prevLang);
     setDisplayConfig(prevDisplay);

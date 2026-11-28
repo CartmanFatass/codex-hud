@@ -256,7 +256,7 @@ test('C1: only the tracker’s dock-ux run is published; its cross-repo worker h
   const land = 'f2000000000000001';
   put(join(f.home, 'flows', `${land}.json`), { flow: land, job, state: 'running', step: 'gate[1]',
     wt: { main_root: f.project }, config: { gate: ['test'] }, created_at: at });
-  const cross = { job: j03, role: 'general', borrowed_instructions: { name: 'implementer', pi_role: 'implementer' },
+  const cross = { job: j03, role: 'imp',
     cwd: f.other, project_root: f.other, ticket_root: f.project, ticket: 'dock-ux/03', ticket_queue: qFlow, created_at: at };
   for (const [id, state] of [[j01, 'done'], [j02, 'failed'], [j03, 'waiting_orchestrator']]) {
     put(join(f.home, 'jobs', id, 'job.json'), id === j03 ? cross : { job: id, role: 'imp', cwd: f.project, created_at: at });
@@ -283,7 +283,7 @@ test('C1: only the tracker’s dock-ux run is published; its cross-repo worker h
   const [run] = projection.runs;
   const icon = sidebarWorkerIcons(f.home, 'unicode')(cross.role, cross);
   assert.deepEqual(workerMetadataTokens(cross, icon, { hudHome: f.home }), {
-    hud_group: run.hud_group, hud_subgroup: run.hud_subgroup, hud_role: 'general', hud_icon: '⚒', hud_ticket: 'dock-ux/03',
+    hud_group: run.hud_group, hud_subgroup: run.hud_subgroup, hud_role: 'imp', hud_icon: '⚒', hud_ticket: 'dock-ux/03',
   });
 });
 

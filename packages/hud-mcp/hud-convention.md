@@ -9,10 +9,9 @@ This is an overridable default, not a worker obligation. A project's own docs ov
 - Pass `isolation: "worktree"` only when the job edits code or runs builds or tests; docs, design samples,
   studies and read-only roles (`sonic`, `oracle`, `reviewer`) work in the main checkout and commit with a pathspec.
   Edit tickets only through `hud_tickets` (`.hud/tickets/<feature>.json`, never hand-edited Markdown); workers never touch `.hud/tickets/**`.
-- Per-role caps (Settings) queue jobs past the cap and start an `imp` at its cap as `general` when it has room; do not
-  count jobs yourself before dispatching.
-- Each role runs where its role file says; `general` also takes `preset`, `on`, `model` or `thinking` for one job when
-  the user names a model.
+- Per-role caps (Settings) queue jobs past the cap; do not count jobs yourself before dispatching.
+- Each role runs on its configured placement by default. Choose a named `preset` of that role for one job; use `on`,
+  `model` or `thinking` only when the owner asks.
 - A sonic brief asks for facts, not a recommendation, and fits one report of about 60 lines; split a wide survey
   across several sonics started together.
 - Shared resources (a real install, paid or live runs, the shared browser) stay with the main session. A brief that

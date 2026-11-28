@@ -130,7 +130,7 @@ export function workInspectorRows(
     boardRow(''),
     ...facts(
       [
-        ['role', [worker.role, worker.overflowFrom ? t('from {role}', { role: worker.overflowFrom }) : '', worker.harness].filter(Boolean).join(' · ')],
+        ['role', [worker.role, worker.harness].filter(Boolean).join(' · ')],
         ['model', [model ? `${glyph ? glyph + ' ' : ''}${model}` : '', worker.effort].filter(Boolean).join(' · ')],
         [
           worker.nativeDepth !== undefined ? 'parent' : 'package',

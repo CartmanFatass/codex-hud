@@ -89,7 +89,6 @@ function compactRow(row: JobRow) {
   return {
     job: row.job,
     role: row.role,
-    ...(row.overflow_from ? { overflow_from: row.overflow_from } : {}),
     state: row.state ?? row.display_state,
     ...(row.queue_position !== undefined ? { queue_position: row.queue_position } : {}),
     ...(row.report_unread ? { report_unread: true } : {}),
@@ -143,8 +142,6 @@ async function listJobs(recent: boolean, scan: JobScan) {
         ...(row.parent_job ? { parent_job: row.parent_job } : {}),
         ...childCount(row.job),
         role: row.role,
-        ...(row.overflow_from ? { overflow_from: row.overflow_from } : {}),
-        ...(job.instructions_from && { instructions_from: job.instructions_from }),
         state: row.state,
         display_state: row.display_state,
         ...(row.queue_position !== undefined ? { queue_position: row.queue_position } : {}),
@@ -166,8 +163,7 @@ async function listJobs(recent: boolean, scan: JobScan) {
     const active = row.display_state === 'working' || row.display_state === 'queued';
     if (!active && !(ownsJob(job) && row.report_unread)) return [];
     await screenNotices(row, pull, job);
-    return [{ row, active, compact: { ...compactRow(row), ...childCount(row.job),
-      ...(job.instructions_from && { instructions_from: job.instructions_from }) } }];
+    return [{ row, active, compact: { ...compactRow(row), ...childCount(row.job) } }];
   }))).flat();
   // Keep active work visible. Spend the remaining space on the newest unread reports,
   // reserving room for the single count of those that didn't fit.
@@ -429,9 +425,7 @@ async function readColdJobObservation(id: string, full: boolean, detail: boolean
     archived: true,
     archive_path: cold.path,
     role: archivedJob?.role ?? archivedStatus?.role ?? null,
-    ...(archivedJob?.overflow_from ? { overflow_from: archivedJob.overflow_from } : {}),
     ...(archivedJob?.council && { council: archivedJob.council }),
-    ...(archivedJob?.instructions_from && { instructions_from: archivedJob.instructions_from }),
     ...(archivedJob?.route && { route: archivedJob.route }),
     state,
     ...(detail || reason ? { reason } : {}),
@@ -479,12 +473,10 @@ function observation(
     value: {
       job: currentJob.job,
       role: currentJob.role,
-      ...(currentJob.overflow_from ? { overflow_from: currentJob.overflow_from } : {}),
       ...(currentJob.council && { council: currentJob.council }),
       ...(currentJob.council_members && { members: currentJob.council_members, synthesizer: currentJob.synthesizer,
         ...(currentJob.synthesis_job && { synthesis_job: currentJob.synthesis_job }),
         ...(currentJob.synthesizer === 'main' && row.display_state === 'done' && { synthesis_template: synthesisTemplate }) }),
-      ...(currentJob.instructions_from && { instructions_from: currentJob.instructions_from }),
       ...(currentJob.route && { route: currentJob.route }),
       state: detail ? row.state : row.state ?? row.display_state,
       ...(row.queue_position !== undefined ? { queue_position: row.queue_position } : {}),

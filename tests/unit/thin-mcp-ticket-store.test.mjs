@@ -281,10 +281,18 @@ test('hud_tickets add/update validates and stores repairs on JSON features and r
   const explicit = (await call('get', { ticket: 'sample/03' })).ticket;
   assert.deepEqual(explicit.repairs, ['sample/02']);
   assert.equal(explicit.role, 'imp');
-  for (const role of ['frontier-imp', 'prototyper', 'innovator']) {
+  for (const role of ['frontier-imp', 'prototyper', 'innovator', 'general']) {
     assert.match(await rpcErr('add', { feature: 'sample', tickets: [{ ...draft('Legacy role'), role }] }), /invalid_arguments: role/);
   }
   assert.equal((await call('get', { ticket: 'sample/01' })).ticket.repairs, undefined);
+
+  const path = join(f.main, '.hud/tickets/sample.json');
+  const old = JSON.parse(fs.readFileSync(path, 'utf8'));
+  old.tickets[0].role = 'general';
+  const oldBytes = JSON.stringify(old);
+  fs.writeFileSync(path, oldBytes);
+  assert.equal((await call('get', { ticket: 'sample/01' })).ticket.role, 'general');
+  assert.equal(fs.readFileSync(path, 'utf8'), oldBytes);
 
   // Update repairs to another valid ref (including cross-feature legacy Markdown reader fallback) and clear with [].
   await call('update', { feature: 'sample', ticket: 3, repairs: ['sample/02', 'legacy/01'] });
@@ -367,7 +375,7 @@ test('repairs and flake-list cases are collected in full and hud tickets show ma
 
   for (const [ticket, shown] of [['sample/02', showRepair], ['sample/03', showFlake]]) {
     assert.equal(shown.code, 0, shown.err);
-    const created = await f.call('hud_create', { role: 'general', cwd: f.main, ticket, request_key: `brief-${ticket}` });
+    const created = await f.call('hud_create', { role: 'reviewer', cwd: f.main, ticket, request_key: `brief-${ticket}` });
     const brief = fs.readFileSync(join(created.task_dir, 'brief.md'), 'utf8');
     assert.equal(brief, shown.out + '\nFinish with `hud_report`.\n');
   }

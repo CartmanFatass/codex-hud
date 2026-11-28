@@ -89,7 +89,7 @@ try {
     const roster = await call('hud_roster', { cwd: f.root });
     assert.equal(roster.watcher_alive, true);
     assert.match(roster.hint, /^pi: native HUD notices/);
-    assert.equal(roster.roles.length, 6);
+    assert.equal(roster.roles.length, 5);
     assert.equal(roster.convention.text, convention);
     const imp = roster.roles.find((r) => r.role === 'imp' && r.available);
     assert.equal(imp.can_continue, true);
@@ -1064,7 +1064,7 @@ test('hud_read wait_ms wakes on waiting_orchestrator and session changes ride on
   const f = await fixture(t, true, watchStatsProbe);
   fs.writeFileSync(join(f.env.HOME, 'hold-turn'), '');
   const created = await f.call('hud_create', {
-    role: 'general',
+    role: 'imp',
     on: 'grok',
     request_key: 'wait-seed',
     task: 'Seed session cursor without self-reporting create.',

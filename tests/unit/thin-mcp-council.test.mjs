@@ -70,7 +70,11 @@ test('shipped council runs three independent members and one browser synthesis; 
     assert.ok(m.job, JSON.stringify(m));
     const child = receipt(f, m.job);
     assert.deepEqual(child.council, { id: job, part: 'member' });
-    assert.equal(child.instructions_from, 'oracle');
+    assert.equal(child.role, 'oracle');
+    assert.deepEqual([child.place.harness, child.place.agent, child.model], [
+      ['cli', 'claude', 'claude-fable-5-2'], ['pi', undefined, 'openai/gpt-6.2-astra'], ['cli', 'agy', 'gemini-4-carbon-high'],
+    ][i]);
+    if (child.place.harness === 'pi') assert.equal(json(join(dir(f, child.job), 'pi-worker.json')).instructions, 'oracle');
     assert.equal(child.from_jobs, undefined);
     assert.match(brief(f, m.job), /Plan synthetic work\./);
     assert.match(brief(f, m.job), /public\.md/);
@@ -82,6 +86,7 @@ test('shipped council runs three independent members and one browser synthesis; 
   assert.equal(result.report, 'Synthetic Jev answer.', JSON.stringify(result));
   const synth = receipt(f, result.synthesis_job), prompt = brief(f, synth.job);
   assert.deepEqual(synth.council, { id: job, part: 'synthesizer' });
+  assert.equal(synth.role, 'pro');
   assert.deepEqual(synth.from_jobs, seats.map(m => m.job));
   for (const i of seats.keys()) assert.match(prompt, new RegExp(`Independent idea ${i}`));
   assert.match(prompt, /table of disagreements/);
@@ -154,7 +159,7 @@ test('local synthesis with one failed member gets local references, successful r
   await until(() => receipt(f, job).synthesis_job, 30000);
   const child = receipt(f, receipt(f, job).synthesis_job);
   assert.equal(child.model, 'claude-fable-5-2');
-  assert.equal(child.instructions_from, 'oracle');
+  assert.equal(child.role, 'oracle');
   assert.deepEqual(child.from_jobs, seats.slice(1).map(m => m.job));
   assert.deepEqual(child.context_files, [join(f.root, 'notes.md')]);
   assert.match(brief(f, child.job), new RegExp(`${seats[0].job}.*failed — synthetic failure`));
@@ -167,7 +172,7 @@ test('main synthesis returns member digests and the template with one MCP task, 
   // An owner adds a model with just a new preset; the shipped presets and defaults remain usable.
   fs.mkdirSync(join(f.env.HUD_HOME, 'roles'), { recursive: true });
   put(join(f.env.HUD_HOME, 'roles/council.json'), JSON.stringify({ role: 'council', presets: [{ name: 'web', run: [{ harness: 'bro', tool: 'jev-ask', provider: 'gemini' }] }] }));
-  const previous = await f.call('hud_create', { role: 'general', task: 'Original source.' });
+  const previous = await f.call('hud_create', { role: 'reviewer', task: 'Original source.' });
   finish(f, previous, 'Local-only original report.');
   put(join(f.root, 'original.txt'), 'Local-only original file.');
   const rpc = taskRpc(f.rpc);

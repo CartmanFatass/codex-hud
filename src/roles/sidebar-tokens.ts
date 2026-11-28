@@ -30,8 +30,7 @@ export function sidebarWorkerIcons(home: string, icons?: IconMode) {
   const roles = new Map<string, Map<string, Role>>();
   return (role: string, job?: Job) => {
     role = job?.role || role;
-    const borrowed = job?.borrowed_instructions?.name ?? job?.instructions_from ?? job?.overflow_from;
-    if (borrowed || known(role) || legacyIconRole(role)) return sidebarRoleIcon(borrowed ?? role, icons);
+    if (known(role) || legacyIconRole(role)) return sidebarRoleIcon(role, icons);
     const root = job?.project_root ?? job?.worktree?.main_root ?? job?.cwd;
     if (!root) return sidebarRoleIcon(role, icons);
     let projectRoles = roles.get(root);

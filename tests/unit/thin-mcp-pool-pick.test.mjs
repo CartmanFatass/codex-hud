@@ -146,7 +146,7 @@ test('explicit entries and registered project design skip the API; switches take
   assert.equal(established.pick_summary, 'pick: project design · design.md');
   assert.ok(brief(established).includes(JSON.stringify(join(f.root, design))));
   assert.doesNotMatch(brief(established), /style-pool/);
-  const unrelated = await create(f, 'Build an unrelated dashboard.', { role: 'general', scouts: undefined });
+  const unrelated = await create(f, 'Build an unrelated dashboard.', { role: 'reviewer', scouts: undefined });
   assert.equal(unrelated.prewalk, undefined);
   write(join(projectRoles, 'project-only.json'), JSON.stringify({ ...frontend, role: 'project-only', pool }));
   const refused = await create(f, 'Try a project-only pool.', { role: 'project-only' });

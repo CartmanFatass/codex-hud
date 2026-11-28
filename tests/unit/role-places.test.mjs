@@ -92,7 +92,6 @@ test('machine switches: panel, roster and create use the same daily chain, witho
     run: [{ harness: 'pi', model: 'synthetic/file-chain' }], active_preset: 'daily', presets: [{ name: 'daily', run }] }, null, 2) + '\n';
   fs.mkdirSync(join(home, 'roles'));
   fs.writeFileSync(roleFile, roleBytes);
-  fs.writeFileSync(join(home, 'roles', 'general.json'), JSON.stringify({ ...JSON.parse(roleBytes), role: 'general' }));
   const other = { grok: { state_trust: 'advisory' }, catalog: { pi: { include: {} } }, unknown: { keep: true } };
   fs.writeFileSync(switches, JSON.stringify(other), { mode: 0o644 });
   const roster = async (detail = true) => (await f.call('hud_roster', { detail })).roles.find((r) => r.role === 'imp');
@@ -124,7 +123,7 @@ test('machine switches: panel, roster and create use the same daily chain, witho
   assert.match(panel.join('\n'), /1 ⊘ pi\/xai +\[grok-4.7 ▾\][\s\S]*Switched off/);
   for (const [key, options] of [['on-off', { on: 'pi' }], ['model-off', { model: 'xai/other' }],
     ['preset-model-off', { preset: 'daily', model: 'xai/other' }], ['cli-off', { on: 'grok' }]]) {
-    const res = await create(key, { role: 'general', ...options });
+    const res = await create(key, options);
     assert.equal(res.code, 'no_available_place');
     assert.equal(res.places[0].state, 'off');
     assert.ok(!fs.existsSync(jobs) || fs.readdirSync(jobs).length === 0, 'no job created for a refused override');
@@ -134,7 +133,7 @@ test('machine switches: panel, roster and create use the same daily chain, witho
   [], 'roster and refusals only look up the caller; no launch or discovery');
   const fallback = await create('daily');
   assert.equal(JSON.parse(fs.readFileSync(join(fallback.task_dir, 'job.json'), 'utf8')).place.agent, 'agy');
-  const enabledOverride = await create('model-on', { role: 'general', model: 'other/new-model' });
+  const enabledOverride = await create('model-on', { model: 'other/new-model' });
   const job = JSON.parse(fs.readFileSync(join(enabledOverride.task_dir, 'job.json'), 'utf8'));
   assert.equal(job.place_key, 'pi:other/new-model');
   assert.equal(job.lens, false);
@@ -151,7 +150,7 @@ test('machine switches: panel, roster and create use the same daily chain, witho
   setHarnessDisabled(home, 'pi:xai', false);
   assert.deepEqual(fs.readFileSync(quotaFile), quotaBytes);
   assert.equal((await roster()).places[0].state, 'exhausted');
-  assert.equal((await create('on-quota', { role: 'general', on: 'pi' })).code, 'no_available_place');
+  assert.equal((await create('on-quota', { on: 'pi' })).code, 'no_available_place');
   clearExhausted(home, key);
   assert.equal((await roster()).places[0].state, 'active');
   const restored = await create('restored');
@@ -188,13 +187,13 @@ test('provider attribution uses local settings or the unfiltered cache; unknown 
   assert.equal((await roster('imp')).off_by, 'pi:xai');
   put(cache, { version: 1, fetchedAt: Date.now(), pi: ['xai/gpt-6.1-sol', 'other/gpt-6.1-sol'] });
   assert.equal((await roster('imp')).provider, null, 'off providers still count toward ambiguity');
-  assert.ok((await create('general', 'ambiguous-cache', { model: 'gpt-6.1-sol' })).task_dir);
+  assert.ok((await create('defaulted', 'ambiguous-cache', { model: 'gpt-6.1-sol' })).task_dir);
   setHarnessDisabled(home, 'pi', true);
   assert.equal((await roster('imp')).off_by, 'pi');
   assert.equal((await create('imp', 'runner-off')).code, 'no_available_place');
   enableOptionalRoles(f, 'pro');
   setHarnessDisabled(home, 'bro:jev-ask', true);
-  for (const on of ['chatgpt', 'gemini']) assert.equal((await create('general', `alias-${on}`, { on })).places[0].off_by, 'bro:jev-ask');
+  for (const on of ['chatgpt', 'gemini']) assert.equal((await create('pro', `alias-${on}`, { on })).places[0].off_by, 'bro:jev-ask');
   const bad = join(home, 'harnesses.json');
   fs.writeFileSync(bad, '{"disabled":null}');
   assert.throws(() => setHarnessDisabled(home, 'pi', false), { code: 'invalid_harness_switches' });
@@ -386,7 +385,7 @@ test('hud_roster drops expired exhausted marks when queried through hud-mcp', { 
 // Three launches share a test hang guard, not a 10 s product budget.
 test('hud_create on uses harnesses.json (and HUD_HOME override), and model still wins', { timeout: 30000 }, async (t) => {
   const f = await fixture(t);
-  const job1 = await f.call('hud_create', { role: 'general', on: 'agy', request_key: 'on-agy-default', task: 'Task 1.' });
+  const job1 = await f.call('hud_create', { role: 'reviewer', on: 'agy', request_key: 'on-agy-default', task: 'Task 1.' });
   const rec1 = JSON.parse(fs.readFileSync(join(job1.task_dir, 'job.json'), 'utf8'));
   assert.equal(rec1.model, 'gemini-4-argon-high');
   assert.equal(rec1.model_source, join(bundled, 'harnesses.json'));
@@ -395,13 +394,13 @@ test('hud_create on uses harnesses.json (and HUD_HOME override), and model still
     join(f.env.HUD_HOME, 'harnesses.json'),
     JSON.stringify({ agy: { model: 'home-agy-model' } })
   );
-  const job2 = await f.call('hud_create', { role: 'general', on: 'agy', request_key: 'on-agy-home', task: 'Task 2.' });
+  const job2 = await f.call('hud_create', { role: 'reviewer', on: 'agy', request_key: 'on-agy-home', task: 'Task 2.' });
   const rec2 = JSON.parse(fs.readFileSync(join(job2.task_dir, 'job.json'), 'utf8'));
   assert.equal(rec2.model, 'home-agy-model');
   assert.equal(rec2.model_source, join(f.env.HUD_HOME, 'harnesses.json'));
 
   const job3 = await f.call('hud_create', {
-    role: 'general',
+    role: 'reviewer',
     on: 'agy',
     model: 'explicit-model',
     request_key: 'on-agy-model',

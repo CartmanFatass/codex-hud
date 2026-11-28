@@ -605,6 +605,7 @@ export function roleRegistry(
           if (reason) invalid.push({ path, reason });
           continue;
         }
+        if (namedRole(parsed) === 'general') continue; // Retired role; leave old role files untouched.
         // A council override can add a single named preset without restating the shipped defaults.
         const prior = namedRole(parsed) === 'council' && layers.get('council')?.at(-1)?.file;
         const effective = prior ? { members: prior.members, synthesizer: prior.synthesizer, instructions: prior.instructions, run: prior.run, ...parsed as Record<string, unknown> } : parsed;
@@ -777,7 +778,7 @@ export function roleRegistry(
       accepts_options: [
         ...(role.members ? ['members', 'synthesizer'] : []),
         ...(role.role !== 'council' ? [
-          'on', ...(role.role === 'general' ? ['instructions'] : []),
+          'on',
           ...((role.presets?.length ?? 0) > 0 ? ['preset'] : []),
           ...(active.harness === 'bro' ? [] : ['model', 'thinking']),
         ] : []),

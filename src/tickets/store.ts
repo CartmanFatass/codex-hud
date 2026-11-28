@@ -20,7 +20,8 @@ export const TICKET_ROLES = ['imp', 'frontend-imp'] as const;
 const LEGACY_ROLE_NAMES = ['frontier-imp', 'prototyper', 'innovator'] as const;
 export type TicketStatus = typeof TICKET_STATUSES[number];
 export type TicketKind = typeof TICKET_KINDS[number];
-export type TicketRole = typeof TICKET_ROLES[number] | 'oracle'; // Canonical role of old innovator tickets.
+// Keep historical role names readable without offering them for new tickets.
+export type TicketRole = typeof TICKET_ROLES[number] | 'oracle' | 'general';
 
 export function legacyRolePlacement(role: string | undefined): { role: TicketRole; preset: string } | undefined {
   switch (role) {
@@ -32,7 +33,7 @@ export function legacyRolePlacement(role: string | undefined): { role: TicketRol
 
 export function markdownTicketRole(rawRole: string | undefined): Pick<TicketRecord, 'role' | 'preset'> {
   const role = rawRole?.toLowerCase().match(/^[\w-]+/)?.[0];
-  return legacyRolePlacement(role) ?? (role === 'oracle' ? { role }
+  return legacyRolePlacement(role) ?? (role === 'oracle' || role === 'general' ? { role }
     : role === 'frontend-imp' || role === 'frontend-implementer' ? { role: 'frontend-imp' } : {});
 }
 
@@ -180,7 +181,7 @@ const object = (fields: Record<string, Check>): Check => (x, field) => {
 const text = check(string), timestamp = check(date), positive = check(ticketNumber);
 const record = object({
   number: positive, title: text, kind: optional(choice(...TICKET_KINDS)), status: choice(...TICKET_STATUSES),
-  claimed_at: optional(timestamp), role: optional(choice(...TICKET_ROLES, 'oracle', ...LEGACY_ROLE_NAMES)), preset: optional(text), repo: optional(text), main_review: optional(check(bool)),
+  claimed_at: optional(timestamp), role: optional(choice(...TICKET_ROLES, 'oracle', 'general', ...LEGACY_ROLE_NAMES)), preset: optional(text), repo: optional(text), main_review: optional(check(bool)),
   owner_try: check(bool), live_try: text, approved_removals: array(text), blocked_by: array(check(canonicalTicketRef)),
   repairs: optional(array(check(canonicalTicketRef))),
   objective: optional(text), what: text,

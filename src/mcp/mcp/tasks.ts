@@ -228,7 +228,7 @@ export function poolPickSummary(pick: PrewalkEntry): string {
 }
 export function launchSummary(job: Job) {
   const facts = [job.used_place && `used_place: ${job.used_place}`, job.thinking && `thinking: ${job.thinking}`,
-    job.thinking_source && `thinking_source: ${job.thinking_source}`, job.overflow_from && `overflowed from ${job.overflow_from}`,
+    job.thinking_source && `thinking_source: ${job.thinking_source}`,
     job.repair_of && `continued_as: ${job.job}`];
   if (job.attempts && job.attempts.length > 1) facts.push(`attempts: ${job.attempts.map(({ place, reason }) =>
     reason ? `${place} (${reason.replace(/\s+/g, ' ').slice(0, 160)})` : place).join(' → ')}`);

@@ -84,7 +84,7 @@ test('hud_create rejects stock herdr once, before CLI or Pi tab launch', async (
 
 test('hud_create refuses an older fork without agy_background_work before opening a worker tab', async (t) => {
   const f = await fixture(t, { herdrCapabilities: { guarded_prompt: true, hidden_tabs: true }, customHerdrSocket: false });
-  const reply = await f.call('hud_create', { role: 'general', on: 'agy', task: 'Synthetic worker.' });
+  const reply = await f.call('hud_create', { role: 'imp', on: 'agy', task: 'Synthetic worker.' });
   assert.equal(reply.ok, false);
   assert.equal(reply.code, 'herdr_fork_required');
   assert.match(reply.reason, /Upgrade the running HUD herdr fork.*agy_background_work/);

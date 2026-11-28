@@ -107,7 +107,7 @@ export function createSettingsFlow(saved: HudSettings, place: PanelPlace['settin
         settings.dockHeight !== previous.dockHeight ||
         settings.dockMode !== previous.dockMode ||
         settings.dockSide !== previous.dockSide;
-      if (settings.impOverflow !== previous.impOverflow || JSON.stringify(settings.roleCaps) !== JSON.stringify(previous.roleCaps)) {
+      if (JSON.stringify(settings.roleCaps) !== JSON.stringify(previous.roleCaps)) {
         wakeWatcherIfQueued();
       }
       effects.apply(settings);

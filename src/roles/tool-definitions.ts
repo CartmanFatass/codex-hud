@@ -93,7 +93,6 @@ export const ROLE_TOOLS = [
       idle_grace_s: { type: 'integer', minimum: 60, maximum: 3600, description: 'CLI only.' },
       on: { ...text, description: 'Harness; excludes preset.' },
       preset: { ...text, description: 'Role preset; defaults to active.' },
-      instructions: { ...text, description: 'Borrow role (general only).' },
       kind: { type: 'string', enum: ['image', 'video'], description: 'Flow; default image.' },
       model: text,
       thinking: { ...text, description: 'Thinking effort (pi/CLI).' },
@@ -107,7 +106,7 @@ export const ROLE_TOOLS = [
         type: 'array',
         items: { ...text, maxLength: 4096 },
         maxItems: 128,
-        description: 'Pi argv; general only.',
+        description: 'Pi argv, no placement flags.',
       },
     }
   ),

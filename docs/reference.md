@@ -262,20 +262,17 @@ For any ordinary role, `preset` selects the first available, non-exhausted place
 Set `on`, `model` or `thinking` only when the owner asks. `on` selects a harness/provider (defaults from shipped `harnesses.json` overridden by `$HUD_HOME/harnesses.json`) and is mutually exclusive with `preset`. `model` and `thinking` override the selected `pi` or `cli` place; harness and role restrictions still apply (Sonic is pi-only).
 A named preset or one-job override bypasses Imp fixed/even/auto placement, and bypasses Sonic even placement. The job records `route.source: "caller"`; `hud_read` with `detail: true` shows the route and any named preset.
 The fixed `items` batch still plans and pins its own placements. Council uses `members` and `synthesizer`.
-Only `general` can also set `instructions: "imp"` (or another role visible in `hud_roster`).
-The borrowed role's instructions replace general's on the selected pi or CLI worker. Both pi modes keep the selected place's model and thinking; borrowing can tighten the read-only guard. A pi tab uses the borrowed role's pi profile for tab behavior.
-The job keeps general's placement and concurrency slot.
-`hud_read` shows `instructions_from`; retrying as general and resuming the native session retain the borrowed role.
+The `general` role is retired. Choose the role whose instructions you want and use one of its own presets instead. Older `general` jobs and tickets still display under their original role.
 A repeated explicit key returns the original job; a derived key only reuses a job created within the last 10 minutes.
 `kind` selects `image` (default) or `video` for `flow`.
 Optional `idle_grace_s` (integer 60–3600) overrides CLI grace for this job; pi/browser overrides refuse (pi tab grace follows the model's cache lifetime).
 Pi-only overrides: boolean `lens`, `mcp`, `tps`, `ui_ext`, `skills`, `split`, plus `pi_args` (≤128 strings, ≤4096 chars each, verbatim, no shell).
 Headless and tab jobs both load the HUD worker extension explicitly. TPS is recorded in the native session unless disabled. Tabs load the HUD footer by default; `ui_ext: false` skips it, and headless jobs never load it. Split defaults to the place; `skills: true` includes personal skills.
 MCP never auto-loads from ambient configs. Request it with `mcp: true` on the job or place, a role MCP server list, or an explicit `--mcp-config` argument. Requested MCP/lens attachments must be available under `$HUD_HOME/pi-worker/optional/` (`pi-mcp-adapter` / `pi-lens`).
-A `pi_role` must be one of `sonic`, `implementer`, `reviewer`, `architect` (oracle), or `general`. In both modes the HUD profile supplies omitted model and thinking; `general` leaves those fields to pi.
+A `pi_role` must be one of `sonic`, `implementer`, `reviewer`, `architect` (oracle), or `general`. In both modes the HUD profile supplies omitted model and thinking; the `general` pi profile leaves those fields to pi and is not a HUD role.
 A true split reserves a right helper pane.
 `--orchestrator`/`--notify` pi-argument overrides refuse.
-Only `general` accepts caller Pi model/provider and thinking flags.
+Use `preset`, `on`, `model` or `thinking` instead of passing Pi placement flags in `pi_args`.
 Retrying as another role drops the old placement overrides.
 Browser (`bro`) places reject pi options.
 
@@ -340,7 +337,7 @@ For `even`, use the **Even pool** row (`impEvenPool`): choose a preset with ←/
 HUD rotates round-robin through the pool in pool order, keeping the last used index in a private state file under `$HUD_HOME` (`even-imp.json`), skipping and reporting unavailable or exhausted presets, wrapping around, and falling back to the active preset if the pool is empty or unavailable.
 As for Sonic, a startup quota refusal marks the place exhausted and moves the same job to the next available preset. An exhausted preset rejoins automatically when its mark expires.
 The create result and job record include `route.placement: "even"` and `route.preset` for the preset that ran, with the skipped startup preset and reason on a fallback. The Inspector shows `Placement: even` and the preset.
-Queueing and overflow keep the initial selection, but a queued even job can move on if quota rules that preset out at launch. Explicit `retry_of` keeps the source role and preset unless the caller selects a different role. Land-gate repairs use the source worker or a same-role replacement on the same worktree; a replacement for a light Imp job uses standard placement.
+Queueing keeps the initial selection, but a queued even job can move on if quota rules that preset out at launch. Explicit `retry_of` keeps the source role and preset unless the caller selects a different role. Land-gate repairs use the source worker or a same-role replacement on the same worktree; a replacement for a light Imp job uses standard placement.
 Legacy `impRouting: true` loads as `auto`; `false` loads as `fixed`.
 
 **Escalated Imp repairs.** A ticket assigned to `imp` with a non-empty `repairs` list runs as `imp` on **Settings → Models → Repair preset** (`repairPreset`, default `frontier`) ahead of fixed, even or auto Imp placement, unless the ticket or caller names a placement. This applies to ticket queues, unattended runs and `hud_create` with `ticket`. A `hud_send` follow-up to an Imp worker that must start a new job after closure also uses the repair preset. `frontend-imp` tickets, native-session resumes, land-gate repairs and `retry_of` do not use this escalation.
@@ -372,13 +369,10 @@ An unavailable tier falls back to the standard chain; failed or timed-out decisi
 If an automatic standard/headless launch is rejected before input, HUD tries the active preset in a tab.
 Explicit `mode: "tab"` or `mode: "headless"` wins and routing then chooses only the tier.
 Automatic headless runs only on a supported continuable place (pi, Claude Code, or Antigravity); otherwise HUD uses a tab.
-Overflow to `general` keeps the imp chain.
 `retry_of` keeps the tier without another decision, and a light job's land repair starts on standard.
 The job record, create result and per-job `hud_read` show `route` with `tier`, `mode`, `reason`, `source`, and any `fallback` or `mode_reason`; Inspector shows the route and why: tier and headless marks in its header and a `Route: light · headless — <reason>` row.
 
-Soft per-role concurrency caps (`roleCaps`, defaults `imp: 3`, `general: 3`, other roles uncapped; `0` means unlimited) are counted machine-wide over jobs in a working state (excluding `queued`, `idle_grace`, `done`, `closed`, `failed` and `stopped`). Top-level headless sonic jobs count toward `roleCaps.sonic`; worker sonic children and prewalk scouts neither use nor wait for a slot.
-With **imp→general overflow** (`impOverflow`, on by default), an `imp` create at its cap uses a free `general` slot while retaining the `imp` chain (with the selected placement).
-It is counted as `general` and returns `overflowed: true` and `overflow_from: "imp"`.
+Soft per-role concurrency caps (`roleCaps`, defaults `imp: 3`, other roles uncapped; `0` means unlimited) are counted machine-wide over jobs in a working state (excluding `queued`, `idle_grace`, `done`, `closed`, `failed` and `stopped`). Top-level headless sonic jobs count toward `roleCaps.sonic`; worker sonic children and prewalk scouts neither use nor wait for a slot.
 When no slot is free, `hud_create` (including items past the cap in a batch) creates the job as `queued` with its full brief and options and returns `queued: true` and its 1-based `queue_position` (shown in notices and the panel).
 The watcher starts the oldest queued job when a slot frees or a cap is raised in Settings, picking the first available place at start time.
 `hud_close` (or panel `X`) removes a queued job: its work never started and it has no worker.
@@ -510,7 +504,7 @@ At an ordinary ticket queue's `accept` step, an escalation from the lead or main
 
 **Council** requires a fresh owner grant, separate from enabling the role. In the Claude mod or pi, type `/council <request>` to grant once and send that text to the main session as a council request. In Codex or Antigravity, select `council` in Control → Roles and press **g**; alternatively, run `hud council allow` in your shell. The panel and shell authorize only: give the main session your request separately. One private record in `$HUD_HOME` applies across sessions and projects, expires after 30 minutes, and replaces any unused grant. Starting the first member spends it; a refusal or failure before any member starts does not. The council receipt and archive record `grant: {via, created_at}`. On `owner_grant_required`, the caller must ask the owner, never grant itself permission.
 
-**Council** is for an explicit owner request for independent plans. `hud_create({role: "council", task, cwd})` starts the configured `members` in parallel (default: `fable`, `astra`, `carbon`, with `oracle` instructions). Use `brief_file` instead of `task`, or pass `context_files` and `from_jobs`. In `$HUD_HOME/roles/council.json`, define ordinary named `presets` and choose the `members` and `synthesizer` defaults; either choice can be overridden per call (2–5 member names). By default the main session converges the member plans and accepts the result. To delegate synthesis for one call, pass `synthesizer: "pro"` or `synthesizer: "fable"` (Fable high). HUD refuses unavailable choices before launching anyone. Local members get the original context references; browser members get the borrowed instructions and a GitHub index instead of original attachment bodies. The index uses the repository, commit and paths from local remote-tracking evidence, without fetching; changed, untracked and unverifiable files are marked `local-only`.
+**Council** is for an explicit owner request for independent plans. `hud_create({role: "council", task, cwd})` starts the configured `members` in parallel (default: `fable`, `astra`, `carbon`, with `oracle` instructions). Use `brief_file` instead of `task`, or pass `context_files` and `from_jobs`. In `$HUD_HOME/roles/council.json`, define ordinary named `presets` and choose the `members` and `synthesizer` defaults; either choice can be overridden per call (2–5 member names). By default the main session converges the member plans and accepts the result. To delegate synthesis for one call, pass `synthesizer: "pro"` or `synthesizer: "fable"` (Fable high). HUD refuses unavailable choices before launching anyone. Local members run as `oracle` on their selected seat's harness and model, with the original context references. Browser members run as `pro` and receive the council's instructions and a GitHub index instead of original attachment bodies. The index uses the repository, commit and paths from local remote-tracking evidence, without fetching; changed, untracked and unverifiable files are marked `local-only`.
 
 A detached workflow runner collects the reports and finishes the council even if the creating MCP session exits. Read the result using the same parent job ID. After all members settle, two or more reports suffice. The synthesis brief names failures and requests one converged plan, a disagreement table with choices and reasons, and open questions. Browser synthesis requires `pro` enabled and gets the original task, GitHub index, member reports and standard standing brief (64 KiB per inlined file, 256 KiB total; `context_too_large` fails the council). Local synthesis gets the member reports and original `context_files` as references. With `synthesizer: "main"`, no synthesis job starts: `hud_read({job})` returns the member IDs, digests and synthesis instructions, and settles an open council parent (`closed`, `members collected by main`) once every member has settled (the watcher settles stuck pre-existing records with a prior read on its next pass). `hud_close` on a council parent closes the parent and any still-running members through normal closure without requiring `SESSION.txt`. Otherwise read the synthesis like any job report (`mode: "full"` for the text). Only the council delivers a notice or MCP task; nothing chains after it.
 
@@ -1336,7 +1330,7 @@ Press `n` or click **subagents** from Jobs or a job Inspector to inspect the cal
 | Display | Theme, Language; in **Advanced**: Bar style, Icons |
 | Panel | Width, Dock mode, Side (and Height when bottom), Notifications, Open previews; in **Advanced**: Refresh, Mouse |
 | Models | Decision API, Quiet job, Sonic auto-thinking, Auto prewalk, Pool pick, Imp placement (and Even pool in even mode); in **Advanced**: Decision cap (with hourly counter) |
-| Workers | All in **Advanced**: imp cap (`roleCaps.imp`, default 3), general cap (`roleCaps.general`, default 3), imp→general overflow (`impOverflow`, default on) |
+| Workers | **Advanced**: imp cap (`roleCaps.imp`, default 3) |
 | Codex | Bar on launch |
 
 Common rows are open; the 8 rarely changed rows above fold under one **Advanced** row at the bottom (collapsed on each open; Enter, Left/Right or click expands or collapses it, and `*`/highlight mark folded unsaved or non-default values).

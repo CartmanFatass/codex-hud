@@ -29,14 +29,14 @@ import { writeFixtureFile } from '../helpers/thin-mcp-files.mjs';
 test('hud_create records the calling Claude session from the environment', async t => {
   const id = '00000000-0000-4000-8000-000000000042';
   const f = await fixture(t, { probe: `process.env.CLAUDE_CODE_SESSION_ID = ${JSON.stringify(id)};` });
-  const job = await f.call('hud_create', { role: 'general', on: 'pi', task: 'Synthetic Claude dispatch.' });
+  const job = await f.call('hud_create', { role: 'imp', on: 'pi', task: 'Synthetic Claude dispatch.' });
   const receipt = JSON.parse(fs.readFileSync(join(job.task_dir, 'job.json'), 'utf8'));
   assert.deepEqual(receipt.dispatcher, { harness: 'claude', id });
 });
 
 test('hud_create omits dispatcher without a stated session identity', async t => {
   const f = await fixture(t);
-  const job = await f.call('hud_create', { role: 'general', on: 'pi', task: 'Synthetic anonymous dispatch.' });
+  const job = await f.call('hud_create', { role: 'imp', on: 'pi', task: 'Synthetic anonymous dispatch.' });
   const receipt = JSON.parse(fs.readFileSync(join(job.task_dir, 'job.json'), 'utf8'));
   assert.equal(Object.hasOwn(receipt, 'dispatcher'), false);
 });
@@ -44,7 +44,7 @@ test('hud_create omits dispatcher without a stated session identity', async t =>
 test('launch thinking facts map CLI efforts before opening the worker; unknown models pass through', async (t) => {
   const f = await fixture(t);
   // The probes leave their workers running; this test is about launch arguments, not admission.
-  writeFixtureFile(f.env.HUD_SETTINGS_PATH, JSON.stringify({ roleCaps: { general: 0 } }));
+  writeFixtureFile(f.env.HUD_SETTINGS_PATH, JSON.stringify({ autoPrewalk: false, roleCaps: { imp: 0 } }));
   fs.writeFileSync(join(f.env.HOME, 'phantom-working'), '');
   for (const [on, model, thinking, expected] of [
     ['claude', 'opus', 'ultra', 'max'], ['agy', 'gemini-4-hydrogen-high', 'minimal', 'low'],
@@ -54,7 +54,7 @@ test('launch thinking facts map CLI efforts before opening the worker; unknown m
     ['codex', 'gpt-5.5', 'max', 'xhigh'], ['codex', 'gpt-6.1-sol', 'ultra', 'ultra'],
     ['claude', 'hud-unknown', 'ultra', 'ultra'], ['grok', 'grok-4.7', 'minimal', 'minimal'],
   ]) {
-    const job = await f.call('hud_create', { role: 'general', task: `Synthetic ${on} ${model}.`, on, model, thinking });
+    const job = await f.call('hud_create', { role: 'imp', task: `Synthetic ${on} ${model}.`, on, model, thinking });
     assert.equal(job.thinking, expected, JSON.stringify(job));
     const { args } = f.commands().find(({ args }) => args[1] === 'start' && args[2] === job.agent);
     if (on === 'codex') assert.ok(args.includes(`model_reasoning_effort=${expected}`));
@@ -75,7 +75,7 @@ test('a cwd that is not an existing directory is refused before dispatch instead
 test('worktree isolation validates before dispatch, links dependencies and carries only the selected CLI grant', async (t) => {
   const f = await fixture(t), cwd = initRepo(f.root);
   fs.chmodSync(f.env.HUD_HOME, 0o700); // Trust backups require a private HUD home.
-  const args = { role: 'general', task: 'Synthetic task.', request_key: 'isolated', isolation: 'worktree', package: 'Demo Slice' };
+  const args = { role: 'imp', task: 'Synthetic task.', request_key: 'isolated', isolation: 'worktree', package: 'Demo Slice' };
   assert.equal((await f.call('hud_create', { ...args, on: 'pi', cwd: f.root })).code, 'invalid_arguments');
   assert.equal((await f.call('hud_create', { ...args, on: 'chatgpt', cwd })).code, 'invalid_arguments');
   assert.deepEqual(withoutCallerLookups(f.commands()), []);
@@ -143,7 +143,7 @@ test('hud_create marks a pre-spawn budget rejection exhausted and tries the next
   assert.equal(exhausted['cli:grok:synthetic-first'].reason, `invalid_request: ${reason}`);
 });
 
-test('non-general roles refuse caller Pi placement flags and do not inherit general overrides on role change', async t => {
+test('create refuses caller Pi placement flags and does not inherit placement overrides on role change', async t => {
   const f = await fixture(t);
   const owner = { harness: 'pi', pi_role: 'implementer', model: 'synthetic/owner', thinking: 'high', pi_args: ['--thinking', 'high'] };
   fallbackRole(f, 'reviewer', [owner]);
@@ -151,84 +151,39 @@ test('non-general roles refuse caller Pi placement flags and do not inherit gene
     const result = await f.call('hud_create', { role: 'reviewer', task: 'Read only.', pi_args: [flag, 'synthetic/caller'] });
     assert.equal(result.code, 'invalid_arguments', flag);
   }
-  const original = await f.call('hud_create', { role: 'general', task: 'Synthetic retry.', instructions: 'imp', on: 'pi', model: 'synthetic/override', thinking: 'low', pi_args: ['--model', 'synthetic/caller'] });
+  const original = await f.call('hud_create', { role: 'imp', task: 'Synthetic retry.', on: 'pi', model: 'synthetic/override', thinking: 'low' });
   writeFixtureFile(join(original.task_dir, 'STATUS.json'), JSON.stringify({ state: 'failed' }));
   const next = await f.call('hud_create', { retry_of: original.job, role: 'reviewer' });
   const receipt = JSON.parse(fs.readFileSync(join(next.task_dir, 'job.json')));
   assert.equal(receipt.model, owner.model);
   assert.equal(receipt.thinking, owner.thinking);
   assert.deepEqual(receipt.pi_args, owner.pi_args);
-  assert.equal(receipt.instructions_from, undefined);
 });
 
-test('only general can borrow instructions from a visible role', async t => {
+test('new general jobs and instruction borrowing are refused, but a legacy general job still reads and renders', async t => {
   const f = await fixture(t);
   const task = 'Synthetic validation.';
+  const retired = await f.call('hud_create', { role: 'general', task });
+  assert.equal(retired.code, 'role_unavailable');
+  assert.match(retired.reason, /presets.*hud_roster/);
+  fallbackRole(f, 'general'); // An old owner definition does not opt back in.
+  assert.equal((await f.call('hud_create', { role: 'general', task })).code, 'role_unavailable');
+  assert.ok(!(await f.call('hud_roster', { detail: true })).roles.some(r => r.role === 'general'));
   const rejected = await f.call('hud_create', { role: 'imp', task, instructions: 'reviewer' });
   assert.equal(rejected.code, 'invalid_arguments');
-  assert.match(rejected.error, /role file and Control.*general.*instructions/);
-  const unknown = await f.call('hud_create', { role: 'general', task, instructions: 'not-a-role' });
-  assert.equal(unknown.code, 'invalid_arguments');
-  assert.match(unknown.error, /not-a-role.*Valid roles:.*general.*imp/);
-  fs.mkdirSync(join(f.root, '.hud'));
-  writeFixtureFile(join(f.root, '.hud/project.json'), JSON.stringify({ version: 1, roles: ['general'] }));
-  writeFixtureFile(join(f.env.HUD_HOME, 'projects.json'), JSON.stringify({
-    version: 1, projects: [{ root: f.root, registered_at: '2026-01-01T00:00:00.000Z' }],
-  }));
-  const hidden = await f.call('hud_create', { role: 'general', task, instructions: 'imp' });
-  assert.equal(hidden.code, 'invalid_arguments');
-  assert.match(hidden.error, /Valid roles: general$/);
+  assert.match(rejected.error, /choose the role/);
   assert.deepEqual(withoutCallerLookups(f.commands()), []);
-});
 
-test('general borrows the imp pi role and bundled instructions without borrowing placement; retry keeps them', async t => {
-  const f = await fixture(t);
-  const roles = join(f.env.HUD_HOME, 'roles');
-  fs.mkdirSync(roles);
-  writeFixtureFile(join(roles, 'general.json'), JSON.stringify({ role: 'general', instructions: 'general', can_continue: true,
-    run: [{ harness: 'pi', pi_role: 'general', model: 'synthetic/general', thinking: 'high' }] }));
-  const create = await f.call('hud_create', { role: 'general', task: 'Synthetic comparison.', instructions: 'imp' });
-  assert.equal(create.role, 'general');
-  assert.equal(create.used_place, 'pi (synthetic/general)');
-  assert.equal(create.overflow_from, undefined);
-  assert.equal((await f.call('hud_read', { job: create.job })).instructions_from, 'imp');
-  writeFixtureFile(join(create.task_dir, 'STATUS.json'), JSON.stringify({ state: 'failed' }));
-  const retry = await f.call('hud_create', { retry_of: create.job });
-  assert.equal(retry.role, 'general');
-  assert.equal(retry.used_place, create.used_place);
-  assert.equal(JSON.parse(fs.readFileSync(join(retry.task_dir, 'job.json'))).instructions_from, 'imp');
-  const launches = f.commands().filter(({ command, args }) => command === 'herdr' && args[0] === 'agent' && args[1] === 'start');
-  assert.equal(launches.length, 2);
-  for (const jobDir of [create.task_dir, retry.task_dir]) {
-    const contract = JSON.parse(fs.readFileSync(join(jobDir, 'pi-worker.json'), 'utf8'));
-    assert.equal(contract.instructions, 'implementer');
-    assert.equal(contract.model, 'synthetic/general');
-    assert.equal(contract.thinking, 'high');
-    assert.equal(contract.tab?.profile, 'implementer');
-  }
-  for (const { args } of launches) {
-    for (const [flag, value] of [
-      ['--model', 'synthetic/general'], ['--thinking', 'high'],
-    ]) assert.equal(args[args.indexOf(flag) + 1], value);
-  }
-});
-
-test('general borrows bundled imp instructions on Antigravity and Claude', async t => {
-  const f = await fixture(t);
-  const file = resolve('packages/hud-mcp/instructions/implementer.md');
-  for (const on of ['agy', 'claude']) {
-    const job = await f.call('hud_create', { role: 'general', task: `Synthetic ${on}.`, instructions: 'imp', on });
-    assert.equal(job.role, 'general');
-    assert.match(job.used_place, new RegExp(`^cli/${on}`));
-    const logs = f.commands().filter(({ command, args }) => command === 'herdr' && args[0] === 'agent' && args[2] === job.agent);
-    if (on === 'claude') {
-      const { args } = logs.find(({ args }) => args[1] === 'start');
-      assert.equal(args[args.indexOf('--append-system-prompt-file') + 1], file);
-    } else {
-      const { args } = logs.find(({ args }) => args[1] === 'prompt');
-      assert.ok(args[3].startsWith(fs.readFileSync(file, 'utf8').trimEnd() + '\n\n'));
-    }
-  }
+  const job = 'j0000000000000001', dir = join(f.env.HUD_HOME, 'jobs', job);
+  fs.mkdirSync(dir, { recursive: true });
+  writeFixtureFile(join(dir, 'job.json'), JSON.stringify({ job, role: 'general', cwd: f.root, created_at: new Date().toISOString(),
+    caller_pane: f.env.HERDR_PANE_ID, dispatch_exit_code: 0, stderr_tail: '' }));
+  writeFixtureFile(join(dir, 'STATUS.json'), JSON.stringify({ state: 'closed', output_written: true, ended_at: new Date().toISOString() }));
+  writeFixtureFile(join(dir, 'report.md'), 'Synthetic legacy report.');
+  const read = await f.call('hud_read', { job, mode: 'full' });
+  assert.equal(read.role, 'general');
+  assert.equal(read.report, 'Synthetic legacy report.');
+  assert.match(cardText(workerFor(f, job)), /\bgeneral\b/);
 });
 
 test('hud_create retry_of reuses a failed job brief and options on an available place', async (t) => {
@@ -287,7 +242,7 @@ test('hud_create retry_of reuses a failed job brief and options on an available 
   // A body mention or matching title/feature is not a link.
   stored.tickets[1].what += '\n**Objective:** delivery\n';
   fs.writeFileSync(unlinked.path, JSON.stringify(stored));
-  const noLink = await f.call('hud_create', { role: 'general', cwd, task: 'Original title', package: 'sample', ticket: 'sample/02' });
+  const noLink = await f.call('hud_create', { role: 'imp', cwd, task: 'Original title', package: 'sample', ticket: 'sample/02' });
   const hasObjective = job => Object.hasOwn(JSON.parse(fs.readFileSync(join(job.task_dir, 'job.json'))), 'objective');
   assert.equal(hasObjective(noLink), false);
   const { updates } = await f.call('hud_tickets', { op: 'update', cwd, feature: 'sample', updates: [
@@ -300,16 +255,16 @@ test('hud_create retry_of reuses a failed job brief and options on an available 
   assert.equal(hasObjective(await f.call('hud_create', { retry_of: noLink.job })), false);
 });
 
-test('hud_create retry_of keeps a general harness pin only when paired with a model pin', async t => {
+test('hud_create retry_of keeps the source harness pin only when paired with a model pin', async t => {
   const f = await fixture(t);
-  fallbackRole(f, 'general', [fallbackPlaces[1]]);
+  fallbackRole(f, 'imp', [fallbackPlaces[1]]);
   const failStart = join(f.env.HOME, 'fail-start-claude');
   for (const [model, expected] of [
     ['synthetic/override', 'cli/claude (synthetic/override)'],
     [undefined, 'pi (synthetic/second)'],
   ]) {
     fs.writeFileSync(failStart, 'synthetic start failed');
-    const original = await f.call('hud_create', { role: 'general', task: `Synthetic retry ${model ?? 'without model'}.`, on: 'claude', model });
+    const original = await f.call('hud_create', { role: 'imp', task: `Synthetic retry ${model ?? 'without model'}.`, on: 'claude', model });
     assert.equal(original.state, 'failed');
     fs.unlinkSync(failStart);
 
@@ -346,7 +301,7 @@ test('hud_create stamps the main ticket against the linked checkout Objective re
   assert.deepEqual(updates, [{ feature: 'sample', ok: true, number: 1, path: join(main, ticketPath) }]);
   assert.equal(fs.existsSync(join(cwd, ticketPath)), false);
   const stamp = async (task) => {
-    const job = await f.call('hud_create', { role: 'general', cwd, ticket: 'sample/01', task });
+    const job = await f.call('hud_create', { role: 'imp', cwd, ticket: 'sample/01', task });
     return JSON.parse(fs.readFileSync(join(job.task_dir, 'job.json'))).objective;
   };
   assert.deepEqual(await stamp('Use checkout Objective.'), { id: 'branch-goal', title: 'Checkout goal' });
@@ -358,12 +313,12 @@ test('hud_create stamps the main ticket against the linked checkout Objective re
 
 test('hud_create retains every pre-input cause on one failed job and stays within the requested preset', async (t) => {
   const f = await fixture(t);
-  fallbackRole(f, 'general', [{ harness: 'cli', agent: 'codex' }], [{ name: 'two', run: fallbackPlaces }]);
+  fallbackRole(f, 'imp', [{ harness: 'cli', agent: 'codex' }], [{ name: 'two', run: fallbackPlaces }]);
   const cwd = join(f.root, 'untrusted');
   fs.mkdirSync(cwd);
   const trust = `grok has not trusted ${cwd}; run hud trust ${cwd}`;
   fs.writeFileSync(join(f.env.HOME, 'fail-start-pi'), 'synthetic Pi launcher failure');
-  const args = { role: 'general', preset: 'two', request_key: 'all-fail', task: 'Synthetic fallback.', cwd };
+  const args = { role: 'imp', preset: 'two', request_key: 'all-fail', task: 'Synthetic fallback.', cwd };
   const job = await f.call('hud_create', args);
   assert.equal(job.ok, false);
   assert.equal(job.state, 'failed');
@@ -396,7 +351,7 @@ test('a busy start is refused once and keeps RPC JSON out of the failure reason'
   const f = await fixture(t);
   writeFixtureFile(join(f.env.HOME, 'busy-pane-count'), '3');
   writeFixtureFile(join(f.env.HOME, 'tab-seq'), '1');
-  const job = await f.call('hud_create', { role: 'general', on: 'grok', task: 'Synthetic busy launch.' });
+  const job = await f.call('hud_create', { role: 'imp', on: 'grok', task: 'Synthetic busy launch.' });
   assert.equal(job.ok, false);
   assert.equal(job.reason, 'agent_pane_busy: agent target pane w4E:p2 is not an available shell');
   assert.equal(cliState(job.task_dir).exit_reason, 'agent_pane_busy');
@@ -426,7 +381,7 @@ test('pi dispatch only attaches MCP adapter on explicit mcp: true (R2), never au
   fs.mkdirSync(mcpPkg, { recursive: true });
   const project = join(cwd, '.pi', 'mcp.json');
   const startArgs = async (key, mcp) => {
-    const job = await f.call('hud_create', { role: 'imp', request_key: key, task: 'Synthetic task.', cwd, mcp });
+    const job = await f.call('hud_create', { role: 'reviewer', on: 'pi', request_key: key, task: 'Synthetic task.', cwd, mcp });
     assert.equal(job.state, 'working', JSON.stringify(job));
     return f.commands().filter(c => c.command === 'herdr' && c.args[0] === 'agent' && c.args[1] === 'start').at(-1).args;
   };
@@ -468,19 +423,19 @@ test('request and place pi_args cannot override the inherited caller notificatio
 test('pi dispatch falls back to the role name for HUD instructions and passes the bound HUD home to the tab', async (t) => {
   const f = await fixture(t);
   fs.mkdirSync(join(f.env.HUD_HOME, 'roles'));
-  fs.writeFileSync(join(f.env.HUD_HOME, 'roles', 'general.json'), JSON.stringify({
-    role: 'general', can_continue: true, run: [{ harness: 'pi', pi_role: 'implementer' }],
+  fs.writeFileSync(join(f.env.HUD_HOME, 'roles', 'imp.json'), JSON.stringify({
+    role: 'imp', can_continue: true, run: [{ harness: 'pi', pi_role: 'implementer' }],
   }));
   await f.startCliSocket();
   const env = { ...f.env };
   delete env.HUD_HOME;
   const client = new PiRoleClient({ release: resolve('.'), node: process.execPath, hudHome: f.env.HUD_HOME }, env, f.root, 'synthetic-pi');
   try {
-    const result = await client.call('hud_create', { role: 'general', request_key: 'bound-home', task: 'Synthetic task.' });
+    const result = await client.call('hud_create', { role: 'imp', request_key: 'bound-home', task: 'Synthetic task.' });
     const job = JSON.parse(result.content[0].text);
     assert.match(job.job, /^j[0-9a-f]{16}$/);
     const contract = JSON.parse(fs.readFileSync(join(job.task_dir, 'pi-worker.json'), 'utf8'));
-    assert.equal(contract.instructions, 'general');
+    assert.equal(contract.instructions, 'implementer');
     assert.equal(contract.tab?.profile, 'implementer');
     const { env: workerEnv } = f.socketRequests.find(req => req.method === 'agent.start').params;
     assert.equal(workerEnv.HUD_JOB_DIR, job.task_dir);
@@ -581,7 +536,7 @@ test('ready mixes JSON and legacy; hud_create renders a ticket-only brief and ig
   assert.equal(fromLegacy.title, 'Legacy sample');
   const rendered = fs.readFileSync(new URL('../fixtures/rendered-ticket-brief.md', import.meta.url), 'utf8');
   for (const brief of [undefined, stale]) {
-    const job = await f.call('hud_create', { role: 'general', ticket: 'reports/01', request_key: brief ? 'stale' : 'ticket-only',
+    const job = await f.call('hud_create', { role: 'imp', ticket: 'reports/01', request_key: brief ? 'stale' : 'ticket-only',
       ...(brief && { brief_file: brief }) });
     const actual = fs.readFileSync(join(job.task_dir, 'brief.md'), 'utf8');
     assert.equal(actual, rendered + '\nFinish with `hud_report`.\n');
@@ -591,12 +546,12 @@ test('ready mixes JSON and legacy; hud_create renders a ticket-only brief and ig
 test('hud_create includes the frame rule once in rendered and caller-supplied sampled-ticket briefs', async t => {
   const f = await fixture(t);
   const run = [fallbackPlaces[1]];
-  fallbackRole(f, 'general', run, [{ name: 'sample', run }, { name: 'custom', run }]);
+  fallbackRole(f, 'imp', run, [{ name: 'sample', run }, { name: 'custom', run }]);
   const draft = { title: 'Match the preview', preset: 'sample', what: 'Build frame C1 from\n`docs/design/x/preview.mjs`.',
     acceptance: ['Golden test against C1.'], blocked_by: [] };
   await f.call('hud_tickets', { op: 'add', feature: 'sample', tickets: [draft, { ...draft, what: 'Update the docs.' }] });
   const briefFor = async (ticket, args = {}) => {
-    const job = await f.call('hud_create', { role: 'general', ticket, ...args });
+    const job = await f.call('hud_create', { role: 'imp', ticket, ...args });
     assert.equal(JSON.parse(fs.readFileSync(join(job.task_dir, 'job.json'))).preset, args.preset ?? draft.preset);
     return fs.readFileSync(join(job.task_dir, 'brief.md'), 'utf8');
   };
@@ -623,7 +578,7 @@ test('hud_create renders a cross-repo ticket from the caller tracker, not the ta
   const draft = { title: 'Tracker ticket', blocked_by: [], acceptance: ['Checked'], what: 'Tracker goal.', repo: cwd };
   await f.call('hud_tickets', { op: 'add', feature: 'sample', tickets: [draft] });
   await f.call('hud_tickets', { op: 'add', feature: 'sample', cwd, tickets: [{ ...draft, what: 'Target decoy.', repo: undefined }] });
-  const job = await f.call('hud_create', { role: 'general', ticket: 'sample/01', cwd });
+  const job = await f.call('hud_create', { role: 'imp', ticket: 'sample/01', cwd });
   const brief = fs.readFileSync(join(job.task_dir, 'brief.md'), 'utf8');
   assert.match(brief, /\*\*Repo:\*\*/);
   assert.match(brief, /Tracker goal\./);
@@ -633,7 +588,7 @@ test('hud_create renders a cross-repo ticket from the caller tracker, not the ta
   assert.equal(receipt.ticket_root, f.root);
   const outside = join(f.root, 'custom.md');
   fs.writeFileSync(outside, 'Not a ticket.');
-  const refused = await f.call('hud_create', { role: 'general', ticket: 'sample/01', cwd, brief_file: outside });
+  const refused = await f.call('hud_create', { role: 'imp', ticket: 'sample/01', cwd, brief_file: outside });
   assert.match(refused.error, /must resolve to a readable UTF-8 text file inside/);
 });
 
@@ -721,7 +676,7 @@ test('ticket repo stores $HOME paths as ~/..., accepts ~/..., leaves outside-$HO
     ['repos/04', outsideTarget],
   ]);
 
-  const job = await f.call('hud_create', { role: 'general', ticket: 'repos/02', cwd: realHomeTarget });
+  const job = await f.call('hud_create', { role: 'imp', ticket: 'repos/02', cwd: realHomeTarget });
   const receipt = JSON.parse(fs.readFileSync(join(job.task_dir, 'job.json'), 'utf8'));
   assert.equal(receipt.cwd, realHomeTarget);
   assert.equal(receipt.ticket_root, f.root);
@@ -950,7 +905,7 @@ test('a slow CLI launch blocks only retries with the same request key, not other
   const f = await fixture(t);
   const old = await f.call('hud_create', { role: 'imp', request_key: 'already-working', task: 'Synthetic task.' });
   fs.writeFileSync(join(f.env.HOME, 'hold-grok-start'), '');
-  const args = { role: 'general', on: 'grok', request_key: 'slow-launch', task: 'Slow synthetic launch.' };
+  const args = { role: 'imp', on: 'grok', request_key: 'slow-launch', task: 'Slow synthetic launch.' };
   let launchFinished = false;
   let retryFinished = false;
   const launch = f.call('hud_create', args).finally(() => { launchFinished = true; });
@@ -985,7 +940,7 @@ test('hud_create idle_grace_s overrides CLI grace at both bounds and refuses inv
   const f = await fixture(t);
   enableOptionalRoles(f, 'pro');
   for (const value of [59, 3601, 60.5, '60']) {
-    const result = await f.call('hud_create', { role: 'general', on: 'grok', request_key: `bad-${value}`, task: 'Synthetic.', idle_grace_s: value });
+    const result = await f.call('hud_create', { role: 'imp', on: 'grok', request_key: `bad-${value}`, task: 'Synthetic.', idle_grace_s: value });
     assert.equal(result.code, 'invalid_arguments');
     assert.match(result.error, /integer from 60 to 3600/);
   }
@@ -996,7 +951,7 @@ test('hud_create idle_grace_s overrides CLI grace at both bounds and refuses inv
   assert.equal(bro.code, 'invalid_arguments');
   assert.match(bro.error, /browser jobs have no idle grace/);
   for (const value of [60, 3600]) {
-    const job = await f.call('hud_create', { role: 'general', on: 'grok', request_key: `grace-${value}`, task: 'Synthetic.', idle_grace_s: value });
+    const job = await f.call('hud_create', { role: 'imp', on: 'grok', request_key: `grace-${value}`, task: 'Synthetic.', idle_grace_s: value });
     assert.ok(job.job, JSON.stringify(job));
     assert.equal(JSON.parse(fs.readFileSync(join(job.task_dir, 'job.json'))).cli.idle_grace_s, value);
     assert.equal((await f.call('hud_read', { job: job.job, detail: true })).idle_grace_s, value);
@@ -1012,9 +967,9 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await fixture(t);
-    fallbackRole(f, 'general', [{ harness: 'pi', pi_role: 'implementer' }]);
+    fallbackRole(f, 'imp', [{ harness: 'pi', pi_role: 'implementer' }]);
     const args = {
-      role: 'general',
+      role: 'imp',
       request_key: 'model-override',
       task: 'Synthetic task.',
       model: 'synthetic/any-model',
@@ -1041,7 +996,7 @@ test(
     assert.equal(original.thinking, 'high');
     assert.equal(launches(), 2);
     const thinkingOnly = await f.call('hud_create', {
-      role: 'general',
+      role: 'imp',
       request_key: 'thinking-only',
       task: 'Synthetic task.',
       thinking: 'max',
@@ -1353,8 +1308,8 @@ test('thin Jev roles keep their stock shell path and deduplicate sends', { timeo
   const broLaunch = /^LAUNCH=(.+)$/m.exec(fs.readFileSync(join(job.task_dir, 'SESSION.txt'), 'utf8'))?.[1];
   assert.deepEqual(f.commands().at(-1), { command: 'hud-reap', args: [job.task_dir, '--launch', broLaunch] });
   for (const args of [
-    { role: 'general', on: 'gemini', request_key: 'gemini', task: 'Synthetic request.' },
-    { role: 'general', on: 'argon', request_key: 'argon', task: 'Synthetic request.' },
+    { role: 'imp', on: 'gemini', request_key: 'gemini', task: 'Synthetic request.' },
+    { role: 'imp', on: 'argon', request_key: 'argon', task: 'Synthetic request.' },
     { role: 'flow', request_key: 'flow', task: 'Synthetic request.' },
   ]) {
     const other = await f.call('hud_create', args);

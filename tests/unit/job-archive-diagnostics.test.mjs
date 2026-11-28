@@ -86,12 +86,12 @@ test('dispatched, settled and archived jobs carry placement and worktree facts',
   const ended = '2026-11-24T10:00:00.000Z';
 
   // 1. General job with explicit requested_on and requested_model.
-  const general = await f.call('hud_create', {
-    role: 'general', on: 'pi', model: 'synth/override', task: 'Synthetic override task.',
+  const reviewer = await f.call('hud_create', {
+    role: 'reviewer', on: 'pi', model: 'synth/override', task: 'Synthetic override task.',
   });
-  assert.equal(general.ok ?? true, true);
-  write(join(general.task_dir, 'STATUS.json'), JSON.stringify({ state: 'closed', started_at: ended, settled_at: ended, ended_at: ended, output_written: true }));
-  archiveJob(f.env.HUD_HOME, general.task_dir, general.job, readJson(join(general.task_dir, 'job.json')), readJson(join(general.task_dir, 'STATUS.json')), Date.parse(ended), (m) => assert.fail(m));
+  assert.equal(reviewer.ok ?? true, true);
+  write(join(reviewer.task_dir, 'STATUS.json'), JSON.stringify({ state: 'closed', started_at: ended, settled_at: ended, ended_at: ended, output_written: true }));
+  archiveJob(f.env.HUD_HOME, reviewer.task_dir, reviewer.job, readJson(join(reviewer.task_dir, 'job.json')), readJson(join(reviewer.task_dir, 'STATUS.json')), Date.parse(ended), (m) => assert.fail(m));
 
   // 2. Imp job with even preset + worktree (removed) and a second worktree (kept).
   const imp = await f.call('hud_create', { role: 'imp', isolation: 'worktree', task: 'Synthetic worktree task.' });
@@ -112,7 +112,7 @@ test('dispatched, settled and archived jobs carry placement and worktree facts',
   archiveJob(f.env.HUD_HOME, sonic.task_dir, sonic.job, readJson(join(sonic.task_dir, 'job.json')), readJson(join(sonic.task_dir, 'STATUS.json')), Date.parse(ended), (m) => assert.fail(m));
 
   const byId = new Map(readArchive(f.env.HUD_HOME).map((row) => [row.job, row]));
-  const genRow = byId.get(general.job);
+  const genRow = byId.get(reviewer.job);
   assert.equal(genRow.requested_on, 'pi');
   assert.equal(genRow.requested_model, 'synth/override');
   assert.equal(genRow.model_source, 'hud_create');

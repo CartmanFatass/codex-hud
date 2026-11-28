@@ -118,7 +118,6 @@ export interface OwnerWorker extends Partial<JobProgress> {
   readonly effort: string | null;
   readonly state: string;
   readonly queuePosition?: number;
-  readonly overflowFrom?: string;
   readonly route?: import('../mcp/job-contracts.js').JobRoute;
   /** The job runs headless: no herdr tab, its output is the job's `stdout.jsonl` log. */
   readonly headless?: true;

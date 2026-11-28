@@ -87,6 +87,7 @@ function derivedKey(kind: string, ...parts: unknown[]): string {
   return `${kind}:${createHash('sha256').update(JSON.stringify(parts)).digest('hex')}`;
 }
 const DERIVED_KEY_WINDOW_MS = 10 * 60_000;
+const GENERAL_REMOVED = 'Role general was removed. Choose an existing role and one of its presets; see hud_roster or Control → Roles.';
 function withinRetryWindow(recordedAt: string | undefined, now: number): boolean {
   const age = now - Date.parse(recordedAt ?? '');
   return age >= 0 && age < DERIVED_KEY_WINDOW_MS;
@@ -107,7 +108,6 @@ function created(job: Job, initialRow?: JobRow) {
   const queued = row.state === 'queued'
     ? { queued: true as const, ...(row.queue_position !== undefined ? { queue_position: row.queue_position } : {}) }
     : {};
-  const overflow = job.overflow_from ? { overflowed: true as const, overflow_from: job.overflow_from } : {};
   if (job.dispatch_exit_code !== null && job.dispatch_exit_code !== 0 && row.display_state === 'failed') {
     return {
       ok: false,
@@ -115,7 +115,6 @@ function created(job: Job, initialRow?: JobRow) {
       ...(job.dispatch_path ? { path: job.dispatch_path } : {}),
       ...(job.dispatch_code === 'unsupported_harness' || job.dispatch_code === 'invalid_arguments' ? { error: job.stderr_tail } : {}),
       ...row,
-      ...overflow,
       reason: job.attempts && job.attempts.length > 1 && !job.used_place
         ? job.attempts.map((a) => `${a.place}: ${a.reason}`).join('; ')
         : row.reason ?? (job.stderr_tail.trim() || `launch exited ${job.dispatch_exit_code}`),
@@ -124,7 +123,7 @@ function created(job: Job, initialRow?: JobRow) {
       ...launch, ...thinking, ...watch,
     };
   }
-  return { ...row, ...queued, ...overflow, task_dir, agent: primary(job.job), ...launch, ...thinking, ...watch };
+  return { ...row, ...queued, task_dir, agent: primary(job.job), ...launch, ...thinking, ...watch };
 }
 
 function countWorkingByRole(allJobs = jobs()): Map<string, number> {
@@ -157,7 +156,7 @@ function jobOptions(job: Job): Args {
   return {
     role: job.role, cwd: job.worktree?.main_root ?? job.cwd, package: job.package, ticket: job.ticket, slice: job.slice, preset: job.preset,
     experiment: job.experiment, arm: job.arm, preview: job.preview ?? readReportMeta(directory(job.job), false)?.preview?.source,
-    context_files: job.context_files, from_jobs: job.from_jobs, checks: job.checks, instructions: job.instructions_from,
+    context_files: job.context_files, from_jobs: job.from_jobs, checks: job.checks,
     ...(job.create_options ?? {
       isolation: job.worktree ? 'worktree' : undefined,
       model: job.model_source === 'hud_create' ? job.model : undefined,
@@ -258,11 +257,12 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
   const legacy = source && input.role === undefined ? undefined : legacyRolePlacement(askedRole);
   const role = legacy?.role ?? askedRole;
   if (legacy) input = { ...input, role, ...(input.preset === undefined && input.on === undefined && { preset: legacy.preset }) };
-  if (!repair && role !== 'general' && hasPiPlacement(input.pi_args)) {
-    return { ok: false, code: 'invalid_arguments', error: 'Pi placement flags in pi_args are general-only; use on, model or thinking instead.' };
+  if (role === 'general') return { ok: false, code: 'role_unavailable', reason: GENERAL_REMOVED };
+  if (!repair && hasPiPlacement(input.pi_args)) {
+    return { ok: false, code: 'invalid_arguments', error: 'Use preset, on, model or thinking instead of Pi placement flags in pi_args.' };
   }
-  if (!repair && role !== 'general' && input.instructions !== undefined) {
-    return { ok: false, code: 'invalid_arguments', error: `Role ${JSON.stringify(role)} runs as configured in its role file and Control; use general to borrow instructions for one job.` };
+  if (input.instructions !== undefined) {
+    return { ok: false, code: 'invalid_arguments', error: 'instructions is no longer supported on create; choose the role whose instructions you want.' };
   }
   let args = input;
   let repairOf = repair?.source.job;
@@ -272,7 +272,7 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
     if (row.state !== 'failed' && row.state !== 'stopped') return { ok: false, code: 'not_retryable' };
     const inherited = jobOptions(source);
     if (role !== source.role) {
-      for (const key of [...placementOverrides, 'instructions']) delete inherited[key];
+      for (const key of placementOverrides) delete inherited[key];
       if (hasPiPlacement(inherited.pi_args)) delete inherited.pi_args;
     }
     // Keep the original harness with its pinned model; an explicit on still wins below.
@@ -351,7 +351,7 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
   return keyLock(`request:${requestKey}`, async () => {
     const create = (target: Args, repairRoute?: { preset?: string; fallback?: string }) =>
       dispatchWithKey(target, pane, requestKey, windowedKey, parent, repairOf, retryOf ? input : undefined, { ...options, repairRoute });
-    if (retryOf || parent || member || advisor || (role !== 'imp' && repair?.source.overflow_from !== 'imp') ||
+    if (retryOf || parent || member || advisor || role !== 'imp' ||
         (!repair && (callerPlacement || !ticketIsImpRepair(ticketRoot ?? cwd, args.ticket, ticketRoot ?? sharedRoot(cwd))))) return create(args);
 
     const target = { ...args, role: 'imp' };
@@ -478,27 +478,6 @@ async function applyScoutOutcomes(
   return { briefContext, entries, note: notes.length ? `${notes.join('\n')}\n\n` : '', scoutState, scoutError };
 }
 
-export function canOverflowImpJob(job: Job): boolean {
-  if (job.role !== 'imp' || job.ticket_queue) return false;
-  const cwd = roleCwd(job);
-  const found = registry(cwd);
-  const roles = found.roles();
-  const imp = roles.get('imp');
-  if (!imp || !roles.has('general') || (job.create_options?.mode === 'headless' && !imp.can_continue)) return false;
-  if ((!job.route || job.route.source === 'caller') && job.preset !== undefined && !imp.presets?.some(p => p.name === job.preset)) return false;
-  let routing;
-  try { routing = found.routing(Date.now()); } catch { return false; }
-  const onName = typeof job.create_options?.on === 'string' ? job.create_options.on : null;
-  const defaults = onName ? harnessDefaults(hudHome, bundled) : null;
-  const onEntry = onName ? defaults?.[onName] : undefined;
-  if (onName && !onEntry) return false;
-  const modelOverride = typeof job.create_options?.model === 'string' ? job.create_options.model : undefined;
-  if (onEntry?.harness === 'bro' && modelOverride !== undefined) return false;
-  const retryInput = job.retry_of ? { retry_of: job.retry_of, ...(job.create_options ?? {}) } : undefined;
-  const first = launchPlan(found, imp, Date.now(), { ...jobOptions(job), role: 'general' }, routing, onEntry, retryInput, job.route).candidates[0];
-  return !!first && !('code' in first.prepared);
-}
-
 function unknownPreset(role: Role, preset: string) {
   return `Unknown preset ${JSON.stringify(preset)} for role ${role.role}. Presets: ${role.presets?.map(p => p.name).join(', ') || '(none)'}`;
 }
@@ -516,7 +495,7 @@ async function nextEvenLaunch(even: ReturnType<typeof evenPlanner>, job: Job, re
 }
 
 export async function dispatchCouncilSeat(parent: Job, seat: CouncilSeat, part: 'member' | 'synthesizer', args: Args, key: string, memberStarted: () => void) {
-  const role = seat.place.harness === 'bro' ? 'pro' : 'general';
+  const role = seat.place.harness === 'bro' ? 'pro' : 'oracle';
   const result = await dispatchWithKey({ ...args, role, cwd: parent.cwd, prewalk: false }, jobCallerPane(parent), key, false,
     parent, undefined, undefined, { dispatcher: parent.dispatcher, workspace: parent.herdr_workspace, seat, council: { id: parent.job, part }, memberStarted: part === 'member' ? memberStarted : undefined });
   return 'job' in result ? { job: result.job } : { failure: [('code' in result && result.code), ('reason' in result && result.reason) || ('error' in result && result.error)].filter(Boolean).join(': ') || 'could not launch' };
@@ -579,17 +558,20 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
   if (scoutsArg && scoutsArg.length > 0 && Array.isArray(args.from_jobs) && args.from_jobs.length + scoutsArg.length > 16) {
     return { ok: false, code: 'invalid_arguments', error: `scouts reserve ${scoutsArg.length} of the 16 from_jobs entries` };
   }
-  let role = requestedRole;
+  const role = requestedRole;
   if (advisor && ['sonic', 'council', 'lead'].includes(role))
     return { ok: false, code: 'role_unavailable', reason: `Role ${role} cannot run a selection advisor` };
   if ((args.members !== undefined || args.synthesizer !== undefined) && role !== 'council')
     return { ok: false, code: 'invalid_arguments', error: 'members and synthesizer are council-only' };
-  // An internal seat is the resolved council preset, not the general/pro role’s launch chain.
+  const configuredRole = configured.get(role);
   const councilRole = seat && configured.get('council');
-  if (seat && (!councilRole || councilRole.optionalEnabled === false || (seat.place.harness === 'bro' && !configured.get('pro')?.optionalEnabled)))
-    return { ok: false, code: 'role_unavailable', reason: 'Council or its browser role is no longer enabled' };
-  const definition = seat && councilRole ? { ...councilRole, role, run: [seat.place], preset: null, presets: [], skills: seat.place.skills,
-    members: undefined, can_continue: false } : configured.get(role);
+  if (seat && (!councilRole || councilRole.optionalEnabled === false || !configuredRole || configuredRole.optionalEnabled === false))
+    return { ok: false, code: 'role_unavailable', reason: 'Council or its seat role is no longer enabled' };
+  // Keep the seat role's instructions; override its place with the resolved council preset for this job only.
+  const definition = seat && configuredRole && councilRole ? {
+    ...configuredRole, run: [seat.place], preset: null, presets: [], skills: seat.place.skills,
+    source_file: councilRole.source_file, can_continue: false,
+  } : configuredRole;
   if (definition?.optionalEnabled === false) return { ok: false, code: 'role_unavailable',
     reason: `Optional role ${role} is off. Turn it on in Control → Roles (Space), or configure it in $HUD_HOME/role-switches.json.` };
   if (!definition) {
@@ -600,17 +582,6 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
   try { prewalkSettings = loadSettings({ ...process.env, HUD_HOME: hudHome }); } catch { /* Missing handled by loadSettings; malformed skips auto prewalk. */ }
   const requireScouts = Boolean(prewalkSettings?.autoPrewalk) && args.prewalk !== false && !landCwd && !repairOf && !retryInput && !isTicketAdmission && !repairRoute
     && definition.prewalk === 'on' && role !== 'sonic' && role !== 'council';
-  let borrowed: Pick<Job, 'instructions_from' | 'borrowed_instructions'> = {};
-  if (args.instructions !== undefined) {
-    const from = typeof args.instructions === 'string' ? configured.get(args.instructions) : undefined;
-    if (!from || from.optionalEnabled === false) {
-      const valid = [...configured.values()].filter(r => r.optionalEnabled !== false).map(r => r.role).sort();
-      return { ok: false, code: 'invalid_arguments', error: `Unknown instructions role ${JSON.stringify(args.instructions)}. Valid roles: ${valid.join(', ')}` };
-    }
-    const name = from.instructions ?? from.role;
-    borrowed = { instructions_from: from.role, borrowed_instructions: { name,
-      pi_role: seat?.place.pi_role ?? from.run.find(p => p.harness === 'pi')?.pi_role ?? name } };
-  }
   const now = Date.now();
   const existing = jobs().find((job) =>
     job.request_key === request_key && job.dispatch_code !== 'workflow_input_changed' && (!windowedKey || withinRetryWindow(job.created_at, now)));
@@ -619,13 +590,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
     if (!session.taskClient) void ensureQueueWatcher(pane, hudHome);
     return created(existing);
   }
-  // A retry of an overflow keeps the imp seat's launch configuration, unless the caller
-  // uses general's public placement overrides to request a different place.
-  const fromImp = role === 'general' && sourceJob?.overflow_from === 'imp' &&
-    !placementOverrides.some(key => retryInput?.[key] !== undefined) && !hasPiPlacement(retryInput?.pi_args);
-  const chain = advisor ? { ...definition, can_continue: true } : fromImp ? configured.get('imp') : definition;
-  if (!chain || chain.optionalEnabled === false)
-    return { ok: false, code: 'role_unavailable', reason: 'Role imp is not configured or is hidden in this project' };
+  const chain = advisor ? { ...definition, can_continue: true } : definition;
   const mode = args.mode;
   if (mode !== undefined && mode !== 'tab' && mode !== 'headless')
     return { ok: false, code: 'invalid_arguments', error: 'mode must be tab or headless' };
@@ -649,7 +614,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
   const presetName = workflow?.preset ?? (args.preset === undefined ? undefined : required(args, 'preset'));
   if (workflow?.preset) args = { ...args, preset: workflow.preset };
   const preset = chain.presets?.find((p) => p.name === presetName);
-  if (presetName !== undefined && !preset && !(fromImp && sourceJob?.route)) {
+  if (presetName !== undefined && !preset) {
     return { ok: false, code: 'invalid_arguments', error: unknownPreset(chain, presetName) };
   }
   if (requireScouts && scoutsArg === undefined) {
@@ -736,10 +701,10 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
   if ((workflow?.cheap || (ticketQueue && ticketRoot)) && roleHasBrowser(chain))
     return repairPreset ? repairRefusal('role has a browser place')
       : { ok: false, code: 'workflow_cost_changed', reason: `Role ${role} now has a browser place; re-plan` };
-  const imp = !advisor && (requestedRole === 'imp' || fromImp);
-  const sonic = requestedRole === 'sonic';
+  const imp = !advisor && role === 'imp';
+  const sonic = role === 'sonic';
   const callerPlacement = placementOverrides.some(key => args[key] !== undefined);
-  const settings = !repairPreset && !callerPlacement && !member && (imp || sonic) && !retryInput && !fromImp ? impPlacementSettings(hudHome) : undefined;
+  const settings = !repairPreset && !callerPlacement && !member && (imp || sonic) && !retryInput ? impPlacementSettings(hudHome) : undefined;
   const even = imp && settings?.impPlacement === 'even' ? evenPlanner(found, chain, args, routing, 'imp', settings.impEvenPool)
     : sonic && settings?.sonicPlacement === 'even' ? evenPlanner(found, chain, args, routing, 'sonic', settings.sonicEvenPool) : undefined;
   let route: JobRoute | undefined;
@@ -753,7 +718,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
       preset: onEntry ? null : presetName ?? currentPreset(chain) };
   } else if (retryInput && sourceJob?.role === role && sourceJob.route?.source === 'repair-route') {
     route = sourceJob.route;
-  } else if (imp && (retryInput || fromImp)) {
+  } else if (imp && retryInput) {
     const prior = sourceJob?.route?.source === 'caller' ? undefined : sourceJob?.route;
     route = landCwd ? repairImpRoute(chain, prior) : prior;
   } else if (sonic && retryInput && sourceJob?.route?.source !== 'caller') {
@@ -822,7 +787,6 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
     : undefined;
 
   const enforceCap = !parentJob && !scoutContextCwd && !landCwd && role !== 'lead';
-  let overflowFrom = fromImp ? 'imp' : undefined;
   let inline = false;
   let context: Exclude<Awaited<ReturnType<typeof assembleContext>>, { ok: false }> | undefined;
   let base!: Job;
@@ -850,13 +814,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
       if (member && !batchHasRoom(role, all, cap)) return { ok: false as const, code: 'batch_wait' };
       if (cap > 0 && (workingByRole.get(role) ?? 0) >= cap) {
         if (repairPreset) return repairRefusal('role is at capacity');
-        const generalCap = capForRole(concurrency, 'general');
-        const generalHasRoom = generalCap === 0 || (workingByRole.get('general') ?? 0) < generalCap;
-        if (!advisor && !isTicketAdmission && role === 'imp' && concurrency.impOverflow && generalHasRoom && found.roles().has('general')) {
-          // Overflow borrows a concurrency slot, not the imp role's launch chain or mode.
-          overflowFrom = 'imp';
-          role = 'general';
-        } else if (advisor || (sonic && workflow?.cheap && isComposedId(workflow.id))) {
+        if (advisor || (sonic && workflow?.cheap && isComposedId(workflow.id))) {
           // Keep cheap Sonic work in the flow so its inputs are remeasured when a slot opens.
           return { ok: false as const, code: 'role_busy' as const, reason: `Role ${role} is at capacity` };
         } else shouldQueue = true;
@@ -881,7 +839,6 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
       const queuedJob: Job = {
         job: id,
         role,
-        ...borrowed,
         request_key,
         cwd: reusedWorktree?.root ?? cwd,
         project_root: projectRoot,
@@ -897,7 +854,6 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
         ...(workflow && { workflow: workflow.id, workflow_cheap: workflow.cheap }),
         ...(queuedRoute && { route: queuedRoute }),
         ...((sonic || first.route?.mode === 'headless' || args.mode === 'headless') && { headless: true }),
-        ...(overflowFrom && { overflow_from: overflowFrom }),
         task_length: task.length,
         ...queuedContext.metadata,
         ...(pool && { pool_files: pool.pool_files }),
@@ -953,11 +909,9 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
     base = {
       job: id,
       role,
-      ...borrowed,
       ...(pool && { pool_files: pool.pool_files }),
       ...(initialPrewalk('running') && { prewalk: initialPrewalk('running') }),
       ...(prewalkKind && { prewalk_kind: prewalkKind }),
-      ...(overflowFrom ? { overflow_from: overflowFrom } : {}),
       request_key,
       cwd: landCwd ?? reusedWorktree?.root ?? cwd,
       project_root: projectRoot,
@@ -1107,7 +1061,7 @@ function launcherId() {
 }
 
 /** Watcher entry point: claim a queued job atomically and start it on its first available place at start time. */
-export async function startQueuedJob(id: string, targetRole?: string, overflowed = false): Promise<{ started: boolean; failed?: boolean; reason?: string }> {
+export async function startQueuedJob(id: string): Promise<{ started: boolean; failed?: boolean; reason?: string }> {
   const dir = directory(id);
   try {
     fs.writeFileSync(join(dir, QUEUE_START_MARKER), `${process.pid}\n`, { flag: 'wx', mode: 0o600 });
@@ -1122,11 +1076,9 @@ export async function startQueuedJob(id: string, targetRole?: string, overflowed
     const existing = findJobMutable(id);
     const status = readCachedStatus(id).status;
     if (!existing || status?.state !== 'queued') return { started: false };
-    const role = targetRole ?? existing.role;
+    const { role } = existing;
     const cwd = existing.worktree?.main_root ?? (typeof existing.create_options?.cwd === 'string' ? existing.create_options.cwd : existing.cwd);
     const failQueued = (reason: string, code?: Job['dispatch_code']) => {
-      existing.role = role;
-      if (overflowed && role !== 'imp') existing.overflow_from = 'imp';
       existing.dispatch_exit_code = 1;
       if (code) existing.dispatch_code = code;
       existing.stderr_tail = reason;
@@ -1134,22 +1086,22 @@ export async function startQueuedJob(id: string, targetRole?: string, overflowed
       writeCreateStatus(dir, { state: 'failed', role, exit_reason: code ?? 'dispatch_failed', error: reason, ended_at: new Date().toISOString() });
       return { started: false, failed: true, reason };
     };
+    if (role === 'general') return failQueued(GENERAL_REMOVED);
     let task: string;
     try { task = originalTask(existing); }
     catch (error) { return failQueued(`could not read queued brief: ${error instanceof Error ? error.message : String(error)}`); }
     const args: Args = { ...jobOptions(existing), cwd, role, task };
     const retryInput: Args | undefined = existing.retry_of ? { retry_of: existing.retry_of, ...(existing.create_options ?? {}) } : undefined;
     const found = registry(cwd);
-    const launchRoleName = existing.overflow_from ?? existing.role;
-    const chain = found.roles(true).get(launchRoleName);
-    if (chain?.optionalEnabled === false) return failQueued(`Optional role ${launchRoleName} is off`);
-    if (!chain) return failQueued(`Role ${launchRoleName} is not configured or is hidden in this project`);
+    const chain = found.roles(true).get(role);
+    if (chain?.optionalEnabled === false) return failQueued(`Optional role ${role} is off`);
+    if (!chain) return failQueued(`Role ${role} is not configured or is hidden in this project`);
     const crossRepoTicket = existing.ticket_queue && existing.ticket_root;
     if (crossRepoTicket && !registeredTicketRepo(hudHome, cwd)) return failQueued(unregisteredRepoReason(cwd), 'invalid_arguments');
-    if ((existing.workflow_cheap || crossRepoTicket) && roleHasBrowser(chain)) return failQueued(`Role ${launchRoleName} now has a browser place; re-plan`);
+    if ((existing.workflow_cheap || crossRepoTicket) && roleHasBrowser(chain)) return failQueued(`Role ${role} now has a browser place; re-plan`);
     // Only pre-upgrade cheap composed Sonic jobs can be here. Their charge used
     // the bare task and cannot be recovered from the queued receipt.
-    if (existing.workflow_cheap && launchRoleName === 'sonic') return failQueued(SONIC_INPUT_UNKNOWN, 'workflow_cost_changed');
+    if (existing.workflow_cheap && role === 'sonic') return failQueued(SONIC_INPUT_UNKNOWN, 'workflow_cost_changed');
     if (args.mode === 'headless' && !chain.can_continue) return failQueued('headless mode requires a continuable role', 'invalid_arguments');
     const now = Date.now();
     let routing;
@@ -1163,8 +1115,8 @@ export async function startQueuedJob(id: string, targetRole?: string, overflowed
     if ((!existing.route || existing.route.source === 'caller') && presetName !== undefined && !chain.presets?.some(p => p.name === presetName))
       return failQueued(unknownPreset(chain, presetName), 'invalid_arguments');
     const settings = existing.route?.placement === 'even' && !retryInput ? impPlacementSettings(hudHome) : undefined;
-    const even = settings && launchRoleName === 'imp' ? evenPlanner(found, chain, args, routing, 'imp', settings.impEvenPool)
-      : settings && launchRoleName === 'sonic' ? evenPlanner(found, chain, args, routing, 'sonic', settings.sonicEvenPool) : undefined;
+    const even = settings && role === 'imp' ? evenPlanner(found, chain, args, routing, 'imp', settings.impEvenPool)
+      : settings && role === 'sonic' ? evenPlanner(found, chain, args, routing, 'sonic', settings.sonicEvenPool) : undefined;
     let plan = launchPlan(found, chain, now, args, routing, onEntry, retryInput, existing.route);
     if (even && !plan.candidates.length) {
       const exhausted = plan.effective.places.find(place => place.state === 'exhausted');
@@ -1186,10 +1138,6 @@ export async function startQueuedJob(id: string, targetRole?: string, overflowed
       catch { return failQueued('worktree isolation requires a Git checkout with a HEAD commit', 'invalid_arguments'); }
     }
 
-    if (overflowed && existing.role !== role) {
-      existing.overflow_from = existing.role;
-      existing.role = role;
-    }
     const { queued_scouts: queuedScouts, ...restExisting } = existing;
     const base: Job = { ...restExisting, role, ...(role === 'sonic' ? { headless: true } : {}), attempts: [], launcher: launcherId() };
     const project = found.project();
@@ -1256,7 +1204,7 @@ async function launchReservedJob(base: Job, launch: ReservedLaunch, scoutOutcome
   const dir = directory(base.job), task = required(args, 'task');
   const found = registry(cwd), project = found.project();
   const contextFor = (targetArgs: Args, browser: boolean) => assembleContext(targetArgs, cwd, browser, project, base.repair_of, base.pool_files);
-  const launchRoleName = base.overflow_from ?? base.role;
+  const launchRoleName = base.role;
   // A fixed-batch route can say "even", but the manifest already pinned its preset.
   const settings = !base.batch_flow && !queued && base.route?.placement === 'even' && !retryInput ? impPlacementSettings(hudHome) : undefined;
   const even = queued?.even ?? (settings && (launchRoleName === 'imp' || launchRoleName === 'sonic')
@@ -1359,7 +1307,7 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
         state_trust: candidate.state_trust ?? 'advisory',
       } } : {}),
     };
-    if ((base.overflow_from ?? role) === 'imp') nextJob.imp_preset = effective.preset;
+    if (role === 'imp') nextJob.imp_preset = effective.preset;
     const briefContext = await hooks.prepare(nextJob, place.harness === 'bro', first);
     if (hooks.beforeInput && !inputAdmitted && !('code' in briefContext)) {
       // Keep the populated checkout even if placement changes after admission.
@@ -1458,14 +1406,13 @@ async function prepareWorktree(job: Job, worktree: ManagedWorktree) {
 
 async function launchPlace(job: Job, definition: Role, place: RolePlace, dir: string, task: string, worktree?: ManagedWorktree, standingBrief?: StandingBriefRef, options: { callerToken?: string; resume?: NativeResume } = {}): Promise<DispatchResult> {
   const { resume } = options;
+  if (job.role === 'general') return rejectLaunch(launchError(GENERAL_REMOVED));
   if (!job.headless && (place.harness === 'cli' || place.harness === 'pi')) {
     const error = await herdrWorkerPreflight();
     if (error) return rejectLaunch(launchError(error, 'herdr_fork_required'));
   }
   let instructionsPath = '';
   try {
-    if (job.borrowed_instructions && place.harness === 'bro')
-      return rejectLaunch(launchError('instructions requires a pi or CLI place', 'unsupported_harness'));
     if (!resume && job.thinking != null) {
       // Pi takes `off`, even when the model maps it to the provider value `none`.
       if (place.harness === 'pi' && job.thinking === 'none') job.thinking = place.thinking = 'off';
@@ -1478,7 +1425,7 @@ async function launchPlace(job: Job, definition: Role, place: RolePlace, dir: st
       }
     }
     if (place.harness === 'cli') {
-      const name = job.borrowed_instructions?.name ?? definition.instructions ?? definition.role;
+      const name = definition.instructions ?? definition.role;
       if (!plainSkillName(name)) return rejectLaunch(launchError(`invalid instructions name: ${name}`, 'unsupported_harness'));
       instructionsPath = join(bundled, 'instructions', `${name}.md`);
       if (!fs.existsSync(instructionsPath))
@@ -1590,7 +1537,7 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
   if (!until || Date.now() >= until || !place || (place.harness !== 'cli' && place.harness !== 'pi') ||
       !fs.statSync(current.cwd, { throwIfNoEntry: false })?.isDirectory()) return;
   const identity = resumeIdentity(current, status);
-  const role = registry(roleCwd(current)).roles().get(current.overflow_from ?? current.role);
+  const role = registry(roleCwd(current)).roles().get(current.role);
   if (!identity || !role) return;
   const priorSession = current.headless ? null : slice(join(dir, jobFiles.session), 8192);
   if ((!current.headless && (!priorSession || priorSession.truncated)) || fs.existsSync(join(dir, jobFiles.stopRequested)) ||
