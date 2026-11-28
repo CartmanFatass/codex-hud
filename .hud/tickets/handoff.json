@@ -398,7 +398,7 @@
       "number": 11,
       "title": "Decision-role citations bind to the report checked, so a resumed turn is rechecked",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "frontier-imp",
       "owner_try": false,
       "live_try": "none",
@@ -413,22 +413,29 @@
         {
           "id": 1,
           "text": "Test: a decision-role job whose first report fails citations and whose same-id continuation writes a clean report ends with failed 0 in the record and digest; the opposite order (clean then bad) shows the failure",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Test: an unchanged settled report is not rechecked; existing Sonic citation tests pass unchanged",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "The land gate passes",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-28T22:15:46.465Z",
+        "job": "j9045f4d94529ec1f",
+        "flow": "f9045f4d94529ec1f",
+        "replay_base": "06872016c294905260f656a161a0e0eba9a2709a",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T21:29:46.822Z",
-      "updated_at": "2026-11-28T21:29:46.822Z"
+      "updated_at": "2026-11-28T22:15:46.465Z"
     },
     {
       "number": 12,

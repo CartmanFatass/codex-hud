@@ -691,7 +691,7 @@ async function reapJob(entry: ActiveReap, input: ReapInput) {
     recordJobUsage(dir, job, settled);
     const latest = readJson<Job>(jobFile);
     let recorded = latest && recordSessions(dir, latest, settled, []);
-    if (recorded && !waiting && shouldCheckReportCitations(recorded, settled)) {
+    if (recorded && !waiting && shouldCheckReportCitations(recorded, settled, dir)) {
       const citations = checkJobReportCitations(dir, recorded);
       if (citations) {
         recorded = { ...recorded, citations };
@@ -791,7 +791,7 @@ async function reapJob(entry: ActiveReap, input: ReapInput) {
   if (receipt) {
     if (!receipt.reaped_at) {
       const finalStatus = readJson<JobStatus>(statusFile) ?? latest;
-      const citations = shouldCheckReportCitations(receipt, finalStatus)
+      const citations = shouldCheckReportCitations(receipt, finalStatus, dir)
         ? checkJobReportCitations(dir, receipt)
         : undefined;
       writeJsonAtomic(jobFile, { ...receipt, ...(citations ? { citations } : {}), reaped_at: new Date().toISOString() }, 2);
@@ -1225,11 +1225,11 @@ function scan(retryWatch = false) {
       const launchSettled = !job || job.dispatch_exit_code !== null ||
         !(job.launcher && isProcAlive(job.launcher.pid, job.launcher.start));
       if (!launchSettled) open = true;
-      if (job && launchSettled && shouldCheckReportCitations(job, status)) {
+      if (job && launchSettled && shouldCheckReportCitations(job, status, dir)) {
         const citations = checkJobReportCitations(dir, job);
         if (citations) {
           const latest = readJson<Job>(jobFile);
-          if (latest && shouldCheckReportCitations(latest, status) &&
+          if (latest && shouldCheckReportCitations(latest, status, dir) &&
               (latest.dispatch_exit_code !== null || !(latest.launcher && isProcAlive(latest.launcher.pid, latest.launcher.start)))) {
             job = { ...latest, citations };
             try { writeJsonAtomic(jobFile, job, 2); }

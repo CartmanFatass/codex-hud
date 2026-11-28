@@ -1,7 +1,7 @@
 /** Lead acceptance/question packets, report parsing, and normal HUD closure for workflow runs. */
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { checkJobReportCitations, shouldCheckReportCitations } from '../roles/sonic-citations.js';
+import { checkJobReportCitations, currentReportCitations, shouldCheckReportCitations } from '../roles/sonic-citations.js';
 import { readFileBounded } from '../utils/atomic-fs.js';
 import type { Step } from '../workflows/graph.js';
 import type { Job, JobStatus } from './job-contracts.js';
@@ -182,8 +182,9 @@ export function buildReviewBrief(q: TicketQueue, stepTask: string) {
 }
 
 function settledCitations(job: Job, status: Partial<JobStatus> | null) {
-  return job.citations ?? (status && shouldCheckReportCitations(job, status)
-    ? checkJobReportCitations(directory(job.job), job) : undefined);
+  const dir = directory(job.job);
+  return status && shouldCheckReportCitations(job, status, dir)
+    ? checkJobReportCitations(dir, job) : currentReportCitations(dir, job);
 }
 
 export function reviewCitationFailures(job: Job, status: JobStatus): number | undefined {
@@ -191,7 +192,7 @@ export function reviewCitationFailures(job: Job, status: JobStatus): number | un
   // The workflow can consume a settled review before the watcher scans it.
   const current = findJob(job.job) ?? job;
   const citations = settledCitations(current, status);
-  if (citations && !current.citations) save({ ...current, citations });
+  if (citations && citations !== current.citations) save({ ...current, citations });
   return citations?.failed.length;
 }
 
@@ -223,7 +224,7 @@ export function buildAcceptPacket(q: TicketQueue, step: Extract<Step, { kind: 'h
     // A run already in progress may lack a citation count in the review receipt.
     try {
       const job = findJob(review.job);
-      return sum + (job?.role === 'reviewer' ? job.citations?.failed.length ?? 0 : 0);
+      return sum + (job?.role === 'reviewer' ? currentReportCitations(directory(job.job), job)?.failed.length ?? 0 : 0);
     } catch { return sum; }
   }, 0);
 

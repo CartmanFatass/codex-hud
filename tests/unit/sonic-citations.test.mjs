@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -208,10 +209,16 @@ test('watcher records valid and missing citations on settled decision-role jobs'
   }));
   const watcherPath = fileURLToPath(new URL('../../packages/hud-mcp/bin/hud-watch.mjs', import.meta.url));
   const watcher = spawn(process.execPath, [watcherPath], { env: f.env, stdio: 'ignore' });
-  t.after(() => stopChild(watcher));
+  const exited = once(watcher, 'exit');
+  t.after(() => stopChild(watcher, exited));
   await until(() => jobs.every(({ dir }) => readJson(join(dir, 'job.json')).citations), t.signal);
   for (const { dir, role, valid, ref } of jobs) {
-    assert.deepEqual(readJson(join(dir, 'job.json')).citations, {
+    const job = readJson(join(dir, 'job.json'));
+    const { report_stamp, ...facts } = job.citations;
+    assert.ok(report_stamp);
+    assert.equal(shouldCheckReportCitations({ ...job, reaped_at: undefined }, { state: 'closed', output_written: true }, dir), false,
+      'an unchanged decision report must not be checked again, even before reap');
+    assert.deepEqual(facts, {
       total: 1, verified: valid ? 1 : 0, failed: valid ? [] : [{ ref, reason: 'missing_file' }],
     }, `${role} ${ref}`);
   }

@@ -82,6 +82,27 @@ test('Imp closes without a read, resumes the exact Claude session, and escalates
   assert.equal(starts(f).at(-1).args.includes('--resume'), false);
 });
 
+test('same-id oracle continuations replace the citation facts in the receipt and digest', { timeout: 60000 }, async t => {
+  const { f, job, worker, report } = await cliFixture(t, 'claude', 900, 'oracle');
+  write(join(f.root, 'target.ts'), 'export const target = 1;\n');
+  let pid = worker.pid;
+  for (const [i, line] of [2, 1, 3].entries()) {
+    if (i) {
+      pid = fakeCliWithChild(t, f).pid;
+      const sent = await f.call('hud_send', { job: job.job, text: `Check line ${line}.` });
+      assert.equal(sent.continuation, 'resumed');
+      assert.equal(sent.job, job.job);
+      await until(() => cliState(job.task_dir)?.pid === pid, t.signal);
+    }
+    resultValue(await report(`See target.ts:${line}.`));
+    f.push(job.job, 'done');
+    await until(() => reaped(job) && dead(pid), t.signal);
+    assert.equal(json(job.task_dir, 'job.json').citations.failed.length, line === 1 ? 0 : 1);
+    const { digest } = await f.call('hud_read', { job: job.job });
+    assert.equal(digest.citations_failed, line === 1 ? undefined : 1);
+  }
+});
+
 test('Antigravity closes after declaration even if a detached daemon keeps herdr working', { timeout: 15000 }, async (t) => {
   const { f, job, worker, report } = await cliFixture(t, 'agy');
   const daemon = await worker.start('sleep', ['30'], true);

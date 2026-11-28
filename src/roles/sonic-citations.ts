@@ -19,7 +19,7 @@ const MAX_REF_LENGTH = 260;
 const MAX_REASON_LENGTH = 64;
 
 export type CitationFailure = { ref: string; reason: string };
-export type JobCitations = { total: number; verified: number; failed: CitationFailure[] };
+export type JobCitations = { total: number; verified: number; failed: CitationFailure[]; report_stamp?: string };
 
 type ParsedCitation = {
   start: number;
@@ -346,28 +346,42 @@ export function checkReportCitations(
   return { total, verified, failed };
 }
 
-export function shouldCheckReportCitations(job: Partial<Job>, status: Partial<JobStatus>): boolean {
+const reportStamp = (st: fs.Stats) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+
+export function currentReportCitations(dir: string, job: Partial<Job>): JobCitations | undefined {
+  const c = job.citations;
+  // Sonic is one-shot. Retain legacy decision facts only on their original, reaped record.
+  if (!c || job.role === 'sonic') return c;
+  if (!c.report_stamp) return job.reaped_at ? c : undefined;
+  try {
+    const st = fs.lstatSync(join(dir, jobFiles.report));
+    return st.isFile() && c.report_stamp === reportStamp(st) ? c : undefined;
+  } catch { return undefined; }
+}
+
+export function shouldCheckReportCitations(job: Partial<Job>, status: Partial<JobStatus>, dir: string): boolean {
   const role = job.role;
   return (role === 'sonic' || role === 'oracle' || role === 'reviewer' || role === 'innovator' || role === 'lead') &&
-    !job.citations &&
     !job.reaped_at &&
     (status.state === 'closed' || status.state === 'done' ||
       (role !== 'sonic' && status.state === 'idle_grace' && status.output_written === true)) &&
-    status.output_written !== false;
+    status.output_written !== false && !currentReportCitations(dir, job);
 }
 
 export function checkJobReportCitations(
   dir: string,
-  job: Pick<Job, 'cwd' | 'worktree' | 'project_root'>,
+  job: Pick<Job, 'cwd' | 'worktree' | 'project_root'> & Partial<Pick<Job, 'role'>>,
 ): JobCitations | undefined {
   try {
-    const { bytes, truncated } = readFileBounded(join(dir, jobFiles.report), MAX_CITATION_REPORT_BYTES);
+    const { bytes, stat, truncated } = readFileBounded(join(dir, jobFiles.report), MAX_CITATION_REPORT_BYTES);
     const body = truncated ? trimUtf8Prefix(bytes) : bytes.toString('utf8');
-    return checkReportCitations(body, {
+    const citations = checkReportCitations(body, {
       cwd: job.cwd,
       worktreeRoot: job.worktree?.root,
       projectRoot: job.project_root ?? job.worktree?.main_root,
     });
+    if (job.role && job.role !== 'sonic') citations.report_stamp = reportStamp(stat);
+    return citations;
   } catch {
     return undefined;
   }

@@ -7,6 +7,7 @@ import { watchJobChanges } from '../../collectors/job-changes.js';
 import type { AnswerResult } from '../../collectors/panel-actions.js';
 import { readJobProgress, jobRowReportMeta, jobChanges, failedAttempt, type JobRow } from '../../collectors/thin-jobs.js';
 import { MAX_META_BYTES, parseReportMeta, type ReportMetaFields } from '../../roles/report-meta.js';
+import { currentReportCitations } from '../../roles/sonic-citations.js';
 import { readColdJobText } from '../../roles/cold-archive.js';
 import { removeQueuedJob } from '../../roles/concurrency.js';
 import { councilGrants } from '../../roles/council-grant.js';
@@ -319,10 +320,11 @@ function readGit(summary: GitSummary | undefined, full: boolean) {
 }
 
 function reportDigest(report: NonNullable<ReturnType<typeof slice>>, id: string, state: string | null,
-  meta: ReportMetaFields | undefined, git: GitSummary | undefined, exitReason: string | null, job: Job | null) {
+  meta: ReportMetaFields | undefined, git: GitSummary | undefined, exitReason: string | null, job: Job | null, dir?: string) {
   const verdict = report.text.match(/^[\t ]*(?:[-*] )?(?:\*\*)?verdict(?:\*\*)?:(?:\*\*)?[\t ]*([^\r\n]+)/im)?.[1].trim();
   const blockers = report.text.match(/^[\t ]*(?:[-*] )?(?:\*\*)?blockers?(?:\*\*)?:(?:\*\*)?[\t ]*([^\r\n]+)/im)?.[1].trim();
-  const citationsFailed = job?.role !== 'sonic' ? job?.citations?.failed.length : undefined;
+  const citationsFailed = job && job.role !== 'sonic'
+    ? (dir ? currentReportCitations(dir, job) : job.citations)?.failed.length : undefined;
   const facts = { state, read_hint: reportReadHint(id), report_bytes: report.bytes,
     ...(git ? { changed_files: git.changed_files } : {}),
     ...(citationsFailed && { citations_failed: citationsFailed }),
@@ -505,7 +507,7 @@ function observation(
       ...(checks ? { checks: full ? checks : { state: checks.state, stale: checks.stale,
         results: checks.results.map(({ command, passed }) => `${passed ? 'pass' : 'fail'}: ${digestLine(command.replace(/\s+/g, ' '), 120)}`) } } : {}),
       ...(row.report_present && !report ? { report_unchanged: true } : report && !full ? {
-        digest: reportDigest(report, currentJob.job, row.state ?? row.display_state, reportMeta, git, exit_reason, currentJob),
+        digest: reportDigest(report, currentJob.job, row.state ?? row.display_state, reportMeta, git, exit_reason, currentJob, dir),
       } : {
         ...(page ? {
           report_path: reportPath,

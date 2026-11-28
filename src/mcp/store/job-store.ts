@@ -8,6 +8,7 @@ import { jobRow } from '../../collectors/thin-jobs.js';
 import { createWorkSummaryPublisher } from '../../collectors/work-summary-snapshot.js';
 import { computeQueuePositions, queuedTimestamp } from '../../roles/concurrency.js';
 import { filterTimedOutQuestions, JobIndexCache, JOB_ID_RE, type CachedJsonResult } from '../../roles/job-index-cache.js';
+import { currentReportCitations } from '../../roles/sonic-citations.js';
 import { jobCallerPane } from '../../roles/job-pane.js';
 import { recordFailureExhaustion } from '../../roles/roster.js';
 import { readJsonFile, readFileBounded } from '../../utils/atomic-fs.js';
@@ -109,7 +110,8 @@ export function save(job: Job, newAttempt = false, collectedStamp?: string | nul
       job[key] = existing[key];
   }
   if (existing?.exhaustion_marked) job.exhaustion_marked = true;
-  if (existing?.citations) job.citations = existing.citations;
+  if (existing?.citations && existing.citations !== job.citations && currentReportCitations(directory(job.job), existing))
+    job.citations = existing.citations;
   if (existing?.reads !== undefined) job.reads = existing.reads;
   if (existing?.brief_bytes !== undefined) job.brief_bytes = existing.brief_bytes;
   if (existing?.report_bytes !== undefined) job.report_bytes = existing.report_bytes;
