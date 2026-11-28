@@ -96,7 +96,10 @@ Design samples (owner, 2026-11-20): UI design starts with one self-contained HTM
 in the owner's default browser on report (unless Open previews is off); the owner settles it and the build takes that
 HTML as its template. One artifact, no screenshots, no separate preview after the
 build: the owner tries the real panel. A plain feature slice with no design question goes straight to the build.
-No claude.ai Artifacts.
+No claude.ai Artifacts. A sample that redraws an existing screen starts from that screen's element inventory (a live
+capture or the current renderer's frame, attached by main) and lists every element it adds or drops on `Adds:` and
+`Drops:` lines; main checks the frames against the inventory before the owner chooses (2026-11-28, after the
+unified-left variant C frames invented page content and dropped sidebar elements).
 
 The settled sample is the acceptance standard (owner, 2026-11-27, after the unified-left sidebar shipped far from
 frames C1/C3): every build ticket that draws a sampled screen names the frames it must reproduce and carries a golden
