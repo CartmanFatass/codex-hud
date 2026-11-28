@@ -10,7 +10,7 @@ import { HarnessSwitchError } from '../roles/harness-switches.js';
 import { neutralizeFilters, parseWorktreeList, parseWorktreeStatus, worktreeGit, type WorktreeInfo, type WorktreeStatus } from './worktrees.js';
 import type { WorkboardSnapshot } from './workboard-types.js';
 import { STATE_BYTES, WAITING_HEADING, requestFields, stateBullets, statePaths } from './state-ledger.js';
-import { objectivePath, readObjectives, type ObjectiveRecord } from './objectives.js';
+import { isWaitingBullet, objectiveJsonPath, objectivePath, readObjectives, type ObjectiveRecord } from './objectives.js';
 import { ResultReceipts, resultDate } from './result-receipts.js';
 import { DiffStatCollector, type DiffStatSummary } from './diff-stat.js';
 import { collectControlRadar, type ControlRadar } from './control-radar.js';
@@ -23,7 +23,6 @@ import { TryLog } from './try-records.js';
 import { SETTLED_JOB_STATES, TicketRollup, ticketIds, ticketJobState } from './ticket-rollup.js';
 import { readActiveLeases, stripJobPrefix, type LeaseRecord } from './thin-jobs.js';
 /** A placeholder bullet such as "- Nothing open." in an empty Waiting section is not a request. */
-const EMPTY_WAITING = /^(?:none|nothing(?: open| pending)?|n\/a|—|-|无|没有|暂无)[.。]?$/i;
 export { SETTLED_JOB_STATES } from './ticket-rollup.js';
 export interface ProjectItem {
   label: string;
@@ -468,7 +467,8 @@ export class ProjectCollector {
     let memoKey: string | undefined;
     let worktrees: ReturnType<ProjectCollector['probeWorktrees']> | undefined;
     let jobsProbe: ReturnType<ProjectCollector['homeJobsProbe']> | undefined;
-    const objectiveFile = objectivePath(this.cwd), objectiveStat = lstat(objectiveFile);
+    const jsonFile = objectiveJsonPath(this.cwd), jsonStat = lstat(jsonFile);
+    const objectiveFile = jsonStat ? jsonFile : objectivePath(this.cwd), objectiveStat = jsonStat ?? lstat(objectiveFile);
     const objectiveDir = lstat(join(this.cwd, '.hud'));
     if (home) {
       const stateStamps = statePaths(this.cwd).map(statKey).join('|');
@@ -477,16 +477,16 @@ export class ProjectCollector {
       const holdsStamp = statKey(join(this.hudHome, 'unattended-runs.json'));
       if (shown !== 'overview' && ticketsScan.features.length) worktrees = this.probeWorktrees();
       if (shown !== 'overview') jobsProbe = this.homeJobsProbe(board, ticketsScan.features.length > 0, jobWindow);
-      memoKey = [ticketsScan.stamp, stateStamps, objectiveStat && stampOf(objectiveStat), objectiveDir && stampOf(objectiveDir),
+      memoKey = [ticketsScan.stamp, stateStamps, objectiveFile, objectiveStat && stampOf(objectiveStat), objectiveDir && stampOf(objectiveDir),
         specStamp, triesStamp, holdsStamp, worktrees?.branches.join('\0'), jobsProbe?.stamp].join('\x1e');
       const hit = this.collectMemo.get(shown);
       if (hit && hit.key === memoKey && now >= hit.claimFloor && now < hit.claimExpiry) return hit.snapshot;
     }
     out.tickets = cloneTickets(ticketsScan.features);
     const readObjectiveRecord = (): { record?: ObjectiveRecord; at?: number } | null => {
-      if (objectiveStat && (!objectiveStat.isFile() || !objectiveDir?.isDirectory()))
-        return { record: { stance: 'unknown', priority: 'normal', objectives: [], diagnostics: ['Invalid Objective file or .hud directory'] } };
-      return this.cached(objectiveFile, (st) => ({ record: readObjectives(this.cwd), at: st.mtimeMs }), objectiveStat ?? null);
+      if ((objectiveStat && !objectiveStat.isFile()) || (objectiveDir && !objectiveDir.isDirectory()))
+        return { record: readObjectives(this.cwd) };
+      return this.cached(objectiveFile, (st) => ({ record: readObjectives(this.cwd), at: jsonStat ? undefined : st.mtimeMs }), objectiveStat ?? null);
     };
     const objective = shown === 'overview' ? undefined : readObjectiveRecord();
     const objectives = objective?.record;
@@ -515,7 +515,7 @@ export class ProjectCollector {
     const bullets = (heading: string, whole = false) => stateBullets(state, heading).map((text) => ({
       label: '', value: text.replace(/\s+/g, ' ').trim(), path: statePath, ...(whole ? { text: text.replace(/\r/g, '') } : {}),
     }));
-    out.waiting = bullets(WAITING_HEADING, true).filter(item => !/^Owner 20\d\d-\d\d-\d\d\b/i.test(item.value) && !EMPTY_WAITING.test(item.value));
+    out.waiting = jsonStat ? [] : bullets(WAITING_HEADING, true).filter(item => isWaitingBullet(item.value));
     out.next = bullets('Next');
     try { if (statePath) out.updatedAt = fs.lstatSync(statePath).mtimeMs; } catch { /* source disappeared */ }
     const nowHeading = /^## Now[^\r\n:]*:[ \t]*([^\r\n]*)/m.exec(state)?.[1];

@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { canonicalTicketRef } from '../tickets/store.js';
 import { readFileBounded } from '../utils/atomic-fs.js';
-import { STATE_BYTES } from './state-ledger.js';
+import { STATE_BYTES, stateBullets, statePaths, WAITING_HEADING } from './state-ledger.js';
 
 export const OBJECTIVE_STATES = ['active', 'paused', 'done'] as const;
 export const PROJECT_STANCES = ['active', 'paused', 'maintenance'] as const;
@@ -132,24 +133,173 @@ export function inspectObjectives(text: string) {
 }
 
 /** A missing file is ordinary; refuse to parse a partial file or follow a .hud symlink. */
-export function readObjectiveFile(path: string) {
-  const dir = lstatSync(dirname(path), { throwIfNoEntry: false });
-  if (!dir) return;
-  if (!dir.isDirectory()) throw new Error('Invalid .hud directory');
+export const OBJECTIVE_BYTES = 64 * 1024;
+export const objectiveJsonPath = (root: string) => join(root, '.hud', 'objectives.json');
+export const REQUEST_ID = /^r\d+$/;
+
+export type Instant = string;
+export type Day = string;
+export type DeclaredText = { text: string; written_at?: Instant };
+export interface ObjectiveV1 {
+  id: string;
+  title: string;
+  state: ObjectiveState;
+  next?: DeclaredText;
+  result?: DeclaredText;
+  evidence: string[];
+  features: string[];
+  declared_at?: Instant;
+}
+export interface OwnerRequestV1 {
+  id: string;
+  text: string;
+  objective?: string;
+  work_waits: boolean;
+  waits_on: string[];
+  opened_at?: Instant | Day;
+}
+export interface ObjectiveDocV1 {
+  version: 1;
+  stance?: typeof PROJECT_STANCES[number];
+  priority?: typeof PROJECT_PRIORITIES[number];
+  last_request_no: number;
+  objectives: ObjectiveV1[];
+  requests: OwnerRequestV1[];
+}
+
+const slug = new RegExp(OBJECTIVE_SLUG);
+const text = (v: unknown): v is string => typeof v === 'string' && !!v.trim()
+  && !/[\p{Surrogate}\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(v);
+const singleLine = (v: unknown): v is string => text(v) && !/[\r\n\u2028\u2029]/.test(v);
+const instant = (v: unknown): v is Instant => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)
+  && Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v;
+const day = (v: unknown): v is Day => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && instant(v + 'T00:00:00.000Z');
+const optional = (v: unknown, valid: (v: unknown) => boolean) => v === undefined || valid(v);
+const check = (ok: unknown, field: string) => { if (!ok) throw new Error(`Invalid Objective document: ${field}`); };
+function object(value: unknown, keys: string[], field: string): Record<string, unknown> {
+  check(value && typeof value === 'object' && !Array.isArray(value), field);
+  check(Object.keys(value as object).every(key => keys.includes(key)), `${field} keys`);
+  return value as Record<string, unknown>;
+}
+function declaration(value: unknown, field: string) {
+  if (value === undefined) return;
+  const { text, written_at } = object(value, ['text', 'written_at'], field);
+  check(singleLine(text) && optional(written_at, instant), field);
+  return { text, ...(written_at !== undefined && { written_at }) };
+}
+
+/** Validate and reconstruct in wire order; reads accept valid hand-edited formatting. */
+function ordered(value: unknown): ObjectiveDocV1 {
+  const { version, stance, priority, last_request_no, objectives, requests } = object(value,
+    ['version', 'stance', 'priority', 'last_request_no', 'objectives', 'requests'], 'root');
+  check(version === 1, 'version (expected 1)');
+  check(optional(stance, s => PROJECT_STANCES.some(v => v === s)), 'stance');
+  check(optional(priority, p => PROJECT_PRIORITIES.some(v => v === p)), 'priority');
+  check(typeof last_request_no === 'number' && Number.isSafeInteger(last_request_no) && last_request_no >= 0, 'last_request_no');
+  check(Array.isArray(objectives) && Array.isArray(requests), 'objectives and requests arrays');
+  const ids = new Set<unknown>(), numbers = new Set<number>();
+  return { version, ...(stance !== undefined && { stance }), ...(priority !== undefined && { priority }), last_request_no,
+    objectives: Array.from(objectives as unknown[], (value) => {
+      const { id, title, state, next, result, evidence, features, declared_at } = object(value,
+        ['id', 'title', 'state', 'next', 'result', 'evidence', 'features', 'declared_at'], 'Objective');
+      check(typeof id === 'string' && slug.test(id) && !ids.has(id), 'Objective id');
+      ids.add(id);
+      check(singleLine(title) && OBJECTIVE_STATES.some(v => v === state), 'Objective title or state');
+      check(Array.isArray(evidence) && Array.from(evidence).every(v => singleLine(v) && validEvidence(v)), 'evidence');
+      check(Array.isArray(features) && Array.from(features).every(v => typeof v === 'string' && validFeature(v)), 'features');
+      check(optional(declared_at, instant), 'declared_at');
+      return { id, title, state, ...(next !== undefined && { next: declaration(next, 'next') }),
+        ...(result !== undefined && { result: declaration(result, 'result') }), evidence, features,
+        ...(declared_at !== undefined && { declared_at }) };
+    }), requests: Array.from(requests as unknown[], (value) => {
+      const { id, text: body, objective, work_waits, waits_on, opened_at } = object(value,
+        ['id', 'text', 'objective', 'work_waits', 'waits_on', 'opened_at'], 'request');
+      const no = typeof id === 'string' && REQUEST_ID.test(id) ? Number(id.slice(1)) : NaN;
+      check(Number.isSafeInteger(no) && no <= (last_request_no as number) && !numbers.has(no), 'request id or sequence');
+      numbers.add(no);
+      check(text(body) && optional(objective, v => ids.has(v)) && typeof work_waits === 'boolean', 'request text, objective or work_waits');
+      check(Array.isArray(waits_on) && Array.from(waits_on).every(canonicalTicketRef), 'waits_on (expected canonical feature/NN)');
+      check(optional(opened_at, v => instant(v) || day(v)), 'opened_at');
+      return { id, text: body, ...(objective !== undefined && { objective }), work_waits, waits_on, ...(opened_at !== undefined && { opened_at }) };
+    }),
+  } as ObjectiveDocV1;
+}
+
+function checkSize(bytes: number) {
+  if (bytes > OBJECTIVE_BYTES) throw new Error('Objective record exceeds 64 KiB');
+}
+export function decodeObjectiveDoc(bytes: Uint8Array): ObjectiveDocV1 {
+  checkSize(bytes.byteLength);
+  return ordered(JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)));
+}
+export function encodeObjectiveDoc(doc: ObjectiveDocV1): string {
+  const text = JSON.stringify(ordered(doc), null, 2) + '\n';
+  checkSize(Buffer.byteLength(text));
+  return text;
+}
+
+function readBounded(path: string, limit: number, label: string) {
   try {
-    const { bytes, stat, truncated } = readFileBounded(path, STATE_BYTES);
-    if (truncated) throw new Error('Objective record exceeds 64 KiB');
-    return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes), mode: stat.mode & 0o777 };
+    const { bytes, stat, truncated } = readFileBounded(path, limit);
+    if (truncated) throw new Error(`${label} exceeds 64 KiB`);
+    return { bytes, mode: stat.mode & 0o777 };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
 }
+function checkDirectory(path: string) {
+  const dir = lstatSync(path, { throwIfNoEntry: false });
+  if (dir && !dir.isDirectory()) throw new Error(`Invalid directory: ${path}`);
+}
+function readText(path: string, label: string) {
+  const file = readBounded(path, STATE_BYTES, label);
+  return file && { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.bytes), mode: file.mode };
+}
+export function readObjectiveFile(path: string) {
+  checkDirectory(dirname(path));
+  return readText(path, 'Objective record');
+}
+export function readLegacyStates(root: string): string[] {
+  checkDirectory(join(root, 'docs'));
+  checkDirectory(join(root, 'docs/handoff'));
+  return statePaths(root).flatMap(path => readText(path, 'STATE')?.text ?? []);
+}
+export const isWaitingBullet = (text: string) => !/^Owner 20\d\d-\d\d-\d\d\b/i.test(text)
+  && !/^(?:none|nothing(?: open| pending)?|n\/a|—|-|无|没有|暂无)[.。]?$/i.test(text);
+
+export type ObjectiveSource =
+  | { kind: 'typed'; doc: ObjectiveDocV1; mode: number }
+  | { kind: 'legacy'; markdown?: string; diagnostic?: string }
+  | { kind: 'absent'; states: string[] }
+  | { kind: 'invalid'; diagnostic: string };
+
+export function readObjectiveSource(root: string): ObjectiveSource {
+  let path = objectiveJsonPath(root);
+  try {
+    checkDirectory(dirname(path));
+    const file = readBounded(path, OBJECTIVE_BYTES, 'Objective record');
+    if (file) return { kind: 'typed', doc: decodeObjectiveDoc(file.bytes), mode: file.mode };
+    path = objectivePath(root);
+    if (lstatSync(path, { throwIfNoEntry: false })) {
+      try { return { kind: 'legacy', markdown: readObjectiveFile(path)?.text }; }
+      catch (error) { return { kind: 'legacy', diagnostic: String(error) }; }
+    }
+    path = 'STATE';
+    const states = readLegacyStates(root);
+    return states.some(state => state.split(/(?=^## )/m).some(section =>
+      stateBullets(section, WAITING_HEADING).some(text => isWaitingBullet(text.replace(/\s+/g, ' ').trim()))))
+      ? { kind: 'legacy' } : { kind: 'absent', states };
+  } catch (error) {
+    return { kind: 'invalid', diagnostic: `Invalid Objective source (${path}): ${error instanceof Error ? error.message : error}` };
+  }
+}
 
 export function readObjectives(root: string): ObjectiveRecord | undefined {
-  try {
-    const file = readObjectiveFile(objectivePath(root));
-    return file && inspectObjectives(file.text).record;
-  } catch (error) {
-    return { stance: 'unknown', priority: 'normal', objectives: [], diagnostics: [String(error)] };
-  }
+  const source = readObjectiveSource(root);
+  if ((source.kind === 'invalid' || source.kind === 'legacy') && source.diagnostic)
+    return { stance: 'unknown', priority: 'normal', objectives: [], diagnostics: [source.diagnostic] };
+  if (source.kind === 'legacy') return source.markdown === undefined ? undefined : inspectObjectives(source.markdown).record;
+  if (source.kind === 'typed') return { stance: source.doc.stance ?? 'unknown', priority: source.doc.priority ?? 'normal',
+    objectives: source.doc.objectives.map(({ id, title, state, next, result, evidence, features }) =>
+      ({ id, title, state, next: next?.text, result: result?.text, evidence, features })), diagnostics: [] };
 }

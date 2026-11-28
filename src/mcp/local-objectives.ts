@@ -1,13 +1,15 @@
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import {
-  OBJECTIVE_SLUG, OBJECTIVE_STATES, PROJECT_PRIORITIES, PROJECT_STANCES, inspectObjectives, objectiveFields,
-  objectivePath, readObjectiveFile, readObjectives, resultDigest, resultExcerpt, splitObjectiveList, validEvidence, validFeature,
+  OBJECTIVE_SLUG, OBJECTIVE_STATES, PROJECT_PRIORITIES, PROJECT_STANCES, REQUEST_ID, encodeObjectiveDoc, inspectObjectives, objectiveFields,
+  objectiveJsonPath, objectivePath, readObjectiveFile, readObjectiveSource, resultDigest, resultExcerpt, splitObjectiveList, validEvidence,
+  validFeature, type ObjectiveDocV1, type OwnerRequestV1,
 } from '../collectors/objectives.js';
-import { STATE_BYTES, WAITING_HEADING, requestFields, stateBulletSpans, statePaths, stateSection } from '../collectors/state-ledger.js';
+import { STATE_BYTES } from '../collectors/state-ledger.js';
 import { withAbstractLock } from '../utils/abstract-lock.js';
-import { readDirSafe, readFileBounded, writeFileAtomic } from '../utils/atomic-fs.js';
-import { registeredProject } from '../roles/projects.js';
+import { readDirSafe } from '../utils/atomic-fs.js';
+import { localProjectRoots, registeredProject } from '../roles/projects.js';
+import { canonicalTicketRef, prepareObjectiveJsonWrite, withTicketStoreLock } from '../tickets/store.js';
 
 function invalid(field: string): never { throw new Error(`invalid_arguments: ${field}`); }
 function choice<T extends string>(args: Record<string, unknown>, field: string, choices: readonly T[]): T | undefined {
@@ -21,8 +23,8 @@ function list(value: unknown, field: string, valid: (item: string) => boolean) {
   if (!Array.isArray(value)) return invalid(field);
   return Array.from(value, (raw) => {
     const item = line(raw, field);
-    return item.includes(',') || !valid(item) ? invalid(field) : item;
-  }).join(', ');
+    return !valid(item) ? invalid(field) : item;
+  });
 }
 
 type Change = 'created' | 'state' | 'title' | 'result';
@@ -62,8 +64,8 @@ function planEdit(original: string, args: Record<string, unknown>) {
       State: state,
       Next: args.next === undefined ? undefined : line(args.next, 'next'),
       Result: args.result === undefined ? undefined : line(args.result, 'result'),
-      Evidence: args.evidence === undefined ? undefined : list(args.evidence, 'evidence', validEvidence),
-      Features: args.features === undefined ? undefined : list(args.features, 'features', validFeature),
+      Evidence: args.evidence === undefined ? undefined : list(args.evidence, 'evidence', s => !s.includes(',') && validEvidence(s)).join(', '),
+      Features: args.features === undefined ? undefined : list(args.features, 'features', validFeature).join(', '),
     };
     if (title === undefined && Object.values(fields).every((value) => value === undefined)) invalid('set requires a field');
     const newTitle = title ?? old?.title ?? invalid('title required on creation');
@@ -99,25 +101,12 @@ function planEdit(original: string, args: Record<string, unknown>) {
   return { updated, receipt };
 }
 
-function edit(root: string, home: string, args: Record<string, unknown>) {
-  const path = objectivePath(root), file = readObjectiveFile(path), original = file?.text ?? '';
-  const { updated, receipt } = planEdit(original, args);
-  if (updated === original) return { ok: true, path, changed: false };
-  const save = () => writeFileAtomic(path, updated, { mode: file?.mode });
-  if (receipt) {
-    const event = { kind: 'objective', project: root, ...receipt, at: new Date().toISOString() };
-    saveWithReceipt(home, event, save);
-  }
-  else save();
-  return { ok: true, path, changed: true, ...(receipt && { change: receipt.change }) };
-}
-
 function checkedDirectory(path: string) {
   const stat = fs.lstatSync(path, { throwIfNoEntry: false });
   if (stat && !stat.isDirectory()) throw new Error(`Not a directory: ${path}`);
 }
 
-function saveWithReceipt(home: string, event: { kind: string; at: string }, save: () => void) {
+function saveWithReceipt<T extends { kind: string; at: string }>(home: string, event: T, save: () => void) {
   // One small append-only line per material change, in the existing monthly archive.
   const events = join(home, 'events');
   fs.mkdirSync(events, { recursive: true, mode: 0o700 });
@@ -133,28 +122,11 @@ function saveWithReceipt(home: string, event: { kind: string; at: string }, save
   } finally { fs.closeSync(fd); }
 }
 
-function readState(root: string) {
-  const paths = statePaths(root);
-  checkedDirectory(join(root, 'docs'));
-  checkedDirectory(join(root, 'docs/handoff'));
-  for (const path of paths) {
-    try {
-      const { bytes, stat, truncated } = readFileBounded(path, STATE_BYTES);
-      if (truncated) throw new Error('STATE exceeds 64 KiB');
-      return { path, text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes), mode: stat.mode & 0o777 };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-  }
-  return { path: paths[0], text: '' };
-}
-
-const REQUEST_ID = /^r\d+$/;
 function higherId(max: bigint, id: unknown) {
   const n = typeof id === 'string' && REQUEST_ID.test(id) ? BigInt(id.slice(1)) : 0n;
   return n > max ? n : max;
 }
-async function lastRecordedRequest(root: string, home: string) {
+export async function bootstrapRequestNo(root: string, home: string, states: readonly string[], requests: readonly OwnerRequestV1[]) {
   let max = 0n;
   const events = join(home, 'events');
   checkedDirectory(events);
@@ -170,67 +142,85 @@ async function lastRecordedRequest(root: string, home: string) {
       }
     } finally { await file.close(); }
   }
-  return max;
+  for (const state of states) for (const match of state.matchAll(/\[(r\d+)\]/g)) max = higherId(max, match[1]);
+  for (const { id } of requests) max = higherId(max, id);
+  if (max > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Objective request counter exceeds the safe integer range');
+  return Number(max);
 }
 
-function opening(root: string, args: Record<string, unknown>) {
-  if (Object.keys(args).some((key) => !['op', 'cwd', 'text', 'objective', 'waits'].includes(key))) invalid('request fields');
-  const body = line(args.text, 'text') || invalid('text');
-  const fields = requestFields(`[r1] ${body}`)!;
-  if (fields.objective || fields.waits) invalid('use objective or waits fields instead of markers in text');
-  const objective = args.objective === undefined ? undefined
-    : readObjectives(root)?.objectives.find(({ id }) => id === args.objective)?.id ?? invalid('unknown objective');
-  if (args.waits !== undefined && typeof args.waits !== 'boolean') invalid('waits');
-  return { body, objective, waits: args.waits === true };
+function fieldsOnly(args: Record<string, unknown>, fields: string[]) {
+  if (Object.keys(args).some(key => !['op', 'cwd', ...fields].includes(key))) invalid(`${args.op} fields`);
+}
+const affirmations = ['next', 'result'] as const;
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((item, i) => item === b[i]);
+function editDeclaration(doc: ObjectiveDocV1, args: Record<string, unknown>, at: string) {
+  if (args.op === 'project') {
+    fieldsOnly(args, ['stance', 'priority']);
+    if (args.stance === undefined && args.priority === undefined) invalid('stance or priority');
+    const stance = args.stance === '' ? undefined : choice(args, 'stance', PROJECT_STANCES) ?? doc.stance;
+    const priority = args.priority === '' ? undefined : choice(args, 'priority', PROJECT_PRIORITIES) ?? doc.priority;
+    const changed = stance !== doc.stance || priority !== doc.priority;
+    Object.assign(doc, { stance, priority });
+    return { changed };
+  }
+  if (args.op !== 'set') invalid('op');
+  fieldsOnly(args, ['id', 'title', 'state', 'next', 'result', 'evidence', 'features', 'confirm']);
+  const { id } = args;
+  if (typeof id !== 'string' || !new RegExp(OBJECTIVE_SLUG).test(id)) return invalid('id');
+  const index = doc.objectives.findIndex(item => item.id === id), old = doc.objectives[index];
+  const confirm = args.confirm === undefined ? [] : list(args.confirm, 'confirm', s => affirmations.some(field => field === s));
+  if (!confirm.length && ['title', 'state', 'next', 'result', 'evidence', 'features'].every(field => args[field] === undefined))
+    invalid('set requires a field');
+  const title = args.title === undefined ? old?.title ?? invalid('title required on creation') : line(args.title, 'title') || invalid('title');
+  const state = choice(args, 'state', OBJECTIVE_STATES) ?? old?.state ?? invalid('state required on creation');
+  const evidence = args.evidence === undefined ? old?.evidence ?? [] : list(args.evidence, 'evidence', validEvidence);
+  const features = args.features === undefined ? old?.features ?? [] : list(args.features, 'features', validFeature);
+  const declared = (field: typeof affirmations[number]) => {
+    const before = old?.[field], text = args[field] === undefined ? before?.text : line(args[field], field) || undefined;
+    if (confirm.includes(field) && !text) invalid(`confirm requires ${field} text`);
+    return text !== before?.text || confirm.includes(field) ? (text ? { text, written_at: at } : undefined) : before;
+  };
+  const next = declared('next'), result = declared('result');
+  const resultChanged = result?.text !== old?.result?.text;
+  const change: Change | undefined = !old ? 'created' : state !== old.state ? 'state'
+    : title !== old.title ? 'title' : resultChanged ? 'result' : undefined;
+  if (!change && !confirm.length && next === old.next && sameList(evidence, old.evidence) && sameList(features, old.features))
+    return { changed: false };
+  const row = { id, title, state, next, result, evidence, features, declared_at: at };
+  if (index < 0) doc.objectives.push(row);
+  else doc.objectives[index] = row;
+  const receipt = change && { kind: 'objective', id, title, state, change, ...(resultChanged && {
+    result: resultExcerpt(result?.text ?? ''), resultDigest: resultDigest(result?.text ?? ''),
+  }) };
+  return { changed: true, receipt };
 }
 
 export interface RequestCaller { harness?: 'agy' | 'claude' | 'codex' | 'pi'; session?: string }
-async function editRequest(root: string, home: string, args: Record<string, unknown>, by: RequestCaller) {
-  const open = args.op === 'request' ? opening(root, args) : undefined;
-  let max = open ? await lastRecordedRequest(root, home) : 0n;
-  const { path, text, mode } = readState(root), section = stateSection(text, WAITING_HEADING);
-  const at = new Date().toISOString();
-  let updated: string, request: string, objective: string | undefined, waits: boolean, note: string | undefined;
-  let change: 'opened' | 'resolved' | 'withdrawn';
-  if (open) {
-    const { body } = open;
-    ({ objective, waits } = open);
-    for (const match of text.matchAll(/\[(r\d+)\]/g)) max = higherId(max, match[1]);
-    request = `r${max + 1n}`;
+function editRequest(doc: ObjectiveDocV1, args: Record<string, unknown>, at: string, by: RequestCaller) {
+  let row: OwnerRequestV1, change: 'opened' | 'resolved' | 'withdrawn', note: string | undefined;
+  if (args.op === 'request') {
+    fieldsOnly(args, ['text', 'objective', 'waits', 'waits_on']);
+    const text = line(args.text, 'text') || invalid('text');
+    const marker = /[（(](objective\b[^()（）]*|work waits|waits on\b[^()（）]*)[）)]$/i.exec(text)?.[1].toLowerCase();
+    if (marker) invalid(`use ${marker === 'work waits' ? 'waits' : marker.startsWith('waits on') ? 'waits_on' : 'objective'} instead of markers in text`);
+    const objective = args.objective === undefined ? undefined
+      : doc.objectives.find(({ id }) => id === args.objective)?.id ?? invalid('unknown objective');
+    if (args.waits !== undefined && typeof args.waits !== 'boolean') invalid('waits');
+    const waits_on = args.waits_on === undefined ? [] : list(args.waits_on, 'waits_on', canonicalTicketRef);
+    if (doc.last_request_no === Number.MAX_SAFE_INTEGER) throw new Error('Objective request counter exhausted');
+    row = { id: `r${++doc.last_request_no}`, text, objective, work_waits: args.waits === true, waits_on, opened_at: at };
+    doc.requests.push(row);
     change = 'opened';
-    const eol = /\r?\n/.exec(text)?.[0] ?? '\n';
-    const bullet = `- ${at.slice(0, 10)} [${request}] ${body}${objective ? ` (objective ${objective})` : ''}${waits ? ' (work waits)' : ''}`;
-    if (!section) updated = text + (text ? (text.endsWith('\n') ? eol : eol + eol) : '') + `## ${WAITING_HEADING}${eol}${eol}${bullet}${eol}`;
-    else {
-      // Insert before trailing blank lines; don't change an existing line ending, even at EOF.
-      let pos = section.end;
-      while (pos > section.start) {
-        const start = Math.max(section.start, text.lastIndexOf('\n', pos - 2) + 1);
-        if (!/^[ \t]*\r?\n?$/.test(text.slice(start, pos))) break;
-        pos = start;
-      }
-      const insertion = text[pos - 1] === '\n' ? bullet + eol : eol + bullet;
-      updated = text.slice(0, pos) + insertion + text.slice(pos);
-    }
   } else {
-    if (Object.keys(args).some((key) => !['op', 'cwd', 'request', 'resolution', 'note'].includes(key))) invalid('resolve fields');
-    request = typeof args.request === 'string' && REQUEST_ID.test(args.request) ? args.request : invalid('request');
+    fieldsOnly(args, ['request', 'resolution', 'note']);
+    if (typeof args.request !== 'string' || !REQUEST_ID.test(args.request)) invalid('request');
+    const index = doc.requests.findIndex(({ id }) => id === args.request);
+    if (index < 0) invalid('unknown request');
     change = choice(args, 'resolution', ['resolved', 'withdrawn']) ?? 'resolved';
     note = args.note === undefined ? undefined : line(args.note, 'note');
-    const matches = (section ? stateBulletSpans(text, section) : [])
-      .map((span) => ({ ...span, fields: requestFields(span.text) })).filter(({ fields }) => fields?.request === request);
-    if (matches.length !== 1) invalid('unknown or duplicate request');
-    const { start, end, fields } = matches[0];
-    ({ objective, waits } = fields!);
-    const last = end - (/(?:\r?\n[ \t]+)+$/.exec(text.slice(start, end))?.[0].length ?? 0);
-    const after = /^(?:\r?\n)/.exec(text.slice(last))?.[0].length ?? 0;
-    const before = last === text.length ? /\r?\n$/.exec(text.slice(0, start))?.[0].length ?? 0 : 0;
-    updated = text.slice(0, start - before) + text.slice(last + after);
+    [row] = doc.requests.splice(index, 1);
   }
-  if (Buffer.byteLength(updated) > STATE_BYTES) throw new Error('STATE exceeds 64 KiB');
-  const event = { kind: 'request', project: root, request, objective, waits, change, at, by, note };
-  saveWithReceipt(home, event, () => writeFileAtomic(path, updated, { mode }));
-  return { ok: true, path, changed: true, request, change };
+  return { changed: true, receipt: { kind: 'request', request: row.id, objective: row.objective, waits: row.work_waits, change, by, note } };
 }
 
 export const withObjectiveLock = <T>(root: string, fn: () => T | Promise<T>) => withAbstractLock('objective', root, fn);
@@ -259,8 +249,36 @@ export function planFeatureLinks(
 }
 
 export function editObjectives(cwd: string, home: string, args: Record<string, unknown>, by: RequestCaller = {}) {
-  const { root, registered } = registeredProject(home, cwd);
+  const { root, registered } = registeredProject(home, localProjectRoots(cwd).mainRoot);
   if (!registered) throw new Error('hud_objective requires a registered project');
-  return withObjectiveLock(root, async () => args.op === 'request' || args.op === 'resolve'
-    ? editRequest(root, home, args, by) : edit(root, home, args));
+  return withTicketStoreLock(root, () => withObjectiveLock(root, async () => {
+    const source = readObjectiveSource(root), path = objectiveJsonPath(root);
+    if (source.kind === 'invalid') throw new Error(source.diagnostic);
+    if (source.kind === 'legacy') {
+      const migrate = new Error('Legacy Objective records: migrate first with hud objectives migrate');
+      const { confirm, ...legacyArgs } = args;
+      if (!['set', 'project'].includes(args.op as string) || (confirm !== undefined && (!Array.isArray(confirm) || confirm.length))
+        || args.stance === '' || args.priority === '') throw migrate;
+      const original = source.markdown ?? '';
+      try {
+        if (planEdit(original, legacyArgs).updated === original) return { ok: true, path: objectivePath(root), changed: false };
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith('invalid_arguments:')) throw error;
+      }
+      throw migrate;
+    }
+    const doc: ObjectiveDocV1 = source.kind === 'typed' ? source.doc : { version: 1, last_request_no: 0, objectives: [], requests: [] };
+    const at = new Date().toISOString();
+    const requestEdit = args.op === 'request' || args.op === 'resolve';
+    if (args.op === 'request' && source.kind === 'absent') doc.last_request_no = await bootstrapRequestNo(root, home, source.states, []);
+    const { changed, receipt } = requestEdit ? editRequest(doc, args, at, by) : editDeclaration(doc, args, at);
+    if (!changed) return { ok: true, path, changed };
+    if (!requestEdit && source.kind === 'absent') doc.last_request_no = await bootstrapRequestNo(root, home, source.states, []);
+    const bytes = encodeObjectiveDoc(doc);
+    const save = prepareObjectiveJsonWrite(root, home, bytes, source.kind === 'typed' ? source.mode : undefined);
+    if (receipt) saveWithReceipt(home, { ...receipt, project: root, at }, save);
+    else save();
+    return { ok: true, path, changed, ...(receipt && { change: receipt.change }),
+      ...(receipt && 'request' in receipt && { request: receipt.request }) };
+  }));
 }

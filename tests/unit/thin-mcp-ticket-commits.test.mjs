@@ -75,6 +75,8 @@ for (const ownerTry of [false, true]) test(`landing a JSON ticket folds landing 
   fs.writeFileSync(join(f.main, 'owner-staged'), 'staged owner work\n');
   f.git(f.main, 'add', 'owner-staged');
   setJobTicket(f, 'sample/01');
+  const objective = await f.call('hud_objective', { op: 'set', cwd: f.worktree, id: 'sample', title: 'Land the sample', state: 'active' });
+  assert.equal(objective.path, join(f.main, '.hud/objectives.json'));
 
   const { flow } = await f.call('hud_land', { job });
   await until(() => ['completed', 'failed'].includes(f.flowState(flow).state), t.signal);
@@ -84,7 +86,10 @@ for (const ownerTry of [false, true]) test(`landing a JSON ticket folds landing 
   assert.equal(f.git(f.remote, 'rev-parse', 'base'), done.landed_sha);
   assert.equal(f.git(f.remote, 'rev-list', '--count', `${baseBeforeLand}..base`), '1', 'one landed commit only, no separate tickets commit');
   assert.equal(f.git(f.remote, 'log', '-1', '--format=%s', 'base'), 'single json slice');
-  assert.deepEqual(f.git(f.remote, 'diff', '--name-only', baseBeforeLand, 'base').split('\n').sort(), ['.hud/tickets/sample.json', 'tracked']);
+  assert.deepEqual(f.git(f.remote, 'diff', '--name-only', baseBeforeLand, 'base').split('\n').sort(),
+    ['.hud/objectives.json', '.hud/tickets/sample.json', 'tracked']);
+  assert.equal(JSON.parse(f.git(f.remote, 'show', 'base:.hud/objectives.json')).objectives[0].id, 'sample');
+  assert.deepEqual(readTicketWrites(f.home, f.main), {});
   assert.equal(f.git(f.main, 'diff', '--cached', '--name-only'), 'owner-staged');
   assert.equal(f.git(f.main, 'status', '--porcelain', '--', '.hud/tickets/sample.json'), '');
 

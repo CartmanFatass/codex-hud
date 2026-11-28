@@ -314,8 +314,10 @@ export function ticketWritesPath(home: string, mainRoot: string) {
 }
 const hash = (text: string | Buffer) => createHash('sha256').update(text).digest('hex');
 export const OBJECTIVE_WRITE_KEY = '@objectives';
-export const isTicketWriteKey = (key: string) => key === OBJECTIVE_WRITE_KEY || TICKET_FEATURE.test(key);
-export const ticketWriteRelPath = (key: string) => key === OBJECTIVE_WRITE_KEY ? '.hud/objectives.md' : `.hud/tickets/${key}.json`;
+export const OBJECTIVE_JSON_WRITE_KEY = '@objectives-json';
+export const isTicketWriteKey = (key: string) => key === OBJECTIVE_WRITE_KEY || key === OBJECTIVE_JSON_WRITE_KEY || TICKET_FEATURE.test(key);
+export const ticketWriteRelPath = (key: string) => key === OBJECTIVE_WRITE_KEY ? '.hud/objectives.md'
+  : key === OBJECTIVE_JSON_WRITE_KEY ? '.hud/objectives.json' : `.hud/tickets/${key}.json`;
 
 export function readTicketWrites(home: string, mainRoot: string): Record<string, string> {
   const path = ticketWritesPath(home, mainRoot);
@@ -357,23 +359,36 @@ export function pruneTicketWrites(home: string, mainRoot: string, matched: Reado
 export const withTicketStoreLock = <T>(mainRoot: string, fn: () => T | Promise<T>) =>
   withAbstractLock('tickets', mainRoot, fn, { timeoutMs: 10_000 });
 
-function isCleanInGitSync(mainRoot: string, rel: string): boolean {
+function pathGit(mainRoot: string) {
   const opts = { cwd: mainRoot, env: safeGitEnv(process.env), encoding: 'utf8' as const, timeout: 5000 };
   const cfg = spawnSync('git', [...SAFE_GIT_ARGS, ...FILTER_CONFIG_ARGS], opts);
   let filters: string[];
   if (cfg.status === 0) {
     try { filters = filterOverrides(cfg.stdout ?? ''); }
-    catch { return false; }
+    catch { return; }
   } else if (cfg.status === 1) {
     filters = [];
   } else {
-    return false;
+    return;
   }
-  const st = spawnSync('git', [...SAFE_GIT_ARGS, ...filters, 'status', '--porcelain=v1', '-z', '--ignored', '--untracked-files=all', '--', rel], opts);
-  if (st.status !== 0 || st.stdout) return false;
-  const ls = spawnSync('git', [...SAFE_GIT_ARGS, 'ls-files', '-v', '-z', '--', rel], opts);
-  if (ls.status !== 0) return false;
-  return !(ls.stdout ?? '').split('\0').some(row => /^[a-zS] /.test(row));
+  return (args: string[]) => spawnSync('git', [...SAFE_GIT_ARGS, ...filters, ...args], opts);
+}
+
+function gitPathStatus(mainRoot: string, rel: string, checkIgnored = false): string | undefined {
+  const git = pathGit(mainRoot);
+  if (!git) return;
+  const st = git(['status', '--porcelain=v1', '-z', '--ignored', '--untracked-files=all', '--', rel]);
+  if (st.status !== 0) return;
+  const ls = git(['ls-files', '-v', '-z', '--', rel]);
+  if (ls.status !== 0 || (ls.stdout ?? '').split('\0').some(row => /^[a-zS] /.test(row))) return;
+  if (checkIgnored && !st.stdout && !ls.stdout && git(['check-ignore', '--quiet', '--', rel]).status !== 1) return;
+  return st.stdout?.slice(0, 2);
+}
+
+function assertObjectiveWritable(mainRoot: string, rel: string, digest: string | undefined) {
+  const status = gitPathStatus(mainRoot, rel, true);
+  if (status === '' || ((status === ' M' || status === '??') && digest && ticketWriteSha(mainRoot, rel) === digest)) return;
+  throw new Error(`Cannot edit ${rel}: unowned, staged, deleted, hidden or ignored by Git; commit or revert it and retry`);
 }
 
 export function ticketWriteSha(realMain: string, rel: string): string | undefined {
@@ -389,15 +404,15 @@ function isSweepEligibleBeforeWrite(mainRoot: string, rel: string, recordedSha: 
   const path = join(mainRoot, rel);
   if (!fs.lstatSync(path, { throwIfNoEntry: false })) return true;
   const sha = ticketWriteSha(fs.realpathSync(mainRoot), rel);
-  return sha !== undefined && (sha === recordedSha || isCleanInGitSync(mainRoot, rel));
+  return sha !== undefined && (sha === recordedSha || gitPathStatus(mainRoot, rel) === '');
 }
 
 export interface TicketWrite { key: string; bytes: string; mode?: number; mirror?: boolean; }
 
-/** Low-level publication for the archive planner only. Caller holds the tickets lock. */
+/** Prepare an atomic publication and its sweep record. Caller holds the tickets lock. */
 export function prepareTicketWrites(mainRoot: string, home: string, files: readonly TicketWrite[]) {
   directory(join(mainRoot, '.hud'));
-  directory(ticketDir(mainRoot));
+  if (files.some(({ key }) => TICKET_FEATURE.test(key))) directory(ticketDir(mainRoot));
   if (!files.length) return () => {};
   const paths = files.map(file => ({ ...file, rel: ticketWriteRelPath(file.key) }));
   // Generated GitHub mirrors are never part of the local commit sweep.
@@ -407,7 +422,9 @@ export function prepareTicketWrites(mainRoot: string, home: string, files: reado
   };
   const writes = readTicketWrites(home, mainRoot);
   for (const { key, rel, bytes } of local) {
-    if (isSweepEligibleBeforeWrite(mainRoot, rel, Object.hasOwn(writes, key) ? writes[key] : undefined)) {
+    const digest = Object.hasOwn(writes, key) ? writes[key] : undefined;
+    if (key === OBJECTIVE_JSON_WRITE_KEY) assertObjectiveWritable(mainRoot, rel, digest);
+    if (key === OBJECTIVE_JSON_WRITE_KEY || isSweepEligibleBeforeWrite(mainRoot, rel, digest)) {
       delete writes[key];
       writes[key] = hash(bytes);
     } else delete writes[key];
@@ -422,6 +439,9 @@ export function prepareTicketWrites(mainRoot: string, home: string, files: reado
     });
   };
 }
+
+export const prepareObjectiveJsonWrite = (root: string, home: string, bytes: string, mode?: number) =>
+  prepareTicketWrites(root, home, [{ key: OBJECTIVE_JSON_WRITE_KEY, bytes, mode }]);
 
 export function legacyTicketPaths(root: string, feature: string) {
   if (!TICKET_FEATURE.test(feature)) return [];

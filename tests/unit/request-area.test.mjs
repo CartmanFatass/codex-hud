@@ -1,4 +1,4 @@
-/** Scoped pinned owner-request area: tab scoping, 24-cell inline/2-row layout, ordering, folding, Up navigation, ?N badges, and hud_objective round-trip. */
+/** Scoped pinned owner-request area: tab scoping, 24-cell inline/2-row layout, ordering, folding, Up navigation and ?N badges. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import { ProjectCollector } from '../../dist/collectors/project-board.js';
 import { HomePortfolioCollector } from '../../dist/collectors/home-portfolio.js';
 import { overviewOf } from '../../dist/collectors/project-visits.js';
-import { editObjectives } from '../../dist/mcp/local-objectives.js';
 import { projectList } from '../../dist/roles/projects.js';
 import { handleMonitorInput, initialMonitorState, renderMonitor } from '../../dist/render/monitor.js';
 import { HOME_REQUEST_MORE, PROJECT_REQUEST_MORE, requestAreaRows } from '../../dist/render/request-area.js';
@@ -123,7 +122,7 @@ test('request row shape: inline when >= 24 cells remain, second row cut to one r
   }
 });
 
-test('per-tab scoping, ?N badges, empty zero-row behavior, and hud_objective request/resolve round-trip', async (t) => {
+test('per-tab scoping and ?N badges as legacy waiting requests appear and clear', async (t) => {
   const dir = fs.mkdtempSync(join(tmpdir(), 'hud-req-scope-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const hud = join(dir, 'hud');
@@ -176,12 +175,9 @@ test('per-tab scoping, ?N badges, empty zero-row behavior, and hud_objective req
     assert.doesNotMatch(plain(home).join('\n'), /^(?:Waiting|等你处理) ─/m);
   }
 
-  // 2. Add a synthetic request to tide-lab via hud_objective op: "request".
-  const opened = await editObjectives(tide, hud, {
-    op: 'request', objective: 'offline-sync', waits: true, text: 'Prefer server copy on reconnect conflict?',
-  });
-  assert.equal(opened.ok, true);
-  assert.equal(opened.request, 'r1');
+  // 2. Surface a synthetic legacy request from STATE (typed requests have separate collector coverage).
+  const stateFile = join(tide, 'STATE.md');
+  put(stateFile, '## Waiting for the owner\n- [r1] Prefer server copy on reconnect conflict? (objective offline-sync) (work waits)\n');
 
   const withReq = await collectAll();
   const emptyExec = { root: tide, jobs: [], sessions: [], complete: true, screens: new Map() };
@@ -244,9 +240,8 @@ test('per-tab scoping, ?N badges, empty zero-row behavior, and hud_objective req
     }
   }
 
-  // 3. Resolve the request via hud_objective op: "resolve" -> every request row, strip `?` and `?N` badge disappear.
-  const resolved = await editObjectives(tide, hud, { op: 'resolve', request: 'r1' });
-  assert.equal(resolved.ok, true);
+  // 3. Clear the legacy row -> every request row, strip `?` and `?N` badge disappear.
+  fs.unlinkSync(stateFile);
   const after = await collectAll();
   for (const state of [initialMonitorState(), onPage(undefined, { selectedProject: tide })]) {
     const frame = drawWith({

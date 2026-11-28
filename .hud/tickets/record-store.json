@@ -5,7 +5,7 @@
     {
       "number": 1,
       "title": "Objective document v1: codec, readers and hud_objective writes on a typed project",
-      "status": "ready-for-agent",
+      "status": "done",
       "owner_try": false,
       "live_try": "In a temporary HUD home with a synthetic registered project that has no legacy files: `hud_objective` project, set (twice identical, then with `confirm: [\"next\"]`), request with `waits_on`, resolve. Read `.hud/objectives.json` after each call and run `hud tickets commit`; the file matches the schema, the identical set changes nothing, and the commit contains only that file.",
       "approved_removals": [],
@@ -16,42 +16,49 @@
         {
           "id": 1,
           "text": "A typed synthetic project round-trips every `hud_objective` operation through `.hud/objectives.json` with the schema, key order and 64 KiB bound of the design; an identical `set` writes nothing",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "`written_at` changes only when that field's text changes or is named in `confirm`; a request, a link edit or another field's edit leaves it alone",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Request IDs continue from the highest ID in receipts, legacy STATE and the document, and are never reused after resolve",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "Invalid, oversize, symlinked or future-version JSON is reported as invalid, is never overwritten and never falls back to legacy data",
-          "done": false
+          "done": true
         },
         {
           "id": 5,
           "text": "A hand-edited or staged Objective file is refused with the remedy; a HUD-written one is committed by `hud tickets commit` and by a land's sweep, and nothing else is swept",
-          "done": false
+          "done": true
         },
         {
           "id": 6,
           "text": "A legacy project still reads as before, and writes that would change its legacy records return the `migrate first` error without touching any file",
-          "done": false
+          "done": true
         },
         {
           "id": 7,
           "text": "Receipts keep their v1 shape and priority; the reference and tool help describe `waits_on` and `confirm`",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-28T23:17:36.567Z",
+        "job": "j41735d3b24f74ae5",
+        "flow": "f41735d3b24f74ae5",
+        "replay_base": "0ca71443a7627393057fa5d3753a4b2a58c116f7",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T21:37:55.309Z",
-      "updated_at": "2026-11-28T21:37:55.309Z"
+      "updated_at": "2026-11-28T23:17:36.567Z"
     },
     {
       "number": 2,
