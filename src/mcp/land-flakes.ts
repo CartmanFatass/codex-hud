@@ -33,7 +33,7 @@ import { startLand, validLandConfig } from './land.js';
 import { ticketBlockersByKey } from './local-tickets.js';
 import { jobFiles } from './paths.js';
 import { piReportSettlement } from './pi-read-settlement.js';
-import { extractAssumedLines, extractReportNotes, firstFrameGap } from './report-notes.js';
+import { flakeReportBlock, readFlakeReport } from './flake-report.js';
 import { ensureJobWatcher } from './watch-pid.js';
 
 export { parseFlakeCases, type FlakeCase } from '../tickets/flake-cases.js';
@@ -726,7 +726,6 @@ export async function retryPendingFlakeCollections(
 }
 
 const CLEAN_SETTLED_STATES = new Set(['idle_grace', 'done', 'closed']);
-const MAX_FLAKE_REPORT_BYTES = 1024 * 1024;
 
 function declaredFlakeReport(dir: string, job: Job, status: Partial<JobStatus>): string | null {
   if (status.output_written !== true) return null;
@@ -837,13 +836,8 @@ export async function settleAutoLandFlakeJob(
     if (job.auto_land_blocked?.sig === sig) return { action: 'noop' as const };
 
     let reportText: string;
-    try {
-      const report = readFileBounded(join(dir, jobFiles.report), MAX_FLAKE_REPORT_BYTES);
-      if (report.truncated) return persistBlock('report is too large to verify', sig);
-      reportText = report.bytes.toString('utf8');
-    } catch {
-      return persistBlock('report could not be read', sig);
-    }
+    try { reportText = readFlakeReport(dir); }
+    catch (e) { return persistBlock((e as Error).message, sig); }
 
     if (readReportMeta(dir, sig)?.skip_checks_reason) {
       return persistBlock('worker checks were skipped', sig);
@@ -862,16 +856,8 @@ export async function settleAutoLandFlakeJob(
       }
     }
 
-    const frameGap = firstFrameGap(reportText);
-    if (frameGap) return persistBlock(frameGap, sig);
-    const { blockers } = extractReportNotes(reportText);
-    if (blockers.length) {
-      return persistBlock(`Blockers: ${blockers[0]}`, sig);
-    }
-    const { scopeAssumptions } = extractAssumedLines(reportText);
-    if (scopeAssumptions.length) {
-      return persistBlock(`scope assumption in report: ${scopeAssumptions[0]}`, sig);
-    }
+    const block = flakeReportBlock(reportText);
+    if (block) return persistBlock(block, sig);
 
     const wt = job.worktree;
     let config;

@@ -490,7 +490,7 @@
     {
       "number": 13,
       "title": "Promoted-flake auto-land re-checks the gate-repair report for a frame gap before publishing",
-      "status": "ready-for-agent",
+      "status": "done",
       "owner_try": false,
       "live_try": "none",
       "approved_removals": [],
@@ -503,27 +503,34 @@
         {
           "id": 1,
           "text": "An auto_land flow whose first report is clean and whose gate-repair report carries a `Frame gap:` line stops before publication. The test asserts that main's branch ref does not move and that the flow's error/reason names the frame gap.",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "The initial flake check and the post-repair check call one shared declaration-check helper. A repair report with `Blockers:` or a `scope` Assumed line is stopped the same way.",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Unbound manual lands and approval-bound queue lands behave as before (existing tests pass unchanged).",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "docs/reference.md describes the post-repair check for promoted-flake auto-lands.",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-28T23:10:49.019Z",
+        "job": "jb764f4533442d76f",
+        "flow": "fb764f4533442d76f",
+        "replay_base": "04e101c9daf71d8390f1a8837d8dcb9ae67a6437",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T22:54:15.290Z",
-      "updated_at": "2026-11-28T22:54:15.290Z"
+      "updated_at": "2026-11-28T23:10:49.019Z"
     }
   ]
 }

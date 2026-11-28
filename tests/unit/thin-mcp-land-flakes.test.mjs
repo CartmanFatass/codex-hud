@@ -2047,6 +2047,36 @@ test('promoted flake auto-land notifies main on land failure', { timeout: 35_000
     `expected land failure notice to main, got: ${JSON.stringify(mainNotices)}`);
 });
 
+test('promoted flake auto-land stops before retrying the gate when a repair report needs main', { timeout: 45_000 }, async t => {
+  const f = await checkout(t, ['grep fixed tracked'], { after: [] });
+  const cases = [
+    ['Frame gap: C1 row 2 still wraps.', 'Frame gap: C1 row 2 still wraps.'],
+    ['Blockers: choose a timeout bound', 'Blockers: choose a timeout bound'],
+    ['Assumed: scope: also changed polling', 'scope assumption in report: scope: also changed polling'],
+  ];
+  for (const [i, [declaration, reason]] of cases.entries()) {
+    const seeded = seedAutoFlakeJob(f, { id: `j0000000000000a7${i}`, ticket: `test-flakes/0${i + 1}` });
+    settleDispatchedFlakeJob(f, seeded.id, 'Fixed flake.\nBlockers: none\n', { state: 'closed' });
+    await f.call('hud_read', { job: seeded.id }); // Wake the watcher in the fixture environment.
+    const flow = `f${seeded.id.slice(1)}`;
+    await until(() => fs.existsSync(join(f.home, 'flows', `${flow}.json`)), t.signal);
+    const id = await repair(f, flow, 0, t.signal);
+    assert.notEqual(id, seeded.id, 'read the replacement worker’s report, not the original');
+    fs.appendFileSync(join(seeded.wtRoot, 'tracked'), 'fixed\n');
+    f.git(seeded.wtRoot, 'commit', '-qam', 'repair gate');
+    settle(f, id, `Fixed gate.\n${declaration}\n`);
+
+    await until(() => ['completed', 'failed'].includes(f.flowState(flow).state), t.signal);
+    const done = f.flowState(flow);
+    assert.equal(done.auto_land, true);
+    assert.equal(done.state, 'failed');
+    assert.equal(done.error, reason);
+    assert.equal(done.repairs[0].outcome, reason);
+    assert.equal(done.timings.filter(timing => timing.step.startsWith('gate[')).length, 2, 'only the initial gate and its immediate rerun');
+    assert.equal(f.git(f.main, 'rev-parse', 'refs/heads/base'), f.base_head);
+  }
+});
+
 test('flake report with a Blockers line, scope assumption or frame gap does not land and notifies main', { timeout: 35_000 }, async t => {
   const f = await checkout(t, ['true'], { after: [] });
   setFlakesConfig(f, { feature: 'test-flakes' });

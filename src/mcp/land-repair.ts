@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Job, JobStatus } from './job-contracts.js';
 import { jobFiles } from './paths.js';
+import { flakeReportBlock, readFlakeReport } from './flake-report.js';
 import { readJsonFile } from '../utils/atomic-fs.js';
 import { jobRow, settledJobReport } from '../collectors/thin-jobs.js';
 import { cachedReportSignature } from '../roles/report-meta.js';
@@ -104,6 +105,10 @@ export async function repairLand(home: string, f: LandFlow, checkCancel: () => v
       const nextStep = progress ? `${step}: waiting for main (${progress})` : step;
       if (f.step !== nextStep) { setLandStep(f, nextStep); writeLand(home, f); }
       await delay(250);
+    }
+    if (f.auto_land) {
+      const block = flakeReportBlock(readFlakeReport(dir(id)));
+      if (block) throw Error(block);
     }
     attempt.outcome = 'settled; retrying gate';
     attempt.changed_at = new Date().toISOString();

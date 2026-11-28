@@ -103,7 +103,7 @@
     {
       "number": 3,
       "title": "Hold main-checkout only while publishing; keep lands serial with a separate land-queue lock",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "frontier-imp",
       "main_review": true,
       "owner_try": false,
@@ -119,37 +119,44 @@
         {
           "id": 1,
           "text": "While a land runs its gate, another process acquires and releases `main-checkout` for the same project within 5 s (test with a slow synthetic gate)",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Two lands for one project still never gate or publish at the same time, and the second shows the existing waiting step naming the first",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "A base move during the gate by a metadata-only or neutral commit publishes after replay without a second gate; a code commit re-gates; both leave the main checkout at the expected tip",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "A helper killed during the gate and one killed during publish each leave locks that the next land recovers from, with the existing fail-closed behaviour when the custodian cannot confirm its command group stopped",
-          "done": false
+          "done": true
         },
         {
           "id": 5,
           "text": "Train landing, land repair (release and re-queue) and cancellation tests pass unchanged in meaning; every test whose lock assertion changed is listed in the report",
-          "done": false
+          "done": true
         },
         {
           "id": 6,
           "text": "The report carries the step-by-lock table, and docs/reference.md and ARCHITECTURE describe the two locks and their order",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-28T23:10:49.019Z",
+        "job": "jfa9acfda7719f38a",
+        "flow": "ffa9acfda7719f38a",
+        "replay_base": "04e101c9daf71d8390f1a8837d8dcb9ae67a6437",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T21:22:46.461Z",
-      "updated_at": "2026-11-28T21:22:46.461Z"
+      "updated_at": "2026-11-28T23:10:49.019Z"
     }
   ]
 }
