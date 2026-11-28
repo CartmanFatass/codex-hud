@@ -588,15 +588,33 @@ test('ready mixes JSON and legacy; hud_create renders a ticket-only brief and ig
   }
 });
 
-test('hud_create tells a sampled-ticket worker that the frame wins', async t => {
+test('hud_create includes the frame rule once in rendered and caller-supplied sampled-ticket briefs', async t => {
   const f = await fixture(t);
-  const draft = { title: 'Match the preview', what: 'Build frame C1 from `docs/design/x/preview.mjs`.',
+  const run = [fallbackPlaces[1]];
+  fallbackRole(f, 'general', run, [{ name: 'sample', run }, { name: 'custom', run }]);
+  const draft = { title: 'Match the preview', preset: 'sample', what: 'Build frame C1 from\n`docs/design/x/preview.mjs`.',
     acceptance: ['Golden test against C1.'], blocked_by: [] };
-  await f.call('hud_tickets', { op: 'add', feature: 'sample', tickets: [draft] });
-  const job = await f.call('hud_create', { role: 'general', ticket: 'sample/01' });
-  const brief = fs.readFileSync(join(job.task_dir, 'brief.md'), 'utf8');
-  assert.equal(brief.split('\n').filter(line => line.includes('the frame wins')).length, 1);
-  assert.match(brief, /^The named frames are the acceptance standard\..*the frame wins\..*`Frame gap:` line/m);
+  await f.call('hud_tickets', { op: 'add', feature: 'sample', tickets: [draft, { ...draft, what: 'Update the docs.' }] });
+  const briefFor = async (ticket, args = {}) => {
+    const job = await f.call('hud_create', { role: 'general', ticket, ...args });
+    assert.equal(JSON.parse(fs.readFileSync(join(job.task_dir, 'job.json'))).preset, args.preset ?? draft.preset);
+    return fs.readFileSync(join(job.task_dir, 'brief.md'), 'utf8');
+  };
+  const rendered = await briefFor('sample/01');
+  const rules = rendered.split('\n').filter(line => line.includes('the frame wins'));
+  assert.equal(rules.length, 1);
+  assert.match(rules[0], /^The named frames are the acceptance standard\..*the frame wins\..*`Frame gap:` line/);
+  const task = 'Update the preview header.\nKeep its title.\n';
+  fs.writeFileSync(join(f.root, 'custom.md'), task);
+  for (const args of [{ task }, { brief_file: 'custom.md', preset: 'custom', request_key: 'from-file' },
+    { task: `${task}\n\n${rules[0]}`, request_key: 'already-included' }]) {
+    const brief = await briefFor('sample/01', args);
+    assert.ok(brief.startsWith(`${task}\n\n${rules[0]}\n`));
+    assert.equal(brief.split(rules[0]).length - 1, 1);
+  }
+  const plain = await briefFor('sample/02', { task });
+  assert.ok(plain.startsWith(`${task}\n`));
+  assert.doesNotMatch(plain, /the frame wins|`Frame gap:`/);
 });
 
 test('hud_create renders a cross-repo ticket from the caller tracker, not the target with the same ref', async t => {

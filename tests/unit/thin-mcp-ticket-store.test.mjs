@@ -9,7 +9,7 @@ import { collectGateFlakes } from '../../dist/mcp/land-flakes.js';
 import { recordUnattendedAcceptance, ticketReadiness } from '../../dist/mcp/local-tickets.js';
 import { JobIndexCache } from '../../dist/roles/job-index-cache.js';
 import { takeLease } from '../../dist/roles/lease.js';
-import { compactHomePath, expandHomePath, normalizeHomePaths, parseMarkdownRepairRefs, readTicketWrites, serializeTicketFeature, ticketWritesPath, validateTicketFeature } from '../../dist/tickets/store.js';
+import { compactHomePath, expandHomePath, normalizeHomePaths, parseMarkdownRepairRefs, readTicketWrites, sampledFrames, serializeTicketFeature, ticketWritesPath, validateTicketFeature } from '../../dist/tickets/store.js';
 import { checkout, job } from '../helpers/thin-mcp-land.mjs';
 import { until } from '../helpers/thin-mcp-harness.mjs';
 import { goodTicket, setupWorkflowProject } from '../helpers/workflow-ticket-project.mjs';
@@ -91,10 +91,17 @@ test('ticket add, update, get and mixed ready work from a linked checkout with t
   assert.deepEqual(readTicketWrites(f.home, f.main), { sample: sha256(bytes) }, 'no-op edit does not claim a hand edit');
 });
 
+test('frame references survive soft wraps but not sentence ends or blank lines', () => {
+  const path = 'docs/design/x/preview.mjs';
+  const frames = separator => sampledFrames(`Reproduce C1 from${separator}\`${path}\`.`);
+  for (const separator of [' ', '\n', '\r\n']) assert.deepEqual(frames(separator), [{ paths: [path], ids: ['C1'] }]);
+  for (const separator of ['. ', '!\n', '? ', '\n\n', '\r\n \t\r\n', '\r\r']) assert.deepEqual(frames(separator), []);
+});
+
 test('ticket add and update require a golden acceptance item for named design frames', async t => {
   const f = await checkout(t, ['true']);
   const path = 'docs/design/x/preview.mjs';
-  const ticket = { ...draft('Match the preview'), what: `Build ${path} frame C1.` };
+  const ticket = { ...draft('Match the preview'), what: `Reproduce frame C1 from \`${path}\`.` };
   const add = tickets => ({ op: 'add', feature: 'sample', tickets });
   const refuse = async (args, reason) => {
     const { result } = await f.rpc('tools/call', { name: 'hud_tickets', arguments: args });
@@ -102,7 +109,7 @@ test('ticket add and update require a golden acceptance item for named design fr
     assert.match(JSON.parse(result.content[0].text).error, reason);
   };
   const error = /Golden-sample rule:.*docs\/design\/x\/preview\.mjs \(C1\)/;
-  await refuse(add([ticket]), error);
+  await refuse(add([{ ...ticket, what: `Reproduce frame C1 from\n\`${path}\`.` }]), error);
   assert.equal(fs.existsSync(join(f.main, '.hud/tickets/sample.json')), false);
   await refuse(add([{ ...ticket, acceptance: [`Golden test against ${path} frame C2.`] }]), error);
   const { tickets: [first, second] } = await f.call('hud_tickets', add([

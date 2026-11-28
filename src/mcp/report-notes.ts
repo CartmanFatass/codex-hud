@@ -258,9 +258,14 @@ export function extractReportNotes(reportText: string): { blockers: string[]; tr
   return { blockers, tries };
 }
 
+export function* frameGapDetails(reportText: string) {
+  for (const [, detail] of reportText.matchAll(/^[ \t]*(?:[-*][ \t]+|#{1,6}[ \t]+)?(?:\*\*)?Frame gap(?:\*\*)?:(?:\*\*)?([^\r\n]*)/gim)) {
+    yield detail.trim();
+  }
+}
+
 export function firstFrameGap(reportText: string): string | undefined {
-  const match = /^[ \t]*(?:[-*][ \t]+|#{1,6}[ \t]+)?(?:\*\*)?Frame gap(?:\*\*)?:(?:\*\*)?([^\r\n]*)/im.exec(reportText);
-  if (match) return `Frame gap: ${cleanInlineNote(match[1]).slice(0, 400)}`.trimEnd();
+  for (const gap of frameGapDetails(reportText)) return `Frame gap: ${cleanInlineNote(gap).slice(0, 400)}`.trimEnd();
 }
 
 export function extractAssumedLines(reportText: string): { lines: string[]; scopeAssumptions: string[] } {

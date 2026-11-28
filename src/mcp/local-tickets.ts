@@ -108,8 +108,10 @@ export function registeredTicketRepo(home: string, repo: string): string | undef
 
 export const unregisteredRepoReason = (repo: string) => `repo ${JSON.stringify(expandHomePath(repo))} is not a registered project root`;
 
+const frameRule = 'The named frames are the acceptance standard. Where the ticket’s words and a frame differ, the frame wins. Any difference you cannot close goes on a `Frame gap:` line in your report.';
+
 export function ticketBrief(cwd: string, ticket: unknown, legacy: boolean, target?: { home: string; root: string }):
-  { task: string; preset?: string } | null | undefined {
+  { task: string; preset?: string; frameRule?: string } | null | undefined {
   const matches = (repo?: string) => !target || (repo && registeredTicketRepo(target.home, repo) === target.root);
   const { mainRoot, checkout } = localProjectRoots(cwd);
   const stored = storedTicket(mainRoot, ticket);
@@ -117,11 +119,7 @@ export function ticketBrief(cwd: string, ticket: unknown, legacy: boolean, targe
     const { record, doc } = stored;
     if (!record) return null;
     if (!matches(record.repo)) return;
-    const brief = renderTicketBrief(record, doc);
-    const task = sampledFrames(record.what).length
-      ? `${brief.trimEnd()}\n\nThe named frames are the acceptance standard. Where the ticket’s words and a frame differ, the frame wins. Any difference you cannot close goes on a \`Frame gap:\` line in your report.\n`
-      : brief;
-    return { task, preset: record.preset };
+    return { task: renderTicketBrief(record, doc), preset: record.preset, frameRule: sampledFrames(record.what).length ? frameRule : undefined };
   }
   if (!legacy) return;
   const path = namedTicketPath(checkout, ticket) ?? (checkout !== mainRoot ? namedTicketPath(mainRoot, ticket) : undefined);

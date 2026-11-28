@@ -14,7 +14,7 @@ import { landReportJob, readLand } from './land-state.js';
 import { directory, findJob, hudHome, readCachedStatus, save } from './store/job-store.js';
 import { recordDecision, type RunTodoItem, type TicketQueue, type TicketQueueItem } from './ticket-queue-state.js';
 import type { OwnerApproval } from '../unattended/state.js';
-import { declaresNone, extractAssumedLines, extractReportNotes } from './report-notes.js';
+import { declaresNone, extractAssumedLines, extractReportNotes, frameGapDetails } from './report-notes.js';
 
 export { extractAssumedLines, extractReportNotes, recordDecision };
 
@@ -200,8 +200,7 @@ function readFrameGapExcerpts(report: string, limit: number): string[] {
   try {
     const { bytes } = readFileBounded(report, 1024 * 1024);
     const gaps: string[] = [];
-    for (const [, detail] of bytes.toString('utf8').matchAll(/^[ \t]*(?:[-*][ \t]+|#{1,6}[ \t]+)?(?:\*\*)?Frame gap(?:\*\*)?:(?:\*\*)?([^\r\n]*)/gim)) {
-      const gap = detail.trim();
+    for (const gap of frameGapDetails(bytes.toString('utf8'))) {
       if (!gap || declaresNone(gap)) continue;
       gaps.push(gap.slice(0, 400));
       if (gaps.length === limit) break;

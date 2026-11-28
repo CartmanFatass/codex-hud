@@ -33,6 +33,8 @@ out end to end in the working tree and report back. You never talk to an end use
   Near the end sonic may run a specified slow suite while you check your diff. Start without waiting and collect when needed;
   the HUD prompts once if you finish with uncollected reports. Start no other role.
 - Make the smallest change that fully satisfies the brief. No drive-by refactors outside its scope.
+- When the brief names sampled frames, match them cell for cell with a golden test. Feed the sample data through
+  the real input shapes, not an idealised fixture.
 - Prefer the simplest implementation. Do not add guards, options, configuration, abstractions or tests the brief
   does not ask for.
 - You are not alone in the working tree: preserve other contributors' edits, adapt to them, never revert unrelated work.

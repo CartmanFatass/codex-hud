@@ -288,26 +288,34 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
   if (ticketRoot && !registeredTicketRepo(hudHome, cwd)) {
     return { ok: false, code: 'invalid_arguments', error: unregisteredRepoReason(cwd) };
   }
-  const wantsTicketBrief = args.task === undefined && (args.brief_file === undefined || ticketPath);
-  const wantsTicketPreset = !source && !repair && args.preset === undefined && args.on === undefined;
-  if (args.ticket !== undefined && (wantsTicketBrief || wantsTicketPreset)) {
+  const ticketSource = repair?.source ?? source;
+  if (ticketSource?.ticket_root && args.ticket === ticketSource.ticket && sharedRoot(cwd) === ticketSource.project_root) {
+    ticketRoot ??= ticketSource.ticket_root;
+  }
+  let linked: ReturnType<typeof ticketBrief>;
+  if (args.ticket !== undefined) {
+    const wantsTicketBrief = args.task === undefined && (args.brief_file === undefined || ticketPath);
+    const wantsTicketPreset = !source && !repair && args.preset === undefined && args.on === undefined;
     const target = { home: hudHome, root: sharedRoot(cwd) };
     const callerRoot = callerCwd && sharedRoot(callerCwd);
-    let brief: ReturnType<typeof ticketBrief>;
-    if (ticketRoot) {
-      brief = ticketBrief(ticketRoot, args.ticket, wantsTicketBrief, target);
-    } else {
-      if (callerRoot && callerRoot !== target.root && registeredTicketRepo(hudHome, callerRoot) && registeredTicketRepo(hudHome, target.root)) {
-        brief = ticketBrief(callerRoot, args.ticket, wantsTicketBrief, target);
-        if (brief) ticketRoot = callerRoot;
+    try {
+      if (ticketRoot) {
+        linked = ticketBrief(ticketRoot, args.ticket, wantsTicketBrief, target);
+      } else {
+        if (callerRoot && callerRoot !== target.root && registeredTicketRepo(hudHome, callerRoot) && registeredTicketRepo(hudHome, target.root)) {
+          linked = ticketBrief(callerRoot, args.ticket, true, target);
+          if (linked) ticketRoot = callerRoot;
+        }
+        linked ??= ticketBrief(cwd, args.ticket, wantsTicketBrief && args.brief_file === undefined);
       }
-      brief ||= ticketBrief(cwd, args.ticket, wantsTicketBrief && args.brief_file === undefined);
+    } catch (error) {
+      if (wantsTicketBrief || wantsTicketPreset) throw error;
     }
-    if (wantsTicketPreset && brief?.preset !== undefined) args = { ...args, preset: brief.preset };
-    if (wantsTicketBrief && brief) {
+    if (wantsTicketPreset && linked?.preset !== undefined) args = { ...args, preset: linked.preset };
+    if (wantsTicketBrief && linked) {
       const { brief_file: _unused, ...rest } = args;
-      args = { ...rest, task: brief.task.trim() };
-    } else if (wantsTicketBrief && (brief === null || args.brief_file === undefined)) {
+      args = { ...rest, task: linked.task.trim() };
+    } else if (wantsTicketBrief && (linked === null || args.brief_file === undefined)) {
       return { ok: false, code: 'invalid_arguments', error: `unknown ticket: ${String(args.ticket)}` };
     }
   }
@@ -317,9 +325,9 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
     const { brief_file: _unused, ...rest } = args;
     args = { ...rest, task: loaded.task };
   }
-  const ticketSource = repair?.source ?? source;
-  if (ticketSource?.ticket_root && args.ticket === ticketSource.ticket && sharedRoot(cwd) === ticketSource.project_root) {
-    ticketRoot ??= ticketSource.ticket_root;
+  if (linked?.frameRule) {
+    const task = required(args, 'task');
+    if (!task.split(/\r?\n/).includes(linked.frameRule)) args = { ...args, task: `${task}\n\n${linked.frameRule}` };
   }
   if (runNote && typeof args.task === 'string') {
     args = { ...args, task: `${args.task.trimEnd()}\n\n${runNote}\n` };

@@ -500,9 +500,9 @@ export function readTicketFeature(root: string, feature: string): TicketFeatureD
 const designPath = /(?<![\w.-])docs\/design\/[\w./-]*[\w/-]/g;
 const frameId = /\b[A-Z]\d+\b/g;
 
-/** A design path and a frame cue in the same sentence or line; no file or Markdown lookup. */
+/** A design path and a frame cue in the same sentence, across soft wraps but not blank lines. */
 export function sampledFrames(what: string) {
-  return what.split(/[.!?]\s+|[\r\n]+/).flatMap(clause => {
+  return what.replace(/\r\n?/g, '\n').split(/[.!?]\s+|\n[ \t]*\n/).flatMap(clause => {
     const paths = clause.match(designPath) ?? [];
     const prose = clause.replace(designPath, ' ');
     const ids = prose.match(frameId) ?? [];
