@@ -161,7 +161,7 @@
     {
       "number": 4,
       "title": "HUD Settings choose the folded sidebar form; Execution uses the sidebar's marks",
-      "status": "ready-for-agent",
+      "status": "wontfix",
       "role": "imp",
       "main_review": true,
       "owner_try": false,
@@ -190,9 +190,15 @@
           "done": false
         }
       ],
-      "comments": [],
+      "comments": [
+        {
+          "at": "2026-11-28T20:56:34.108Z",
+          "author": "main",
+          "text": "Parked by the owner 2026-11-28: satisfied with the current sidebar, not core experience; reopen if the work resumes."
+        }
+      ],
       "created_at": "2026-11-27T18:04:42.556Z",
-      "updated_at": "2026-11-27T21:19:45.372Z"
+      "updated_at": "2026-11-28T20:56:34.108Z"
     },
     {
       "number": 5,
@@ -250,7 +256,7 @@
     {
       "number": 6,
       "title": "HUD pages open in the center tab by default: /hud, prefix+d and the launcher",
-      "status": "ready-for-agent",
+      "status": "wontfix",
       "role": "imp",
       "main_review": true,
       "owner_try": true,
@@ -291,15 +297,20 @@
           "at": "2026-11-27T20:01:44.304Z",
           "author": "main",
           "text": "Per docs/delegation.md (sample is the acceptance standard): the center tab must reproduce frames C2 and C4 of docs/design/unified-left/tui/preview.mjs; add a golden test of the tab's page output against the C2 main area with the sample's fixture data. Waits for 07/08 so the sidebar matches first."
+        },
+        {
+          "at": "2026-11-28T20:56:34.147Z",
+          "author": "main",
+          "text": "Parked by the owner 2026-11-28: satisfied with the current sidebar, not core experience; reopen if the work resumes."
         }
       ],
       "created_at": "2026-11-27T18:04:42.556Z",
-      "updated_at": "2026-11-27T21:19:45.392Z"
+      "updated_at": "2026-11-28T20:56:34.147Z"
     },
     {
       "number": 7,
       "title": "fork: the sidebar matches frames C1/C3/C5 cell for cell (golden tests); run members are not listed twice",
-      "status": "ready-for-agent",
+      "status": "wontfix",
       "role": "imp",
       "repo": "~/projects/herdr-hud",
       "main_review": true,
@@ -338,10 +349,15 @@
           "at": "2026-11-27T21:19:45.412Z",
           "author": "main",
           "text": "bdd7789a landed and installed by the old auto-install step; live capture differs from C1 (two grouping paths), repaired by 10. From now on fork lands only build; main installs after a live capture matches the frames."
+        },
+        {
+          "at": "2026-11-28T20:56:34.178Z",
+          "author": "main",
+          "text": "Parked by the owner 2026-11-28: satisfied with the current sidebar (bdd7789a installed), not core experience; reopen if the work resumes."
         }
       ],
       "created_at": "2026-11-27T20:00:29.242Z",
-      "updated_at": "2026-11-27T21:19:45.412Z"
+      "updated_at": "2026-11-28T20:56:34.178Z"
     },
     {
       "number": 8,
@@ -451,7 +467,7 @@
     {
       "number": 10,
       "title": "fork: one agents tree per project from real inputs; delete the second grouping path",
-      "status": "ready-for-agent",
+      "status": "wontfix",
       "role": "imp",
       "repo": "~/projects/herdr-hud",
       "main_review": true,
@@ -485,9 +501,15 @@
           "done": false
         }
       ],
-      "comments": [],
+      "comments": [
+        {
+          "at": "2026-11-28T20:56:34.219Z",
+          "author": "main",
+          "text": "Parked by the owner 2026-11-28: satisfied with the current sidebar, not core experience; the second grouping path stays until the work resumes."
+        }
+      ],
       "created_at": "2026-11-27T21:16:24.361Z",
-      "updated_at": "2026-11-27T21:19:45.452Z"
+      "updated_at": "2026-11-28T20:56:34.219Z"
     }
   ]
 }

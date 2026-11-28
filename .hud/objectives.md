@@ -5,7 +5,7 @@
 **State:** done
 **Result:** M1–M3 accepted; the M3 Try passed (paused project and ticketless result found on Home, evidence opened, request resolved and cleared)
 **Evidence:** docs/spec.md, 9342cacd
-**Features:** pivot-m1, pivot-m2, pivot-m3, imp-daily-facts, cold-archive
+**Features:** pivot-m1, pivot-m2, pivot-m3, imp-daily-facts, cold-archive, role-presets
 
 ## glance: Home shows every project's progress at a glance; Project carries the depth without repeating it
 **Result:** Home shows today's projects with per-Objective ticket bars, folds the rest behind one key, and ends with Today and Schedule cards.

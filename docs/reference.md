@@ -89,6 +89,7 @@ hud doctor                # run the read-only local install preflight
 hud doctor <jobId>        # print one job's local facts without changing it
 hud stats [--days N] [--by role|model|route|feature]  # per-job usage and outcomes
 hud day [--project]        # today's landings, worker outcomes, and flaky gates
+hud handoff stamp <file>   # add or refresh local Git and HUD facts on a handoff
 hud setup --detect        # print this project's worker setup as JSON
 hud setup --apply PLAN    # write .hud/ from a plan
 hud setup --remove        # drop project registration; leave .hud/
@@ -123,6 +124,14 @@ It shows median dispatch-to-settlement time, question and sonic counts, land rep
 `--project` scopes the digest to the current checkout's project, including from a linked worktree.
 The commands merge retained jobs, monthly archives and land receipts, without double-counting a job; known/observed counts and scan limits are shown.
 Missing cost is unknown, not free: sums include only jobs with reported totals, and harness-reported USD is not necessarily a bill.
+
+`hud handoff stamp <file>` adds or replaces the timestamped `HUD runtime` block of an existing UTF-8 file under the current Git checkout's `tmp/handoff/`.
+It refuses symlinks and files over 32 KiB (including the finished artifact), and atomically replaces the file at mode `0600`.
+It reads local Git status (branch, HEAD, tracked changes and untracked entries) and `$HUD_HOME` only; no model or network is used.
+In a linked worktree, the Git facts describe that checkout and HUD facts are scoped to its shared project.
+The block lists active or paused flows and their steps, unattended Objectives and recorded holds, active jobs and unread report paths, open question IDs, and pending permission requests.
+Each list shows at most 50 rows, with `+N more` for omitted rows and `unavailable` for unreadable sources.
+The command does not start a successor or mark reports read.
 
 The MCP exposes **hud_roster**, **hud_create**, **hud_read**, **hud_wait**, **hud_peek**, **hud_send**, **hud_respond**, **hud_close**, **hud_land**, **hud_workflow**, **hud_lease**, **hud_objective**, **hud_schedule**, and **hud_tickets**.
 Call `hud_roster` when project dispatch context is missing or stale.

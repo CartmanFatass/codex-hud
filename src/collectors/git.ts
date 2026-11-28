@@ -326,13 +326,22 @@ export function gitStatusCacheSize(): number {
   return cache.size;
 }
 
+export async function readGitCheckoutRoot(cwd: string): Promise<string> {
+  return fs.realpathSync((await runGit(cwd, ['rev-parse', '--show-toplevel'])).replace(/\r?\n$/, ''));
+}
+
+export async function readGitPorcelain(cwd: string, untrackedFiles?: 'normal'): Promise<string> {
+  const started = performance.now();
+  const run = (cwd: string, args: string[]) => runGit(cwd, args, GIT_TIMEOUT_MS - (performance.now() - started));
+  const filters = await neutralizeFilters(run, cwd);
+  return run(cwd, [...filters, 'status', '--porcelain=v2', '--branch', '--ignore-submodules=dirty',
+    ...(untrackedFiles ? [`--untracked-files=${untrackedFiles}`] : [])]);
+}
+
 async function readGitStatus(cwd: string): Promise<{ status: GitStatus; upstream: string | null }> {
   let output: string;
   try {
-    const started = performance.now();
-    const run = (cwd: string, args: string[]) => runGit(cwd, args, GIT_TIMEOUT_MS - (performance.now() - started));
-    const filters = await neutralizeFilters(run, cwd);
-    output = await run(cwd, [...filters, 'status', '--porcelain=v2', '--branch', '--ignore-submodules=dirty']);
+    output = await readGitPorcelain(cwd);
   } catch {
     // Not a repository, git missing, or a timeout: the bar shows no git
     // section, exactly as the previous rev-parse probe did on failure.

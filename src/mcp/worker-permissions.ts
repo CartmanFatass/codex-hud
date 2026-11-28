@@ -300,10 +300,12 @@ function save(dir: string, state: Ledger) {
 const current = (state: Ledger) => state.entries.at(-1)?.id === state.active ? state.entries.at(-1) : undefined;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 
-export function permissionStatus(dir: string, cache?: JobIndexCache) {
+export function permissionStatus(dir: string, cache?: JobIndexCache, strict = false) {
   const read = cache?.readJson<Ledger>(join(dir, jobFiles.permissions));
-  const state = read ? (read.status === 'ok' ? read.value : undefined) : ledger(dir);
-  return validLedger(state) ? { active: current(state), latest: state.entries.at(-1) } : {};
+  const state = read ? (read.status === 'ok' ? read.value : undefined) : ledger(dir, strict);
+  if (validLedger(state)) return { active: current(state), latest: state.entries.at(-1) };
+  if (strict && read?.status !== 'missing') throw Error('unreadable permission record');
+  return {};
 }
 
 export function permissionBlockAt(status: Partial<JobStatus> | null | undefined, statusAt?: number | null) {

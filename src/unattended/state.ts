@@ -86,10 +86,10 @@ function itemHandback(q: TicketQueue, item: TicketQueueItem): QueueHandback {
     reason, at, ...(kind && { kind }), ...(owner_approval && { owner_approval }) };
 }
 
-export function openHoldsInRun(q: TicketQueue): UnattendedHandback[] {
+export function openHoldsInRun(q: TicketQueue, runtimeOnly = false): UnattendedHandback[] {
   if (!q.unattended) return [];
   const { objective } = q.unattended;
-  const holds = (q.tickets ?? []).flatMap(item => item.held && !itemClosed(q.root, item)
+  const holds = (q.tickets ?? []).flatMap(item => item.held && !(runtimeOnly ? item.landed : itemClosed(q.root, item))
     ? [{ ...itemHandback(q, item), objective }] : []);
   if ((q.state === 'paused' || q.state === 'cancelled') && q.held) {
     holds.push({
@@ -138,7 +138,7 @@ function currentOrdinaryHoldRun(home: string, q: TicketQueue) {
 
 export function readOpenHolds(home: string, root?: string): QueueHandback[] {
   const holds: QueueHandback[] = [];
-  try { holds.push(...indexedRuns(home).filter(q => !root || q.root === root).flatMap(openHoldsInRun)); }
+  try { holds.push(...indexedRuns(home).filter(q => !root || q.root === root).flatMap(q => openHoldsInRun(q))); }
   catch { /* Unreadable index does not hide ordinary holds. */ }
   const pass = workflowHeaders(home), latest = new Map<string, TicketQueue>();
   for (const file of pass.files) {
@@ -210,7 +210,7 @@ export function readUnattendedStatus(home: string) {
   const control = readControl(home), identity = control && liveIdentity(home);
   const runs = indexedRuns(home);
   const running = runs.filter(q => q.state === 'working');
-  const handbacks = runs.flatMap(openHoldsInRun);
+  const handbacks = runs.flatMap(q => openHoldsInRun(q));
   return { on: !!identity && control?.enabled === true, identity, control, runs, running, handbacks };
 }
 export function readUnattendedDiagnostics(home: string) {

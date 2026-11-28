@@ -113,7 +113,7 @@
       "number": 4,
       "title": "hud handoff stamp and pointer-only handoff skill",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "owner_try": false,
       "live_try": "Write a short handoff for this repo under tmp/handoff/, run `hud handoff stamp <file>`, read the appended block and compare it with hud_read / git status",
       "approved_removals": [],
@@ -124,27 +124,34 @@
         {
           "id": 1,
           "text": "Test: stamp on a synthetic HUD_HOME and git repo appends a block naming the open flow, the working job, the unread-report job and the open question; a second stamp replaces the block (one block total)",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Test: paths outside tmp/handoff/, symlinks and oversize files are refused without writing; an unreadable source prints `unavailable`, not an empty list",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "SKILL.md no longer tells main to start its successor with hud_create, carries the pointer-only rule and the stamp step; docs/reference.md documents the command",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "The land gate passes",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-28T21:02:52.848Z",
+        "job": "je4828e373aee43d8",
+        "flow": "fe4828e373aee43d8",
+        "replay_base": "8abea47ec6d3e02444105d801a1e996a89db72ee",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T20:25:21.913Z",
-      "updated_at": "2026-11-28T20:25:21.913Z"
+      "updated_at": "2026-11-28T21:02:52.848Z"
     },
     {
       "number": 5,

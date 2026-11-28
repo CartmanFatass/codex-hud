@@ -1,0 +1,195 @@
+{
+  "version": 1,
+  "feature": "role-presets",
+  "tickets": [
+    {
+      "number": 1,
+      "title": "Every role takes presets and one-job overrides",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "objective": "pivot",
+      "what": "Spec §2.1 as of 1fa04750 (D-2026-11-28-02). Today only `general` accepts one-job `preset`/`on`/`model`/`thinking` on hud_create (src/mcp/dispatch/orchestrator.ts ~259-290, tool schema in src/roles/tool-definitions.ts, docs/reference.md ~224-253). Make it uniform: every role runs on its active preset by default; hud_create (and ticket dispatch / queue runs via a new optional ticket field `preset`) may name another preset of that role; `on`/`model`/`thinking` work for any role (the tool description says: only when the owner asks). An explicit preset or override wins over imp fixed/even/auto placement and is recorded on the job (`route.source: \"caller\"` or the existing equivalent) and in hud_read detail. Retry keeps the chosen preset as general does today. Unknown preset names are an error listing the role's presets. Do not remove `general` here (a later ticket does). Keep the MCP tool schema byte budget test green (trim descriptions rather than raise the budget). Update docs/reference.md. Budget ~120 source lines, 4 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: hud_create for imp, oracle and reviewer with `preset` runs that preset's first available place and records it; without it the active preset runs",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: a ticket with `preset` dispatches on that preset; imp even/auto placement is bypassed when a preset is named",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Test: an unknown preset is refused with the role's preset list; `on`/`model`/`thinking` work on a non-general role",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "docs/reference.md updated; the land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T20:55:06.930Z",
+      "updated_at": "2026-11-28T20:55:06.930Z"
+    },
+    {
+      "number": 2,
+      "title": "Repairs run as imp on the repair preset; legacy single-model roles map to presets",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "After landing, main moves ~/.hud/roles frontier-imp, prototyper, innovator into presets (backup first) and checks hud_roster",
+      "approved_removals": [],
+      "blocked_by": [
+        "role-presets/01"
+      ],
+      "objective": "pivot",
+      "what": "Spec §2.1 (D-2026-11-28-02). Repair escalation today routes to role `frontier-imp` (docs/reference.md ~330-335, src/mcp/dispatch/orchestrator.ts, src/mcp/local-tickets.ts, src/tickets/store.ts). Change it to: a repair job runs as `imp` on the owner's repair preset, a setting `repairPreset` (default `frontier`; Settings → Models row with i18n); if that preset is missing, unavailable or exhausted, fall back to normal imp placement and record why in `route.fallback` as today. Keep `route.source: \"repair-route\"`. Legacy role names in stored tickets and requests: `frontier-imp` → imp + repair preset, `prototyper` → imp + preset `neon`, `innovator` → oracle + preset `carbon`; map them when reading tickets and on hud_create (no rewrite of stored files), and drop them from the ticket `role` enum for new tickets (imp, frontend-imp stay). Owner role files are NOT edited by code; main migrates ~/.hud/roles after landing. Sidebar glyph rules that list these roles (src/roles/sidebar-tokens.ts) keep working for old records. Update docs/reference.md. Budget ~80 source lines, 3 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: a repair ticket assigned to imp runs on preset `frontier` with route.source repair-route; with the preset missing it falls back to imp placement with route.fallback",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: a stored ticket with role `frontier-imp`/`prototyper`/`innovator` dispatches as imp/imp/oracle on frontier/neon/carbon; new tickets cannot use those role names",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "docs/reference.md updated; the land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T20:55:06.930Z",
+      "updated_at": "2026-11-28T20:55:06.930Z"
+    },
+    {
+      "number": 3,
+      "title": "Remove general, instruction borrowing and imp overflow; move internal users",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [
+        "the general role and its cap (rolecaps.general",
+        "advanced row)",
+        "borrowing another role's instructions (`instructions` on hud_create",
+        "instructions_from)",
+        "overflow from imp to general (impoverflow setting and overflow_from)"
+      ],
+      "blocked_by": [
+        "role-presets/02"
+      ],
+      "objective": "pivot",
+      "what": "Spec §2.1 and 'Removed by this spec' (owner approved 2026-11-28, D-2026-11-28-02). Remove: the shipped `general` role (packages/hud-mcp/roles/general.json, its instructions if unused elsewhere), `roleCaps.general` and its Settings row, `instructions` borrowing on hud_create and `instructions_from`, and imp->general overflow (`impOverflow`, `overflow_from`, src/roles/concurrency.ts, orchestrator ~478-490, ~618, ~835-840). First list every internal use of role `general` (rg in src/ and packages/): at least council seats (orchestrator ~506 uses general for non-browser seats), batch, composed-step and prewalk paths. Move each to an existing role with a one-job override (council seats: oracle with the seat's `on`/model; keep browser seats on `pro`). A stored job or ticket naming `general` still reads and displays (old records); new hud_create with role general is refused with a pointer to presets. Update roster, Control → Roles, docs/reference.md, i18n, and tests that pin general. Report every removed visible item on the `Removes:` line (must match the approved list).",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "rg finds no dispatch path that launches role `general`; council, batch, composed and prewalk tests pass on their new roles",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: hud_create role general is refused with a presets hint; an old job record with role general still renders in hud_read and the panel",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Settings no longer shows general cap or imp overflow; docs/reference.md and i18n updated; the land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T20:55:06.930Z",
+      "updated_at": "2026-11-28T20:55:06.930Z"
+    },
+    {
+      "number": 4,
+      "title": "Subscription pools by model family and a machine-wide worker cap",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "Start 6 imp jobs on sol with a small brief and watch the 6th queue (pool 5), then check the statusline queued count",
+      "approved_removals": [],
+      "blocked_by": [
+        "role-presets/03"
+      ],
+      "objective": "pivot",
+      "what": "Spec §2.1 (D-2026-11-28-03). Replace per-role defaults with two limits, counted machine-wide over jobs in a working state (same states roleCaps counts today, src/roles/concurrency.ts): (1) subscription pools: a job's pool comes from the model of the place it will run on: GPT family (openai/gpt-*, Codex CLI models) -> `gpt`, Gemini (gemini-*, Antigravity) -> `gemini`, Claude (claude-*, anthropic/*) -> `claude`; other providers (DeepSeek, Qwen, etc.) are in no pool. Settings: `pools` sizes (default gpt 5, gemini 5, claude 5; 0 = unlimited) and an optional owner map from model pattern to pool name (e.g. split two GPT accounts). A full pool queues the job oldest-first; it does NOT fall down the place chain (quota/unavailable fallback is unchanged). Exception: imp `even` placement may skip a pool-full preset to the next even preset (balancing is its purpose); fixed placement and named presets queue. (2) `machineCap` (default 6) on all running workers except sonic. Sonic (role sonic, worker sonic children, prewalk scouts) is outside both and keeps `roleCaps.sonic`. Per-role caps stay optional with no defaults (imp's default 3 goes). The queued reason names the full pool or the machine cap (hud_read, Inspector). Settings → Advanced rows with i18n; docs/reference.md. Budget ~150 source lines, 4 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: with gpt pool 2, a third job on a GPT place queues and starts when one settles; a Gemini job starts meanwhile; the queued reason names the pool",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: machineCap 3 queues a 4th non-sonic job across pools; sonic jobs start regardless of pools and machine cap but respect roleCaps.sonic",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Test: imp even placement skips a pool-full preset; fixed placement queues instead of using the next place",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "Settings rows, i18n and docs/reference.md updated; the land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T20:55:06.930Z",
+      "updated_at": "2026-11-28T20:55:06.930Z"
+    },
+    {
+      "number": 5,
+      "title": "hud handoff switch and /handoff: on-request main-session successor",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "owner_try": false,
+      "live_try": "From a scratch main session in a test herdr workspace, run /handoff and check that the successor reads the file, acks, the old tab closes and a running sonic job moves to the new pane",
+      "approved_removals": [],
+      "blocked_by": [
+        "handoff/04"
+      ],
+      "objective": "pivot",
+      "what": "Spec §2.1 (D-2026-11-28-01), design source tmp/tasks/WORKFLOW-HANDOFF-PROPOSAL/proposal.md §A.4.4-5 minus everything automatic (no token trigger, draft detection, wake freeze, mutation fence, autoCompactWindow). (1) `hud handoff switch <file>`: refuses unless the file is a stamped handoff (handoff/04) under the repo's tmp/handoff/. Runs detached (spawned with its own session, stdio ignored) so closing the old tab cannot kill it; one switch per pane via an abstract lock. Reads the predecessor main process launch (binary, args, cwd, account env such as CLAUDE_CONFIG_DIR/CODEX_HOME/HUD_HOME) from /proc after verifying pid+start against `herdr pane get` for the caller pane; strips session-binding flags (--resume, --session-id, --continue, -c, Codex resume) and HUD_JOB_DIR; never adds permission flags. Never writes env values to disk or logs. Starts the successor via herdr agent.start in the same workspace, waits until ready, sends one prompt: read <file>, then run `hud handoff ack <file>`. Waits for the ack (bounded, e.g. 10 min), then closes the old tab after re-verifying its identity. Records the successor pane in $HUD_HOME/handoff/<old pane>.json (private, bounded 32 files / 7 days) so job adoption (src/roles/job-project.ts adoptProjectJobs) gives the old pane's jobs and questions to that successor, not to another main session in the project. Any failure before close: stop the partial new tab, keep the old session, record the reason. (2) claude-mod `/handoff [slug]` (integrations/claude-mod/hooks/commands.ts): asks main to write the handoff per the hud-handoff skill, run `hud handoff stamp`, then `hud handoff switch`. Update the hud-handoff skill (main successor via /handoff) and docs/reference.md. Tests with a synthetic herdr. Budget ~250 source lines, 4 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test (synthetic herdr): happy path starts the successor with the cloned launch minus session flags, waits for ack, closes the old tab, and adoption assigns the old pane's job to the successor even when another main pane in the project calls first",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: spawn failure or ack timeout stops the new tab and keeps the old session; the switcher survives the old tab's process group being killed",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Test: an unstamped file or a file outside tmp/handoff/ is refused; no permission flag is added; no env value is written",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "/handoff command, skill and docs/reference.md updated; the land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-28T20:55:06.930Z",
+      "updated_at": "2026-11-28T20:55:06.930Z"
+    }
+  ]
+}

@@ -699,13 +699,15 @@ export class JobIndexCache {
     return snapshot;
   }
 
-  readReportStat(idOrDir: string): ReportStat {
+  readReportStat(idOrDir: string, strict = false): ReportStat {
     const reportPath = join(this.resolveJobDir(idOrDir), 'report.md');
     try {
       const st = fs.lstatSync(reportPath, { bigint: true, throwIfNoEntry: false });
+      if (strict && st && !st.isFile()) throw Error('invalid report file');
       if (!st || !st.isFile()) return { present: false, mtimeMs: null, stamp: null };
       return { present: true, mtimeMs: statsMtimeMs(st.mtimeNs), stamp: fileStampOf(st) };
-    } catch {
+    } catch (error) {
+      if (strict) throw error;
       return { present: false, mtimeMs: null, stamp: null };
     }
   }
