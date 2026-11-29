@@ -5,6 +5,15 @@ Dates are the owner dates in the source spec unless marked *recorded*: a spec re
 separately attested owner decision. Short refs `DD.NN` expand to `D-2026-11-DD-NN`. Section refs point into
 `docs/spec.md`.
 
+## 2026-11-29
+
+- **D-2026-11-29-01** (§2.1 placement): Owner: Pi places name their account only as `provider/local-id` in
+  `model`. A place or one-job override carrying `--provider` in `pi_args` is refused with a hint to write
+  `provider/model`; only that place is refused, the rest of the role file keeps working. HUD and the Roles editor
+  no longer rewrite `pi_args`. Approved removal: `--provider` support for Pi places. Cause: six milestone rounds of
+  account and quota mix-ups (role-presets/08, 12, 14, 15) came from deriving or folding the provider; no owner
+  role used `--provider` (role-presets/16).
+
 ## 2026-11-28
 
 - **D-2026-11-28-01** (§2.1 main-session handoff): Owner, on the pre-compaction handoff proposal
