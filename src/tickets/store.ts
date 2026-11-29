@@ -124,7 +124,7 @@ function homePathCandidates(homeDir?: string): string[] {
   return candidates.sort((a, b) => b.length - a.length);
 }
 
-/** Rewrite absolute paths inside `$HOME` to `~/...` (or `~`) while leaving paths outside `$HOME` verbatim. */
+/** Rewrite absolute paths and local `file://` links inside `$HOME` to `~/...` (or `~`). */
 export function normalizeHomePaths(value: string, homeDir?: string): string {
   const homes = homePathCandidates(homeDir);
   if (!homes.length) return value;
@@ -132,7 +132,7 @@ export function normalizeHomePaths(value: string, homeDir?: string): string {
   let result = value;
   for (const home of homes) {
     const pattern = new RegExp(
-      `(?<![A-Za-z0-9_.\\-~\\/\\\\])${escapeRegExp(home)}(?=${sepPattern}|$|[\\s)\\]}"'\`>,;:?!]|\\.(?=$|[\\s)\\]}"'\`>,;:?!]))`,
+      `(?<![A-Za-z0-9_.\\-~\\/\\\\])(?:file://)?${escapeRegExp(home)}(?=${sepPattern}|$|[\\s)\\]}"'\`>,;:?!]|\\.(?=$|[\\s)\\]}"'\`>,;:?!]))`,
       'g',
     );
     result = result.replace(pattern, '~');

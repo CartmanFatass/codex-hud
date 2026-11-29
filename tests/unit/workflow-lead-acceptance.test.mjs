@@ -10,7 +10,7 @@ import { writeTicketQueue } from '../../dist/mcp/ticket-queue-state.js';
 import { countProjectWaitingRuns, executionSnapshot } from '../../dist/collectors/execution.js';
 import { stripAnsi } from '../../dist/render/colors.js';
 import { executionRows } from '../../dist/render/execution-view.js';
-import { buildAcceptPacket, extractReportNotes } from '../../dist/mcp/workflow-lead.js';
+import { buildAcceptPacket, buildRemovalAmbiguityPacket, extractReportNotes } from '../../dist/mcp/workflow-lead.js';
 import { reportSignature } from '../../dist/roles/cli-turn.js';
 import { JOB_RETENTION_MS, pruneLandFlows } from '../../dist/runtime/work-retention.js';
 import { pinnedQueueJobs } from '../../dist/unattended/state.js';
@@ -1955,6 +1955,20 @@ test('lead instructions and acceptance packets explain the repair rule and packe
   assert.match(history, /Round 0 review: Parsing needed a fix\. \| findings: blocker=0, major=1, minor=2[^\n]*\n  Repair tickets admitted in round 1: sample\/02\n/);
   assert.match(history, /Round 1 review: Parsing fixed; notices need work\. \| findings: blocker=1, major=0, minor=0[^\n]*\n  Repair tickets admitted in round 2: sample\/03, sample\/04\n/);
   assert.doesNotMatch(history, /Round 2 review:/);
+});
+
+test('removal ambiguity packets preserve approved removal entry boundaries', async t => {
+  const f = await setupWorkflowProject(t, { count: 0 });
+  const { tickets } = await f.call('hud_tickets', {
+    op: 'add', feature: 'sample', tickets: [['Menu; Toolbar'], ['Menu', 'Toolbar']].map(approved_removals => ({
+      title: 'Synthetic removal', what: 'Remove the approved entries.', acceptance: ['Checked'], blocked_by: [], approved_removals,
+    })),
+  });
+  const q = { flow: 'q0000000000000001', root: f.root, unattended: { objective: 'selected' } };
+  const job = { job: 'j0000000000000001', cwd: f.root };
+  const lines = tickets.map(({ number, path }) => buildRemovalAmbiguityPacket(q, { ticket: `sample/0${number}`, path },
+    job, 'synthetic-head', 'ambiguous: old UI').split('\n').find(line => line.startsWith('Approved removals in ticket:')));
+  assert.deepEqual(lines, ['Approved removals in ticket: ["Menu; Toolbar"]', 'Approved removals in ticket: ["Menu","Toolbar"]']);
 });
 
 test('subject-bearing tickets handback records worker_job while run-wide accept handback omits it', async t => {

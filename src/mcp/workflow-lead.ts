@@ -372,7 +372,7 @@ export function buildRemovalAmbiguityPacket(
     `Ticket: ${item.ticket} | Objective: ${q.unattended!.objective}`,
     `Ticket file: ${item.path}`,
     ...(info.goal ? [`Ticket goal: ${info.goal.slice(0, 4000)}`] : []),
-    `Approved removals in ticket: ${approved.length ? approved.join('; ') : 'none'}`,
+    `Approved removals in ticket: ${JSON.stringify(approved)}`,
     `Worker declared Removes: ${detail}`,
     `Worker report: ${join(directory(job.job), jobFiles.report)}`,
     `Inspect the committed changes at ${head} in the worker checkout: ${job.cwd}`,

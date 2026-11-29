@@ -101,8 +101,13 @@ test('ticket edits preserve approved removal entries except for home paths, and 
     'Second  Feature · **Blocked by:** sample/99', 'NONE'];
   const array = entries.map(entry => entry.replace('~/', `${home}/`));
   const comma = 'Old Chart, including Header (A, B).';
+  const link = `Legacy chart link (file://${home}/Chart)`;
+  const storedLink = 'Legacy chart link (~/Chart)';
+  const outsideLink = 'file:///opt/x';
+  const what = `${link} and ${outsideLink}`;
+  const storedWhat = `${storedLink} and ${outsideLink}`;
   const { tickets: [first] } = await call('add', { tickets: [
-    { ...draft('With array'), approved_removals: array },
+    { ...draft('With array'), approved_removals: [...array, link, outsideLink], what },
     { ...draft('With string'), approved_removals: `${comma} ${home}/Chart` },
   ] });
   const checkJson = expected => {
@@ -112,10 +117,11 @@ test('ticket edits preserve approved removal entries except for home paths, and 
     assert.deepEqual(doc.tickets.map(ticket => ticket.approved_removals), expected);
     return doc;
   };
-  checkJson([entries, [`${comma} ~/Chart`]]);
-  await call('update', { ticket: 2, approved_removals: array });
+  const withLinks = [...entries, storedLink, outsideLink];
+  assert.equal(checkJson([withLinks, [`${comma} ~/Chart`]]).tickets[0].what, storedWhat);
+  await call('update', { ticket: 2, approved_removals: [...array, link, outsideLink], what });
   await call('update', { ticket: 1, approved_removals: `${comma}; Next  Entry.\r\nLast Entry ${home}/Last` });
-  const doc = checkJson([[comma, ' Next  Entry.', 'Last Entry ~/Last'], entries]);
+  const doc = checkJson([[comma, ' Next  Entry.', 'Last Entry ~/Last'], withLinks]);
   const record = doc.tickets[1];
 
   const cwd = process.cwd();
@@ -130,10 +136,10 @@ test('ticket edits preserve approved removal entries except for home paths, and 
   assert.equal(fs.readFileSync(join(created.task_dir, 'brief.md'), 'utf8'), shown + '\nFinish with `hud_report`.\n');
   const parsed = parseMarkdownTicket(shown, 2, 'sample', record.created_at);
   assert.ok(parsed.record, parsed.error);
-  assert.deepEqual(parsed.record.approved_removals, entries);
-  assert.equal(parsed.record.what, record.what);
+  assert.deepEqual(parsed.record.approved_removals, withLinks);
+  assert.equal(parsed.record.what, storedWhat);
   const evidence = ticketFileEvidence(shown);
-  assert.deepEqual(evidence.approvedRemovals, entries);
+  assert.deepEqual(evidence.approvedRemovals, withLinks);
   assert.equal(evidence.blocked, 'none');
   assert.notEqual(renderTicketBrief({ ...record, approved_removals: ['Menu; Toolbar'] }),
     renderTicketBrief({ ...record, approved_removals: ['Menu', ' Toolbar'] }));
@@ -497,6 +503,10 @@ test('hud_tickets add/update/comment and land-written ticket comments normalize 
   // Direct helper edge cases.
   assert.equal(normalizeHomePaths(`read (${homePath}) and \`${f.env.HOME}\``, f.env.HOME), 'read (~/.hud/jobs/x/report.md) and `~`');
   assert.equal(normalizeHomePaths(`${siblingPath} ${outsidePath} ${nestedPath}`, f.env.HOME), `${siblingPath} ${outsidePath} ${nestedPath}`);
+  assert.equal(normalizeHomePaths('Legacy chart link (file:///home/example/Chart) and file:///opt/x', '/home/example'),
+    'Legacy chart link (~/Chart) and file:///opt/x');
+  const attachedLinks = 'prefixfile:///home/example/Chart file://host/home/example/Chart file:///home/example-other/Chart';
+  assert.equal(normalizeHomePaths(attachedLinks, '/home/example'), attachedLinks);
   assert.equal(compactHomePath(`${f.env.HOME}/projects/target`, f.env.HOME), '~/projects/target');
   assert.equal(compactHomePath('~/projects/target/', f.env.HOME), '~/projects/target');
   assert.equal(compactHomePath(siblingPath, f.env.HOME), siblingPath);

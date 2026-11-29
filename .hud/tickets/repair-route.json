@@ -56,6 +56,43 @@
       ],
       "created_at": "2026-11-27T19:42:30.451Z",
       "updated_at": "2026-11-27T21:03:33.312Z"
+    },
+    {
+      "number": 2,
+      "title": "A repair preset that does not exist is reported, not skipped silently",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Seen 2026-11-29: `repairPreset` was unset, so repairs used the default name `frontier`, which no owner imp file defined after role-presets/02. Fifteen repair jobs (role-presets/10-19, ticket-store/11-12) ran on the plain imp preset; the only trace was `route.fallback: \"Skipped repair preset frontier: Preset frontier is no longer configured\"` inside each job record.\n\nFix: when the configured or default repair preset does not resolve to an imp preset, report it where placement problems already surface: `hud_roster` (a diagnostic on imp naming the missing preset and the setting), the panel's Roles/Settings view, and one deduplicated notice to main the first time a repair job falls back for this reason. Keep the fallback itself (repairs still run on normal imp placement); do not add a new setting or auto-create presets.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "hud_roster shows a diagnostic on imp when the repair preset does not exist, naming the preset and the setting",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Roles/Settings shows the same diagnostic",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "The first repair that falls back for this reason sends one notice to main; later ones in the same state do not repeat it",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "Repairs still fall back to normal imp placement",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T13:21:49.654Z",
+      "updated_at": "2026-11-29T13:21:49.654Z"
     }
   ]
 }
