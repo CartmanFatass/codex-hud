@@ -8,6 +8,15 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
 
 ## Now
 
+- 2026-11-29: **feature freeze, design review** (D-2026-11-29-05). Runs already in flight finish, and no new feature
+  run starts. The standalone publish waits.
+  - Step 1: oracle j587b92602733b9a9 classifies recurring review findings and picks 3-4 hotspot subsystems
+    (`tmp/tasks/DESIGN-REVIEW/`).
+  - Step 2: deep design reviews against one checklist, plus domain-modelling rules for ARCHITECTURE §8.
+  - Step 3: the owner picks refactors, which become imp tickets with invariant acceptance and one bounded review.
+  - role-presets is stopped (D-2026-11-29-04); its run is cancelled and 20-21 are on hold. Place-identity design:
+    oracle ja9fdca077e72d6e3 (`tmp/tasks/PLACE-IDENTITY/`).
+  - Repairs run on plain `sol`, and `frontier-imp` is paused.
 - 2026-11-28 (owner asked for advice on the mature project; decisions in this session): Objective `land-flow`:
   gate step 3 went from a 129 s median (11-23, 143 test files) to 334 s (11-28, 194 files) with 49 rerun-pass flakes
   in two days. Root cause (jd7bfd58249fc8363, report in its job dir): the 11-23 runs used 15 slots, not 8; 61% of

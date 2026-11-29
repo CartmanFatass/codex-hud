@@ -31,6 +31,12 @@ separately attested owner decision. Short refs `DD.NN` expand to `D-2026-11-DD-N
   q62cdf21b0a5a92a8 is cancelled; role-presets/20-21 are on hold. Next: an oracle design (one resolved-place module,
   one writer, cut candidates for the owner), then imp refactor tickets with invariant acceptance and one bounded
   review. Imp repairs stop escalating for now: `repairPreset` is `sol`, and no `frontier-imp` dispatch.
+- **D-2026-11-29-05** (workflow; milestones): Owner: feature work pauses because the features meet the spec. The next
+  phase is a design review aimed at maintainability; performance is only recorded. Runs already in flight finish,
+  and no new feature run starts. The standalone publish waits until after the review. Review history picks where to
+  look: first an oracle classifies recurring findings, then the top 3-4 hotspot subsystems get deep design reviews
+  against one checklist, and the other subsystems get a short pass. The results are domain-modelling rules for
+  ARCHITECTURE §8, which has none today, and a refactor list the owner chooses from.
 
 ## 2026-11-28
 
