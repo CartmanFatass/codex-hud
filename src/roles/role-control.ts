@@ -20,6 +20,8 @@ import {
   evaluatePlaces,
   qualifiedPiProvider,
   piProviderSwitch,
+  placeKey,
+  switchIds,
   switchRevision,
   targetKey,
   placeReason,
@@ -27,6 +29,7 @@ import {
   RefusedRoleEdit,
   type RefusedPlace,
   type ChainIntent,
+  type DraftField,
   type SlotIntent,
   type PresetChange,
   type HarnessDefault,
@@ -35,6 +38,8 @@ import {
   type Role,
   type RolePlace,
 } from './resolved-place/index.js';
+export { placeSwitch } from './resolved-place/index.js';
+
 type Registry = ReturnType<typeof readRoster>['registry'];
 const BUNDLED = fileURLToPath(new URL('../../packages/hud-mcp/', import.meta.url));
 
@@ -90,12 +95,12 @@ export interface DraftPlace {
   fact: PlaceFact;
   intent: SlotIntent;
   fields: SlotIntent['fields'];
-  tool?: RolePlace['tool'];
+  destination: Pick<RolePlace, 'harness' | 'agent' | 'tool' | 'provider'>;
   replaceable: boolean;
   target: string;
   switch_ids: string[];
   key: string;
-  project: (fields: SlotIntent['fields']) => DraftPlace;
+  clear?: { model: string | null; thinking: string | null; provider: string | null };
 }
 export interface HarnessFact {
   name: string;
@@ -220,14 +225,11 @@ export function controlFacts(
         next, switchedNext: destination(switched) });
       uses.set(id, list);
     }
-    const editorPlace = (slot: ReturnType<Registry['draftPlace']>, base?: PlaceFact) => {
-      const project = (fields?: SlotIntent['fields']): DraftPlace => {
-        const { resolved, ...view } = slot(fields);
-        const { key, switch_ids, mark, clearModel } = resolved;
-        const fact = !fields && base ? base : toFact(evaluatePlaces([{ ...resolved, provider: resolved.provider, missing: resolved.missing, until: mark?.until }], disabled)[0]!, false, clearModel);
-        return { ...view, fact, key, switch_ids, project };
-      };
-      return project();
+    const editorPlace = ({ resolved, ...view }: ReturnType<Registry['draftPlace']>, base?: PlaceFact): DraftPlace => {
+      const { key, switch_ids, mark, clearModel, provider, missing } = resolved;
+      const fact = base ?? toFact(evaluatePlaces([{ ...resolved, provider, missing, until: mark?.until }], disabled)[0]!, false, clearModel);
+      const clear = clearModel && { model: clearModel.model.value, thinking: clearModel.thinking.value, provider: clearModel.provider };
+      return { ...view, fact, key, switch_ids, clear };
     };
     const editor = pinned || refused.length ? undefined : {
       places: registry.draftRun(role, context).map((slot, i) => editorPlace(slot, places[i])),
@@ -306,14 +308,16 @@ export function placeModels(place: PlaceFact, lists: ModelLists): string[] | und
 export const placeItem = (role: string, index: number) => `project:role:${role}:${index}`;
 
 export type PlaceOp = 'preset' | 'clear';
-type EditEvidence = { revision?: string; switches?: string };
-export interface PlaceEdit extends EditEvidence {
+type EditEvidence = Pick<RoleFact, 'revision' | 'switches'>;
+export interface PlaceEdit {
   role: string;
   /** The place under the cursor: 0 is the primary, the rest are fallbacks in order. */
   index: number;
   op: PlaceOp;
   /** Which way presets cycle; forward when absent. */
   step?: 1 | -1;
+  revision?: string;
+  switches?: string;
 }
 /** `message` is a panel word (through `t()`); `reason` is the system's own text. `index` is where the cursor goes. */
 export interface EditOutcome {
@@ -385,6 +389,26 @@ function targetOptions(role: Role, table: Record<string, HarnessDefault>, catalo
     for (const agent of catalog.cli.agents) options.push(fromTable(table[agent], { harness: 'cli', agent }));
   return options;
 }
+export function editDraftField(place: DraftPlace, field: DraftField, value?: string): DraftPlace {
+  if (place.fields?.[field] === value) return place;
+  const { clear, destination } = place, fact = { ...place.fact };
+  const next = { ...place, fact, fields: { ...place.fields, [field]: value },
+    intent: { ...place.intent, fields: { ...place.intent.fields, [field]: value ?? null } } };
+  if (field === 'model') {
+    fact.model = value ?? clear?.model ?? null;
+    if (fact.piModel) {
+      fact.provider = (value === undefined ? clear?.provider : qualifiedPiProvider(value)) ?? null;
+      fact.piModel = { ...fact.piModel, current: value ?? fact.piModel.defaultId, isDefault: value === undefined };
+    }
+    next.key = placeKey(destination, fact.model);
+    next.switch_ids = switchIds(destination, fact.provider);
+  } else if (field === 'thinking') {
+    fact.thinking = value ?? clear?.thinking ?? null;
+    fact.inheritedThinking = value === undefined && !!fact.thinking;
+  } else if (field === 'kind') fact.kind = value === 'video' ? 'video' : 'image';
+  return next;
+}
+
 /** The same routing order as a saved chain, using the Control snapshot rather than doing I/O during paint. */
 export function previewDraft(run: DraftPlace[], lists: ModelLists, now: number): PlaceFact[] {
   const { quota = {}, off = [] } = lists.editor ?? {};

@@ -231,7 +231,7 @@ test('draft reorder keeps clickable pi and CLI model fields in the in-memory cha
   for (const layout of ['classic', 'split']) for (const lang of ['en', 'zh']) {
     const render = (next) => draw(lang, next, 24);
     const entry = render(state(layout));
-    const draft = render(send(entry, 'place-down').state);
+    const draft = render(structuredClone(send(entry, 'place-down').state));
     assert.ok(draft.state.overlay.draft, 'moving a place starts an unsaved draft');
     assert.ok(draft.lines.every((line) => visualLength(line) === 40));
     const cliField = field(draft), piField = field(draft, 1);

@@ -1,7 +1,6 @@
 import type { WorkbenchInput } from '../utils/workbench-input.js';
 import { placeDestination, type RoleFact } from '../roles/role-control.js';
-import { refusalAction } from './chain-input.js';
-import { validPresetName, type PresetChange } from '../roles/resolved-place/index.js';
+import { validPresetName, type PresetChange } from '../roles/roster.js';
 import type { MonitorContext, MonitorOutcome, MonitorRow, MonitorState } from './monitor.js';
 import { glyph, placeRows, presetTag, withDestination } from './control-view.js';
 import { monitorRowAt } from './monitor-input.js';
@@ -39,7 +38,7 @@ export function presetInputKey(state: MonitorState, sheet: PresetInput, input: W
   const entries = sheet.mode === 'list' ? matches(sheet) : [];
   const pick = (at: number) => sheet.mode === 'list' ? out({ ...sheet, at: Math.max(0, Math.min(entries.length - 1, at)), error: undefined }) : out();
   const choose = (at = sheet.mode === 'list' ? sheet.at : 0): MonitorOutcome => {
-    if (sheet.role.refused?.length) return out(sheet, refusalAction(sheet.role));
+    if (sheet.role.refused?.length) return out(sheet, { type: 'role-edit-refused', refused: sheet.role.refused });
     if (sheet.mode === 'list') return entries[at] ? commit({ op: 'select', name: entries[at].name }) : out();
     if (sheet.mode === 'delete') return commit({ op: 'delete' });
     const { text } = sheet;

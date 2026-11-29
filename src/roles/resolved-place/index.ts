@@ -866,22 +866,20 @@ export function roleRegistry(
     return found;
   }
   function setOptionalRoleEnabled(name: string, enabled: boolean, expectedRevision?: string): void {
-    const check = (expected?: string) => {
-      const role = scan().roles.get(name);
-      if (!role || role.optionalEnabled === undefined) throw new Error('not an optional role');
-      assertEditable(role);
-      const actual = revision(role);
-      if (expected !== undefined && expected !== actual) throw new Error('Role changed on disk; reopen the action');
-      return actual;
-    };
-    const opened = check(expectedRevision);
+    const role = scan().roles.get(name);
+    if (!role || role.optionalEnabled === undefined) throw new Error('not an optional role');
+    assertEditable(role);
+    const opened = revision(role);
+    if (expectedRevision !== undefined && expectedRevision !== opened) throw new Error('Role changed on disk; reopen the action');
     const switches = readRoleSwitches(switchesFile);
     if (switches[name] === enabled) return;
     const text = JSON.stringify({ ...switches, [name]: enabled }, null, 2) + '\n';
     if (Buffer.byteLength(text) > ROLE_SWITCH_LIMIT) throw new Error('Role switch file is too large');
     writePrivateFile(switchesFile, text, { beforeRename: () => {
-      check(opened);
-      if (!isDeepStrictEqual(readRoleSwitches(switchesFile), switches)) throw new Error('Role changed on disk; reopen the action');
+      const current = scan().roles.get(name);
+      if (current) assertEditable(current);
+      if (!current || revision(current) !== opened || !isDeepStrictEqual(readRoleSwitches(switchesFile), switches))
+        throw new Error('Role changed on disk; reopen the action');
     } });
   }
   function invalid(): InvalidRole[] {
@@ -1073,15 +1071,11 @@ export function roleRegistry(
         ...(configured.harness === 'pi' && p.pi_role === undefined && configured.pi_role !== profile ? { pi_role: configured.pi_role } : {}) };
     });
   }
-  /** The first projection warms PATH and Pi-default evidence; later field intents cannot change either lookup. */
-  function draftPlace(role: Role, context: Routing, record: RolePlace, ref: SlotIntent, base?: ResolvedPlace) {
-    const replaceable = Object.keys(record).every(k => PLAIN.has(k)) && record.split !== true;
-    return (fields?: SlotIntent['fields']) => {
-      const authored = fields ? patchSlot(record, fields) : record;
-      const resolved = !fields && base ? base : resolvePlace(role, normalizePlace(authored, role.instructions), role.source_file, context);
-      return { resolved, replaceable, target: targetKey(record), tool: record.tool, intent: { ...ref, fields },
-        fields: { model: authored.model, thinking: authored.thinking, kind: authored.kind, effort: authored.effort } };
-    };
+  function draftPlace(role: Role, context: Routing, record: RolePlace, intent: SlotIntent, base?: ResolvedPlace) {
+    const { harness, agent, tool, provider, model, thinking, kind, effort } = record;
+    const resolved = base ?? resolvePlace(role, normalizePlace(record, role.instructions), role.source_file, context);
+    return { resolved, replaceable: Object.keys(record).every(k => PLAIN.has(k)) && record.split !== true,
+      target: targetKey(record), destination: { harness, agent, tool, provider }, intent, fields: { model, thinking, kind, effort } };
   }
   function draftRun(role: Role, context: Routing) {
     return editableRun(role).map((record, index) => draftPlace(role, context, record, { index }, placeView(role, role.run[index]!, context)));

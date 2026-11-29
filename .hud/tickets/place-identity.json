@@ -197,12 +197,12 @@
         {
           "id": 1,
           "text": "Every selectable row's advertised draft saves and re-reads as advertised; dispatch and preview agree after re-read; refused roles cannot be written by any route",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "The sheet sends intents, not raw/fact pairs or whole runs; stale revision and changed switches give no-write errors",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
@@ -210,9 +210,22 @@
           "done": false
         }
       ],
-      "comments": [],
+      "landing": {
+        "at": "2026-11-29T20:08:10.955Z",
+        "job": "je2e73fde225cf36f",
+        "flow": "fe2e73fde225cf36f-2",
+        "replay_base": "51a49ce50d24c113175f755643845ae567e14907",
+        "gates": 5
+      },
+      "comments": [
+        {
+          "at": "2026-11-29T20:08:10.955Z",
+          "author": "land",
+          "text": "Partial landing (fe2e73fde225cf36f-2, job je2e73fde225cf36f): acceptance left unticked: #3 The boundary guard passes with zero grandfathered raw readers and its mutation self-test fails when a raw reader is added"
+        }
+      ],
       "created_at": "2026-11-29T18:10:42.219Z",
-      "updated_at": "2026-11-29T18:10:42.219Z"
+      "updated_at": "2026-11-29T20:08:10.955Z"
     },
     {
       "number": 6,

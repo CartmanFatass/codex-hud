@@ -12,7 +12,7 @@ import { chainOverlay, projectFixture, pickerFrames, flatPickerFrames, MAVERICK,
 import { handleMonitorInput, initialMonitorState } from '../../dist/render/monitor.js';
 import { visualLength, stripAnsi } from '../../dist/render/colors.js';
 import { WorkbenchInputDecoder } from '../../dist/utils/workbench-input.js';
-import { editPlaces, editPreset, placeItem, previewDraft } from '../../dist/roles/role-control.js';
+import { editDraftField, editPlaces, editPreset, placeItem, previewDraft } from '../../dist/roles/role-control.js';
 import { build as controlSample } from '../../docs/design/control-tab/gen/frames.mjs';
 import { finishChain } from '../../dist/render/chain-input.js';
 import { modelInput, pickView } from '../../dist/render/model-input.js';
@@ -829,7 +829,7 @@ test('CLI and AI Studio pins, previous, catalog and clear offers save with their
     assert.ok(entries.some(row => row.id.startsWith('model:')));
     for (const row of entries) {
       assert.notEqual(row.value, undefined, row.id);
-      const [advertised] = previewDraft([role.editor.places[0].project({ model: row.value || null })], lists, NOW);
+      const [advertised] = previewDraft([editDraftField(role.editor.places[0], 'model', row.value || undefined)], lists, NOW);
       assert.equal(advertised.until, row.until, row.id);
       for (const sheet of [false, true]) {
         s.put(path, original);
@@ -860,7 +860,7 @@ test('switch changes reject both quick and sheet commits without writing even wh
   setHarnessDisabled(s.hud, 'pi:unrelated', false);
   const sheet = await s.press('s');
   assert.equal(sheet.action.op, 'draft');
-  assert.deepEqual(sheet.action.slots, [{ index: 0, fields: undefined }]);
+  assert.deepEqual(sheet.action.slots, [{ index: 0 }]);
   assert.match(s.text(), /Harness switches changed; reopen the action/);
   assert.equal(s.session.state.overlay.draft.name, 'from-saved');
   assert.deepEqual(fs.readFileSync(file), before);

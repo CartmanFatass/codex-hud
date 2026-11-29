@@ -2,7 +2,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { SHIPPED_MODELS_CATALOG } from '../models/catalog.js';
 import type { WorkbenchInput } from '../utils/workbench-input.js';
-import { placeDestination, placeItem, placeModels, previewDraft,
+import { placeDestination, placeItem, placeModels, previewDraft, editDraftField as fill,
   type DraftPlace, type ModelLists, type RoleFact } from '../roles/role-control.js';
 import { MODEL_ID_MAX } from '../roles/model-discovery.js';
 import { glyph, modelButton, modelFieldRows, placeRows, presetName, presetTag, refusalRows, sourceLabel, withDestination } from './control-view.js';
@@ -19,8 +19,8 @@ type ChainInput = Extract<OverlayState, { kind: 'control-chain' }>;
 type QuickModelInput = Extract<OverlayState, { kind: 'control-quick-model' }>;
 const choiceOf = (sheet: Sheet | undefined) => sheet?.input?.kind === 'choice' ? sheet.input : undefined;
 const fields = (sheet: Sheet): Field[] => {
-  if (sheet.place?.tool === 'jev-flow') return ['target', 'kind', 'done'];
-  if (sheet.place?.tool === 'jev-ask') return ['target', 'effort', 'done'];
+  if (sheet.place?.destination.tool === 'jev-flow') return ['target', 'kind', 'done'];
+  if (sheet.place?.destination.tool === 'jev-ask') return ['target', 'effort', 'done'];
   return ['target', 'model', 'thinking', 'done'];
 };
 const fieldLabel: Record<Field, string> = { target: 'target', model: 'model', kind: 'Flow kind', thinking: 'thinking', effort: 'Effort', done: 'done' };
@@ -50,10 +50,6 @@ export function finishChain(state: MonitorState): MonitorState {
   const roles = state.control.roles, nav = roles.nav;
   return { ...state, overlay: undefined, control: { ...state.control, roles: { ...roles, nav: { ...nav,
     cursor: controlRoleItem(chain.role.role), revealed: undefined } } } };
-}
-
-function fill(place: DraftPlace, field: 'model' | 'kind' | 'thinking' | 'effort', value?: string): DraftPlace {
-  return place.fields?.[field] === value ? place : place.project({ ...place.intent.fields, [field]: value ?? null });
 }
 
 type Option = { label: string; value?: string; target?: DraftPlace; off?: boolean; missing?: boolean; until?: number; advanced?: boolean };

@@ -12,7 +12,7 @@ import { ProjectCollector } from '../../dist/collectors/project-board.js';
 import { handleMonitorInput, renderMonitor } from '../../dist/render/monitor.js';
 import { finishChain } from '../../dist/render/chain-input.js';
 import { pickView } from '../../dist/render/model-input.js';
-import { controlFacts, editPlaces, editPreset, previewDraft } from '../../dist/roles/role-control.js';
+import { controlFacts, editDraftField, editPlaces, editPreset, previewDraft } from '../../dist/roles/role-control.js';
 import { createPanelActions } from '../../dist/panel/actions.js';
 import { WorkbenchInputDecoder } from '../../dist/utils/workbench-input.js';
 import { chainOverlay, plain, onControl, TREE } from '../fixtures/project-page.mjs';
@@ -506,7 +506,7 @@ test('every offered offline/live Pi row round-trips through quick and draft inte
       put(path, original);
       const expectedModel = row.value || place.piModel.defaultId;
       const expectedState = row.value === 'LAB/exhausted' ? 'exhausted' : 'active';
-      const run = role.editor.places.map((slot, at) => at === index ? slot.project({ model: row.value || null }) : slot);
+      const run = role.editor.places.map((slot, at) => at === index ? editDraftField(slot, 'model', row.value || undefined) : slot);
       const advertised = previewDraft(run, lists, now);
       assert.equal(advertised[index].model, expectedModel, row.id);
       const edit = sheet ? { op: 'draft', name: 'copied', slots: run.map(slot => slot.intent) }
@@ -532,7 +532,7 @@ test('clear to a settings-attributed model keeps the native argument and quota k
   const role = facts.roles.find(r => r.role === name), [place] = role.places;
   const row = pickView({ place, lists: facts.models }, { role: name, index: 0, place, text: '' }).entries.find(row => row.id === 'default');
   assert.deepEqual([row.model, row.value, row.until], [model, '', undefined]);
-  const cleared = role.editor.places[0].project({ model: null });
+  const cleared = editDraftField(structuredClone(role.editor.places[0]), 'model');
   const [advertised] = previewDraft([cleared], facts.models, now);
   assert.deepEqual([advertised.model, advertised.provider, advertised.state], [null, 'Lab', 'active']);
   const saved = editPreset(home, f.root, f.env, { role: name, op: 'draft', revision: role.revision, switches: role.switches, slots: [cleared.intent] });
