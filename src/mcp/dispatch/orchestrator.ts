@@ -79,7 +79,7 @@ import { failCli, dispatchCli, supervisorPid, supervisorAlive, spawnCliSuperviso
 import { plainSkillName, dispatchPi } from './harness-pi.js';
 import {
   piOptionKeys, placementOverrides, hasPiPlacement, roleCwd, registry, launchPlan, evenPlanner, harnessSwitchFailure,
-  replayOptions, harnessesSourceFor, argsForPlace,
+  replayOptions, harnessesSourceFor, argsForPlace, resolvePiPlacement,
 } from './places.js';
 import { ensureWatcher, launchError, launchFailure, canTryNext, rejectLaunch, resolveWorkspace, run, refusedBeforeInput, type DispatchResult } from './proc.js';
 import { SHELL_WORKER_UNSUPPORTED, herdrEndpoint, herdrWorkerPreflight, isShellLaunchedWorker } from '../../runtime/herdr-socket.js';
@@ -751,7 +751,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
       ticket: routingTicketText(tracker, args.ticket), context_files,
     }));
   }
-  const plan = await even?.() ?? launchPlan(found, chain, now, args, routing, onEntry, retryInput, route, !!landCwd);
+  const plan = await even?.() ?? launchPlan(found, chain, now, args, routing, onEntry, retryInput, route, !!landCwd, !!advisor);
   if (repairPreset) {
     if (!plan.candidates.length) return repairRefusal(plan.effective.reason ?? 'no compatible place');
     // Match launchPlace's CLI trust check before reserving a slot or creating a worktree.
@@ -1296,7 +1296,7 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
     const launchArgs = argsForPlace(args, candidate.place, retryInput);
     if ('code' in prepared) continue; // Explicit harness-only options still constrain this dispatch.
     if (base.workflow_cheap && prepared.place.harness === 'bro') { reason = 'Workflow role now has a browser place; re-plan'; break; }
-    const { place, options } = prepared;
+    const { place, options, modelFromArgs, thinkingFromArgs } = prepared;
     // A plan can outlive the quota snapshot it was built with (e.g. while scouting).
     const skipExhausted = async (until: string) => {
       skipped.set(candidate.key, until);
@@ -1325,7 +1325,8 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
       model: candidate.model.value, bro: place.harness === 'bro' ? place : undefined,
       ...(place.harness === 'bro' ? {} : {
         thinking: place.thinking ?? candidate.thinking.value,
-        model_source: route && route.source !== 'caller' ? candidate.model.source : hooks.modelSource ?? candidate.model.source,
+        model_source: modelFromArgs ? effective.chain_source_file ?? effective.source_file
+          : route && route.source !== 'caller' ? candidate.model.source : hooks.modelSource ?? candidate.model.source,
       }),
       ...(place.harness === 'cli' ? { cli: {
         agent: place.agent!, can_continue: (effective.harness === 'bro' ? chain.can_continue : effective.can_continue) === true,
@@ -1374,7 +1375,7 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
       inputAdmitted = true;
     }
     if (role === 'sonic' && place.harness !== 'bro' && !('code' in briefContext)) {
-      if (args.thinking !== undefined) nextJob.thinking_source = 'explicit';
+      if (args.thinking !== undefined || thinkingFromArgs) nextJob.thinking_source = 'explicit';
       else {
         const picked = await (sonicPick ??= pickSonicThinking(hudHome, task, chain.thinking_choices));
         // A quota mark can arrive while the Decision API call is in flight.
@@ -1612,6 +1613,13 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
     batch_flow: automatic || answerRequest ? current.batch_flow : undefined,
     headless_task_fence: automatic ? taskFence(current) : undefined,
     send_outcomes: [...(current.send_outcomes ?? []), ...delivered, ...(automatic ? [] : [outcome])] };
+  // Older receipts kept placement flags in pi_args; resume what that worker actually used.
+  if (place.harness === 'pi' && !next.selection_advisor && next.pi_args && hasPiPlacement(next.pi_args)) {
+    const placement = resolvePiPlacement(next.pi_args, next.model, next.thinking);
+    if ('error' in placement) return;
+    const { model, thinking, pi_args } = placement;
+    Object.assign(next, { model, thinking, pi_args });
+  }
   const answerFile = answerRequest && join(dir, jobFiles.qa, `${answerRequest}.answer.md`);
   if (answerRequest && answerFile) {
     if (!jobCache.readQa(dir).openIds.includes(answerRequest)) return { ok: false, code: 'question_not_open' };

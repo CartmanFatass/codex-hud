@@ -157,7 +157,26 @@ test('create refuses caller Pi placement flags and does not inherit placement ov
   const receipt = JSON.parse(fs.readFileSync(join(next.task_dir, 'job.json')));
   assert.equal(receipt.model, owner.model);
   assert.equal(receipt.thinking, owner.thinking);
-  assert.deepEqual(receipt.pi_args, owner.pi_args);
+  assert.deepEqual(receipt.place.pi_args, owner.pi_args);
+});
+
+test('one-job Pi model and thinking overrides beat configured Pi flags', async t => {
+  const f = await fixture(t);
+  const pi_args = ['--model=synthetic/flag', '--thinking', 'high'];
+  fallbackRole(f, 'imp', [{ harness: 'pi', model: 'synthetic/place', thinking: 'medium', pi_args }]);
+  const job = await f.call('hud_create', { role: 'imp', task: 'Synthetic override.', model: 'synthetic/caller', thinking: 'low' });
+  const { args } = f.commands().find(({ args }) => args[0] === 'agent' && args[1] === 'start');
+  for (const [flag, value] of [['--model', 'synthetic/caller'], ['--thinking', 'low']]) {
+    assert.deepEqual(args.flatMap((arg, i) => arg === flag ? [args[i + 1]] : []), [value]);
+  }
+  for (const filename of ['job.json', 'pi-worker.json']) {
+    const receipt = JSON.parse(fs.readFileSync(join(job.task_dir, filename)));
+    assert.equal(receipt.model, 'synthetic/caller');
+    assert.equal(receipt.thinking, 'low');
+  }
+  const detail = await f.call('hud_read', { job: job.job, detail: true });
+  assert.equal(detail.model, 'synthetic/caller');
+  assert.equal(detail.thinking, 'low');
 });
 
 test('new general jobs and instruction borrowing are refused, but a legacy general job still reads and renders', async t => {

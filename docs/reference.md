@@ -272,7 +272,8 @@ MCP never auto-loads from ambient configs. Request it with `mcp: true` on the jo
 A `pi_role` must be one of `sonic`, `implementer`, `reviewer`, `architect` (oracle), or `general`. In both modes the HUD profile supplies omitted model and thinking; the `general` pi profile leaves those fields to pi and is not a HUD role.
 A true split reserves a right helper pane.
 `--orchestrator`/`--notify` pi-argument overrides refuse.
-Use `preset`, `on`, `model` or `thinking` instead of passing Pi placement flags in `pi_args`.
+Use `preset`, `on`, `model` or `thinking` instead of passing Pi placement flags in a `hud_create` request's `pi_args`.
+In an owner-configured Pi place, `--model` and `--thinking` in `pi_args` take precedence over the place's model and thinking fields, but a one-job `model` or `thinking` override wins.
 Retrying as another role drops the old placement overrides.
 Browser (`bro`) places reject pi options.
 

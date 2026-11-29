@@ -225,6 +225,170 @@
       "comments": [],
       "created_at": "2026-11-28T20:55:06.930Z",
       "updated_at": "2026-11-28T22:21:38.832Z"
+    },
+    {
+      "number": 6,
+      "title": "Repair handoff switch: herdr-valid agent name, verified Pi launch, cross-project custody",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "From a scratch main session in a test herdr workspace, run /handoff and check that the successor reads the file, acks, the old tab closes and a running sonic job moves to the new pane",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets/05"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j3f8cd5d33d2bdaad findings 1, 2, 4 (read that report). (1) Blocker: src/cli/handoff-switch.ts names the agent `handoff-${randomUUID()}` (44 chars); the herdr fork's valid_agent_name (herdr-hud src/app/agents.rs:32-37) requires /^[a-z][a-z0-9_-]*$/ and <=32 bytes, so every real switch fails at agent.start. Use a short unique valid name and make the synthetic herdr agent.start in tests/unit/hud-handoff.test.mjs enforce the same rule. (2) Clients that rewrite argv (the Node Pi CLI sets process.title, so /proc shows exe `node`, cmdline `[\"pi\"]`) cannot be cloned from /proc: do not start a bare executable. Use a verified source of the original launch where one exists (e.g. a private bounded launch record written at startup by the HUD integration of that client, or a resolvable script path); when no verified launch exists, refuse the switch before starting anything, keep the old session and record the reason. Never infer or add permission/model flags. Add a test with this process shape. (3) Cross-project custody: a verified pane-to-pane handoff record must transfer all jobs and questions whose caller pane is the predecessor, regardless of the job's project (adoptProjectJobs filter src/roles/job-project.ts:39-40, receipt lookup src/roles/select-send.ts ~1030-1052); ordinary orphan adoption keeps its project filter. Test: a job dispatched by main in project A into registered project B goes to A's successor, not to another main in B. Budget ~120 source lines, 3 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: synthetic herdr rejects agent names that herdr's valid_agent_name rejects; the switch uses a valid name and the happy path passes",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: a predecessor with exe node and cmdline [\"pi\"] is never relaunched as bare node; without a verified launch the switch refuses before starting and keeps the old session",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Test: a cross-project job of the predecessor pane is adopted by the successor, not by another main in the job's project; orphan adoption still filters by project",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "docs/reference.md notes any client the switch refuses; the land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T01:04:00.838Z",
+      "updated_at": "2026-11-29T01:04:00.838Z"
+    },
+    {
+      "number": 7,
+      "title": "Repair admission: council seats and resumes reserve slots; queued repair keeps its fallback; default queue restart",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "Start 6 imp jobs on sol with a small brief and watch the 6th queue (pool 5), then check the statusline queued count",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets/04",
+        "role-presets/02"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j3f8cd5d33d2bdaad findings 3, 5, 7 (read that report). (3) machineCap/pools must cover the actual model workers: council seat jobs (currently bypass via enforceCap `!parentJob` in src/mcp/dispatch/orchestrator.ts ~807 and isCountedJob excluding parent_job children in src/roles/concurrency.ts) reserve pool + machine slots; the council container itself does not count. A native resume that goes closed->working (orchestrator ~1640-1648) must get a slot or queue while keeping its native identity. Workflow leads and land-repair replacements stay exempt (a lead answering a waiting worker must never deadlock behind the cap): state that exemption in docs/reference.md. Sonic stays outside. (5) A repair that queues for capacity and whose repair preset then becomes missing/unavailable/exhausted before input must run the same brief on normal imp placement with route.fallback recording why (orchestrator ~1120-1138 only retries even placements; the queued launcher lacks the initial startup-quota fallback). A merely full pool still waits. (7) With no default imp cap, src/mcp/ticket-queue.ts stores max_parallel 0 for an unspecified limit and resumeQueueAfterAnswer passes 0 back, which startTicketQueue rejects (<1) and the catch swallows, leaving the run paused. Omit the limit on restart when it means unlimited (or store undefined); test answering a handed-back question on a run started without max_parallel. Budget ~120 source lines, 4 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: with machineCap/pool full, a council's model seats queue (container not counted); a closed job's native resume queues with its identity kept and starts when a slot frees",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: a queued repair whose repair preset becomes exhausted before input runs on normal imp placement with route.fallback; a full pool alone keeps it queued",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Test: answering a handed-back question on a queue run started without max_parallel resumes the run",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "docs/reference.md states the lead and land-repair exemptions; the land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T01:04:00.838Z",
+      "updated_at": "2026-11-29T01:04:00.838Z"
+    },
+    {
+      "number": 8,
+      "title": "Repair Pi placement: one resolved model/thinking for argv, receipt and pool admission",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets/01",
+        "role-presets/04"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j3f8cd5d33d2bdaad finding 6 (read that report). A Pi place keeps its configured pi_args (src/mcp/dispatch/places.ts ~41-61) and src/mcp/dispatch/pi-worker-argv.ts ~109-118 gives --model/--thinking in those args precedence over job.model/job.thinking, while pool admission (orchestrator ~132-141) uses the candidate model. Result: an owner-requested override (model/thinking on hud_create) can silently not apply, and a configured --model can charge the wrong pool. Resolve the final placement once (one-job override beats place pi_args for model/thinking; otherwise the place's flag wins) and use that one value for argv, the job receipt/hud_read detail, and pool admission. Coordinate with the sibling admission repair ticket in this run: build on your base and keep the change local to placement resolution. Budget ~60 source lines, 2 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: a Pi place with --thinking high in pi_args and a caller thinking low override launches with low and records low",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Test: a Pi place whose pi_args name a model of another family is admitted against that model's pool and the receipt shows that model",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "The land gate passes",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T01:22:59.967Z",
+        "job": "jeff39039e1f5af2e",
+        "flow": "feff39039e1f5af2e",
+        "replay_base": "13244cf655815cae8ba69ad9e3035341c3f92133",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T01:04:00.838Z",
+      "updated_at": "2026-11-29T01:22:59.967Z"
+    },
+    {
+      "number": 9,
+      "title": "Repair ticket store: keep raw legacy roles on write; drop stale instruction-borrowing docs",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets/02",
+        "role-presets/03"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j3f8cd5d33d2bdaad finding 8 and its docs note (read that report). src/tickets/store.ts validateTicketFeature runs Object.assign(ticket, legacyRolePlacement(ticket.role)) and serializeTicketFeature reuses it, so editing ticket 1 rewrites an untouched sibling from `frontier-imp` to `imp` + today's repair preset (pinning it against later repairPreset changes) and overwrites any stored preset. Keep the stored role/preset raw on the write path; apply the legacy projection only where tickets are read for display, dispatch or placement, and never let it override an explicitly stored preset. Also remove the stale instruction-borrowing guidance in docs/reference.md (~523) and docs/ARCHITECTURE.md (~310) left after role-presets/03. Budget ~40 source lines, 2 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: editing one ticket in a feature leaves a sibling stored with role frontier-imp byte-identical; dispatch still maps it to imp + current repairPreset",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Test: a legacy-role ticket with an explicit stored preset dispatches on that preset",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "No instruction-borrowing guidance remains in docs/reference.md or docs/ARCHITECTURE.md; the land gate passes",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T01:04:00.838Z",
+      "updated_at": "2026-11-29T01:04:00.838Z"
     }
   ]
 }

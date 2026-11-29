@@ -83,12 +83,6 @@ export function piWorkerArgv(
       ? /^(?:-[cpr]|--(?:no-session|continue|resume|fork|session(?:-id|-dir)?|print|mode|task-dir|dispatch-slot|role-output|qa-dir|qa-timeout))(?:=|$)/.test(arg)
       : /^(?:-p|--(?:print|mode|task-dir|dispatch-slot|role-output|qa-dir|qa-timeout))(?:=|$)/.test(arg)))
       throw Error(`pi_args cannot override the ${headless ? 'headless' : 'tab'} session lifecycle`);
-    const placement = /^(--(?:model|provider|thinking))=(.*)$/.exec(arg);
-    if (placement) {
-      extra.splice(i, 1, placement[1]!, placement[2]!);
-      i++;
-      continue;
-    }
     if (/^(?:--exclude-tools|-xt)(?:=|$)/.test(arg)) {
       const inline = arg.includes('=');
       const value = inline ? arg.slice(arg.indexOf('=') + 1) : extra[i + 1];
@@ -107,14 +101,7 @@ export function piWorkerArgv(
     if (equal < 0) extra[i] = list;
     else { extra.splice(i, 1, arg.slice(0, equal), list); i++; }
   }
-  const flag = (key: string) => {
-    for (let i = extra.length - 1; i >= 0; i--) {
-      if (extra[i] === `--${key}`) return extra[i + 1];
-    }
-  };
-  const explicitModel = flag('model'), explicitThinking = flag('thinking');
-  const model = explicitModel ?? job.model ?? undefined, thinking = explicitThinking ?? job.thinking ?? undefined;
-  const provider = flag('provider');
+  const model = job.model ?? undefined, thinking = job.thinking ?? undefined;
   if (headless && !sonic && !session) throw Error('Missing pi worker session file');
   writeContract(dir, {
     version: 1,
@@ -123,7 +110,7 @@ export function piWorkerArgv(
     instructions,
     guard,
     session,
-    model: provider && model && !model.includes('/') ? `${provider}/${model}` : model,
+    model,
     thinking,
     explicitTools,
     tps: job.tps !== false,
@@ -131,8 +118,8 @@ export function piWorkerArgv(
       ? { tab: { profile, ...(effortSource ? { effortSource } : {}) } }
       : {}),
   });
-  if (model && explicitModel === undefined) args.push('--model', model);
-  if (thinking && explicitThinking === undefined) args.push('--thinking', thinking);
+  if (model) args.push('--model', model);
+  if (thinking) args.push('--thinking', thinking);
   if (!headless) {
     const base = [...args, '--exclude-tools', excluded.join(','), ...resources, ...extra];
     return session ? [...base, '--session', session] : base;

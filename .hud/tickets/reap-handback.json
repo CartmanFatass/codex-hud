@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "feature": "reap-handback",
+  "tickets": [
+    {
+      "number": 1,
+      "title": "hud-reap treats a pane that vanished mid-check as already gone",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Seen 2026-11-29 on role-presets run qf52e8e357f078b51: lead jda35499fa3851e0c closed after its declared report, its pane exited, and the close was refused with `hud-reap: herdr pane process-info --pane w5P:p29: {\"error\":{\"code\":\"pane_not_found\"...}}`.\n\nCause: `query` in `src/runtime/reap-tab.ts` throws on any non-zero herdr reply, so a pane that disappears between `pane list` and `pane process-info` (root, helper or per-pane loop) becomes a refusal instead of a fresh inspection.\n\nFix: on `pane_not_found` from `pane process-info` (and only that code), re-run the inventory once. If the recorded pane set is now absent and the recorded PID/start is no longer live, report it the way an already-reaped tab is reported (success). If the pane set changed in any other way, keep refusing as today. Never close anything on the strength of the error alone; every other herdr error stays a refusal. Keep the one-line stderr diagnostics watch-runtime parses.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A synthetic herdr that lists the pane and then answers `pane_not_found` to process-info, with the worker process gone, makes hud-reap succeed without closing anything",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "The same race with the recorded process still live, or with a different pane set on re-inventory, still refuses",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Other herdr errors from process-info still refuse with the existing message",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "Existing reap-tab tests pass unchanged",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T01:05:40.837Z",
+      "updated_at": "2026-11-29T01:05:40.837Z"
+    },
+    {
+      "number": 2,
+      "title": "A hand-back after a lead close refusal keeps the lead's decision",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Seen 2026-11-29 on run qf52e8e357f078b51: the acceptance lead decided `repair` and added role-presets/06-09, its close was refused (reaper error), the run held for main, main answered `resume`, and the run completed with verdict finish. 06-09 were never dispatched; main had to start a second run.\n\nCause: in `src/mcp/ticket-queue-step.ts`, the lead-settlement paths (accept step around the `if (!closeRes.ok)` block, and the same pattern in the assumption, ambiguity and review-lead paths) record the decision and return before applying it (`prepareTicketQueueRepair`, escalate hold, finish approval). The later hand-back answer then does not replay the recorded decision.\n\nFix: an unclosed lead is a housekeeping fact, not a reason to drop its decision. Apply the parsed decision exactly as when the close succeeds, keep `recordUnclosedLead` and the `close_error` on the decision, and surface the unclosed lead as a notice/todo for main rather than a hold. Only hold when the decision itself needs main (escalate, invalid). Do not change what counts as a valid decision.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A repair decision whose lead close is refused dispatches the repair tickets in the same run and records the unclosed lead",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "A finish decision with a refused close finishes and lists the unclosed lead",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "An escalate or invalid decision with a refused close still holds for main",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "The unclosed lead appears in hud_read for the run",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T01:05:40.837Z",
+      "updated_at": "2026-11-29T01:05:40.837Z"
+    }
+  ]
+}
