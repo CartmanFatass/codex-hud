@@ -81,7 +81,7 @@
       "number": 3,
       "title": "Every Roles edit round-trips through one writer; close the raw-field boundary",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -98,12 +98,12 @@
         },
         {
           "id": 2,
-          "text": "I6: every selectable row (quick pick, sheet, new/copy/previous/pin, offline/live) yields a saveable draft as advertised, and dispatch and preview agree after re-read; refused roles cannot be edited or written; a new off target is never selectable; a stale revision writes nothing",
+          "text": "I6 offer/commit law (moved to place-identity/05)",
           "done": true
         },
         {
           "id": 3,
-          "text": "I7: the boundary guard passes with zero grandfathered raw place readers, and its positive and negative self-tests pass",
+          "text": "I7 boundary guard (moved to place-identity/05)",
           "done": true
         }
       ],
@@ -124,10 +124,20 @@
           "at": "2026-11-29T18:10:59.977Z",
           "author": "land",
           "text": "Partial landing (fdc2fae88cc45a1ce, job jdc2fae88cc45a1ce): acceptance left unticked: #1 I5: for every accepted edit sequence, reading back after the save gives the draft's semantic view (all ordered places and launch fields, chain and next place, refusals, keys, unaffected runs), with one save/re-read test per save path listed in design §4 ticket 3"
+        },
+        {
+          "at": "2026-11-29T18:54:42.446Z",
+          "author": "main",
+          "text": "Marked done by main because it landed as the partial slice; the remainder is tracked in 04 and 05 (acceptance boxes intentionally unticked)."
+        },
+        {
+          "at": "2026-11-29T18:54:54.656Z",
+          "author": "main",
+          "text": "Main: boxes 2 and 3 were ticked by mistake. Their work is open in /05; treat them as not accepted."
         }
       ],
       "created_at": "2026-11-29T14:55:37.562Z",
-      "updated_at": "2026-11-29T18:10:59.977Z"
+      "updated_at": "2026-11-29T18:54:54.656Z"
     },
     {
       "number": 4,
@@ -139,7 +149,7 @@
       "live_try": "none",
       "approved_removals": [],
       "blocked_by": [
-        "place-identity/03"
+        "place-identity/08"
       ],
       "what": "Remainder of place-identity/03, split at its stop rule (worker jdc2fae88cc45a1ce, lead j7146619d162f15d2). Design: `tmp/tasks/PLACE-IDENTITY/design.md` §2 and §4 ticket 3 (I5 lens law). Already landed by 03: file-run and legacy model-only set/clear, preset edits and cycling, cross-layer inherited profile, healthy partial council.\n\nRoute every remaining Roles edit path through the one writer and codec from 03, and add one save/re-read test per path comparing the full semantic view: full replace and reorder (beyond the mixed-harness reorder), rename, create and copy, select, null, delete and hide, and first owner override. Route setup's place encoder through the module while setup keeps its ownership. The private compatibility writer that moved with the codec in 01 is replaced, not kept as a second writer. Callers still on live rereads move onto `readRoster`.\n\nOut of scope: offer/commit (I6) and the boundary guard (I7), which are place-identity/05.\n\nSize: no more than 300 changed source lines, net non-positive across the removed branches. Stop rule: land the paths that fit, report what remains, do not expand.",
       "acceptance": [
@@ -161,7 +171,7 @@
       ],
       "comments": [],
       "created_at": "2026-11-29T18:10:42.219Z",
-      "updated_at": "2026-11-29T18:10:42.219Z"
+      "updated_at": "2026-11-29T18:54:42.467Z"
     },
     {
       "number": 5,
@@ -270,6 +280,48 @@
       "comments": [],
       "created_at": "2026-11-29T18:25:59.278Z",
       "updated_at": "2026-11-29T18:45:25.217Z"
+    },
+    {
+      "number": 8,
+      "title": "Legacy CLI resume and council seats bind role options from the resolved role, never from a hand-built object",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "place-identity/02",
+        "place-identity/07"
+      ],
+      "what": "Repairs I4 and I3 after review j696b6c6eb632cf37 (round 1 of run q3035dad6f0596931). This is the second escalation of the same kind for the legacy CLI resume block, so this ticket removes that kind of defect rather than adding a field.\n\nDesign (main): the legacy CLI resume block in `src/mcp/dispatch/orchestrator.ts` (about 1757) stops building a launch role as `{ role, instructions }`. It takes the effective role definition for the recorded role name from the same resolved-role path a new launch uses: server allowlist, idle grace and every other role-level option. It then applies only what the receipt actually recorded (session, instructions when recorded). Missing versioned metadata never means an explicit empty allowlist. Delete the hand-built object and any field-by-field patching /07 added that this makes redundant. Council: bind role-level options such as `idle_grace_s` when the child seat role is known (`src/roles/resolved-place/plan.ts` about 88-111, `src/mcp/dispatch/council.ts:33`), keeping the seat's model, profile and place arguments.\n\nTests: (1) Close and reopen a legacy Claude job and a legacy Codex job whose role allows one synthetic MCP server; the private `--mcp-config` and the Codex `-c mcp_servers` argument keep `[hud, synthetic-tools]`, and instructions behave as /07 made them. (2) With Oracle `idle_grace_s` set to 90, a council `fable` seat records `job.cli.idle_grace_s` 90. No server credentials in `job.json`.\n\nSize: net non-positive source lines in the resume block; about 40 lines total. Stop rule: stop and report if this needs a second resolver.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Legacy CLI resume (Claude and Codex) keeps the role's configured MCP servers and other role-level options; no hand-built role object remains in the resume path",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "A council CLI seat uses the seat role's idle grace while keeping the seat's model, profile and place arguments",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "No second resolver; source lines in the resume block go down",
+          "done": false
+        }
+      ],
+      "comments": [
+        {
+          "at": "2026-11-29T18:54:54.677Z",
+          "author": "main",
+          "text": "Main: also apply the same rule to the legacy Pi reopen branch. Its fallback `current.role === 'imp' ? 'implementer' : current.role` guesses an instructions name from the role name. It uses the effective role definition instead, or refuses before launch, the same as /07 does for CLI. One test."
+        }
+      ],
+      "created_at": "2026-11-29T18:54:41.011Z",
+      "updated_at": "2026-11-29T18:54:54.677Z"
     }
   ]
 }

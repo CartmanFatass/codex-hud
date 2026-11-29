@@ -24,7 +24,7 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
       replaced by 05, blocked on notices/07 (every settlement producer signs through commitSettlement, after notices/03).
       02-03 wait on 05. Run `queue-land` again once notices/07 lands.
   - Dispatch deep review: start it once place-identity/05 lands; inputs are in `tmp/tasks/DESIGN-REVIEW/deep/dispatch/inputs.md`.
-  - **Owner request:** choose the cuts in `tmp/tasks/DESIGN-REVIEW/owner-cuts.md` (19 rows, main's recommendation
+  - **Owner request:** choose the cuts in `tmp/tasks/DESIGN-REVIEW/owner-cuts.md` (20 rows, main's recommendation
     per row; N3 and Q6 need spec sentences approved).
   - place-identity (design `tmp/tasks/PLACE-IDENTITY/design.md`, cut C only), run q3035dad6f0596931: 01-02 landed;
     03 is landing as a partial slice (model-only and preset writer). Its remainder is 04 (remaining I5 paths and the
@@ -36,6 +36,9 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
   - dispatch-fixes/01-02 landed; run stopped at the second escalation of the same kind (pre-launch evidence from a
     worktree checkout failure; prewalk admission owned twice). Both go to the dispatch deep review
     (`tmp/tasks/DESIGN-REVIEW/deep/dispatch/inputs.md`).
+  - Incident 18:29 UTC: helper Sonic jfbc73781775fb8dc overwrote `~/.hud/roles/imp.json` with a fixture (an `export
+    HOME=... HUD_HOME=$HOME/.hud` expansion bug); main restored it (sol). Protection is the owner's choice (owner-cuts G2).
+    place-identity continues as run qf01f00119186c7f0 (08, then 04 and 05).
   - Settings: repairs on plain `sol`, `frontier-imp` paused; Sonic even pool (deepseek, qwen); machine cap 4, sonic
     4, imp 2. Scouts and helper Sonics are not capped (input for the dispatch review).
 - 2026-11-28 (owner asked for advice on the mature project; decisions in this session): Objective `land-flow`:
