@@ -141,12 +141,10 @@ test('ticket queue keeps going after origin MCP and pane exit; lead opens in pro
   assert.equal(f.job(reviewJob).role, 'reviewer');
   assert.equal(f.job(reviewJob).herdr_pane, undefined);
   assert.equal(f.job(reviewJob).reviewed, undefined);
-  const reviewHead = f.git(f.root, 'rev-parse', 'HEAD');
-  assert.notEqual(reviewHead, initial.start_head);
   await f.settleReview(reviewJob);
 
   await until(() => f.flow(flow).active_lead?.kind === 'accept', 15_000);
-  assert.deepEqual(f.flow(flow).reviews[0].reviewed, { base: initial.start_head, head: reviewHead });
+  assert.equal(Object.hasOwn(f.flow(flow).reviews[0], 'reviewed'), false);
   const leadId = f.flow(flow).active_lead.job;
   const leadReceipt = f.job(leadId);
   assert.equal(leadReceipt.role, 'lead');

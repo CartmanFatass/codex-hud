@@ -155,9 +155,13 @@ function landedEvidence(item: TicketQueueItem) {
   return { land, job, report: join(dir, jobFiles.report), checks: fs.existsSync(checks) ? checks : undefined };
 }
 
+export function hasCrossRepoLands(q: TicketQueue): boolean {
+  return q.tickets.some(item => item.landed && item.repo && item.repo !== q.root);
+}
+
 export function buildReviewBrief(q: TicketQueue, stepTask: string) {
   const landed = q.tickets.filter(t => t.landed);
-  const crossRepo = landed.some(item => item.repo && item.repo !== q.root);
+  const crossRepo = hasCrossRepoLands(q);
   const local = landed.some(item => !item.repo || item.repo === q.root);
   const evidence = landed.map(item => ({ item, ...landedEvidence(item) }));
   const round = q.repair_rounds ?? 0;
@@ -189,7 +193,7 @@ export function buildReviewBrief(q: TicketQueue, stepTask: string) {
     ] : []),
     ...(q.start_head && local ? [crossRepo
       ? `Tracker diff range: ${q.start_head}..HEAD (inspect with \`git diff --stat ${q.start_head}..HEAD\`)`
-      : `Context range (includes other features' commits): ${q.start_head}..HEAD`] : []),
+      : `Context range (includes other features' commits): ${q.start_head}..HEAD — do not declare this as the reviewed range.`] : []),
     '',
     'Landed tickets and design intent:',
     ...evidence.map(({ item, job, report, checks }) => {

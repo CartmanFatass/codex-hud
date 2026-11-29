@@ -39,7 +39,7 @@ import {
 import {
   appendTodos, applyLeadQuestionAnswer, assumptionOwnerApproval, buildAcceptPacket, buildAssumptionPacket,
   buildQuestionPacket, buildRemovalAmbiguityPacket, buildReviewBrief, closeLeadJob, extractAssumedLines,
-  extractRemovalsDeclaration, extractReportNotes, MAX_ANSWER_RETRIES, parseLeadReport,
+  extractRemovalsDeclaration, extractReportNotes, hasCrossRepoLands, MAX_ANSWER_RETRIES, parseLeadReport,
   recordDecision, reviewCitationFailures, WORKFLOW_WORKER_RULE, WORKFLOW_WORKER_RULE_NO_ASK,
 } from './workflow-lead.js';
 import { permissionRecheckMs as workerPermissionRecheckMs } from './worker-permissions.js';
@@ -102,7 +102,7 @@ function verifiedSourceHead(job: Job) {
   return job.worktree && resolveCommit(job.worktree.root, 'HEAD');
 }
 
-function milestoneReviewRange(q: TicketQueue): Job['reviewed'] {
+function trackerReviewRange(q: TicketQueue): Job['reviewed'] {
   if (!q.start_head || !commitSha.test(q.start_head) || !q.tickets.some(t => t.landed && (!t.repo || t.repo === q.root))) return;
   const base = resolveCommit(q.root, q.start_head);
   const head = base && resolveCommit(q.root, 'HEAD');
@@ -1549,7 +1549,7 @@ function tickJobStep(
       const meta = readReportMeta(dir, sig);
       const reviews = q.reviews ?? [];
       if (!reviews.some(r => r.job === job.job)) {
-        const reviewed = job.reviewed ?? milestoneReviewRange(q);
+        const reviewed = job.reviewed ?? (hasCrossRepoLands(q) ? trackerReviewRange(q) : undefined);
         const citations_failed = reviewCitationFailures(job, status);
         reviews.push({
           round, job: job.job,

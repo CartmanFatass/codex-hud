@@ -10,6 +10,7 @@ import { answerTicketQueueHandback, cancelTicketQueueRun, startTicketQueue } fro
 import { readTicketQueue, recordDecision, ticketQueueView, writeTicketQueue } from '../../dist/mcp/ticket-queue-state.js';
 import { countProjectWaitingRuns, executionSnapshot } from '../../dist/collectors/execution.js';
 import { stripAnsi } from '../../dist/render/colors.js';
+import { runDetailRows } from '../../dist/render/execution-run-detail.js';
 import { executionRows } from '../../dist/render/execution-view.js';
 import { buildAcceptPacket, buildRemovalAmbiguityPacket, buildReviewBrief, extractReportNotes } from '../../dist/mcp/workflow-lead.js';
 import { reportSignature } from '../../dist/roles/cli-turn.js';
@@ -1290,6 +1291,11 @@ test('refused acceptance lead closes do not stop same-run repair and finish or s
   const firstBrief = fs.readFileSync(join(f.dir(review1), 'brief.md'), 'utf8');
   assert.ok(firstBrief.includes(`- sample/01: \`git show --stat ${firstLand}\`\n`));
   assert.doesNotMatch(firstBrief, /new since previous review/);
+
+  // Move HEAD after dispatch so the explicit review range differs from the context range at settlement.
+  f.git(f.root, 'commit', '--allow-empty', '-qm', 'Advance tracker HEAD');
+  const reviewed = { base: f.git(f.root, 'rev-parse', `${firstLand}^`), head: firstLand };
+  writeFixtureFile(join(f.dir(review1), 'job.json'), JSON.stringify({ ...f.job(review1), reviewed }));
   await f.settleReview(review1);
 
   await until(() => f.flow(flow).active_lead?.kind === 'accept', 15_000);
@@ -1332,7 +1338,7 @@ test('refused acceptance lead closes do not stop same-run repair and finish or s
   const brief = fs.readFileSync(join(f.dir(review2), 'brief.md'), 'utf8');
   assert.ok(!brief.includes(unrelated));
   assert.deepEqual(brief.split('\n').filter(line => line.includes(`${q.start_head}..HEAD`)), [
-    `Context range (includes other features' commits): ${q.start_head}..HEAD`,
+    `Context range (includes other features' commits): ${q.start_head}..HEAD — do not declare this as the reviewed range.`,
   ]);
   const combined = `git show ${firstLand} ${repairFirst} ${repairLand} --`;
   const commands = [
@@ -1368,8 +1374,19 @@ test('refused acceptance lead closes do not stop same-run repair and finish or s
   assert.equal(done.state, 'completed');
   assert.equal(done.handback, undefined);
   assert.equal(f.job(lead2).reaped_at, undefined);
-  assert.equal(done.reviews.length, 2);
+  assert.deepEqual(done.reviews.map(review => review.job), [review1, review2]);
+  assert.deepEqual(done.reviews[0].reviewed, reviewed);
+  assert.equal(Object.hasOwn(done.reviews[1], 'reviewed'), false);
   const read1 = await f.call('hud_read', { job: flow });
+  assert.deepEqual(read1.reviews, done.reviews);
+  const now = Date.now();
+  const view = executionSnapshot(f.home, { workers: [], lanes: [] }, { root: f.root, pane: null, complete: true }, now);
+  const run = view.runs.find(run => run.flow === flow);
+  const panel = runDetailRows(run, 80, now).map(row => stripAnsi(row.text));
+  const shortRange = (base, head) => `${base.slice(0, 7)}..${head.slice(0, 7)}`;
+  assert.deepEqual(panel.flatMap(line => line.match(/\b[0-9a-f]{7}\.\.[0-9a-f]{7}\b/g) ?? []), [
+    shortRange(reviewed.base, reviewed.head),
+  ]);
   assert.deepEqual(read1.landed, ['sample/01', 'sample/02']);
   assert.deepEqual(read1.unclosed_leads.map(lead => lead.job), [lead1, lead2]);
   assert.ok(read1.unclosed_leads.every(lead => lead.reason === 'Synthetic close refused'));
@@ -1378,6 +1395,40 @@ test('refused acceptance lead closes do not stop same-run repair and finish or s
   assert.equal(read1.changes.length, 1);
   assert.match(read1.changes[0], /Verdict: finish: Repair verified and clean\. Todo: 1\. Unclosed leads: 2\./);
   assert.equal((await f.call('hud_read', { job: flow })).changes, undefined);
+});
+
+test('a mixed-repo milestone review keeps the tracker range fallback when no range is declared', { timeout: 30_000 }, async t => {
+  const f = await setupWorkflowProject(t);
+  const repo = join(f.root, 'synthetic-target');
+  fs.mkdirSync(join(repo, '.hud'), { recursive: true });
+  f.git(repo, 'init', '-qb', 'base');
+  f.git(repo, 'config', 'user.name', 'Synthetic');
+  f.git(repo, 'config', 'user.email', 'synthetic@example.invalid');
+  fs.copyFileSync(join(f.root, '.hud/project.json'), join(repo, '.hud/project.json'));
+  f.git(repo, 'add', '.hud/project.json');
+  f.git(repo, 'commit', '-qm', 'Synthetic target setup');
+  writeFixtureFile(join(f.home, 'projects.json'), JSON.stringify({ version: 1, projects: [{ root: f.root }, { root: repo }] }));
+  const updated = await f.call('hud_tickets', { op: 'update', feature: 'sample', ticket: 2, repo });
+  assert.equal(updated.ok, true);
+  f.git(f.root, 'add', '.hud/tickets/sample.json');
+  f.git(f.root, 'commit', '-qm', 'Point sample/02 at target repo');
+
+  const { flow } = await f.call('hud_tickets', { op: 'run', feature: 'sample', cwd: f.root, handback_to: 'main' });
+  const [local] = await f.jobs(flow, 1);
+  await f.settle(local);
+  const [, remote] = await f.jobs(flow, 2);
+  assert.equal(f.job(remote).worktree.main_root, repo);
+  await f.settle(remote);
+  await until(() => f.flow(flow).review_job, t.signal);
+  const q = f.flow(flow);
+  const brief = fs.readFileSync(join(f.dir(q.review_job), 'brief.md'), 'utf8');
+  assert.ok(brief.includes(`Tracker diff range: ${q.start_head}..HEAD (inspect with \`git diff --stat ${q.start_head}..HEAD\`)`));
+  assert.doesNotMatch(brief, /Context range|Review scope/);
+  assert.equal(Object.hasOwn(f.job(q.review_job), 'reviewed'), false);
+  await f.settleReview(q.review_job);
+  const paused = await f.end(flow);
+  assert.equal(paused.state, 'paused');
+  assert.deepEqual(paused.reviews[0].reviewed, { base: q.start_head, head: f.git(f.root, 'rev-parse', 'HEAD') });
 });
 
 test('legacy review scope uses the stored land tip or says it is unavailable', () => {

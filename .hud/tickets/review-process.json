@@ -163,7 +163,7 @@
       "number": 5,
       "title": "Commit-scoped milestone reviews no longer record start..HEAD as the reviewed range",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -177,22 +177,29 @@
         {
           "id": 1,
           "text": "A local commit-scoped milestone review whose job declared no reviewed range settles with no `reviewed` on its receipt, and neither `hud_read` nor the Review panel shows start..HEAD as reviewed",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "A review job that declared `reviewed` keeps it; cross-repo runs behave as before",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "The review brief's context-range line tells the reviewer not to declare it as the reviewed range",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T17:31:19.349Z",
+        "job": "jdac8c2e9ef21d522",
+        "flow": "fdac8c2e9ef21d522",
+        "replay_base": "1908d34f4f465bc65a374879024413cf8d12ce8a",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T15:37:43.407Z",
-      "updated_at": "2026-11-29T15:37:43.407Z"
+      "updated_at": "2026-11-29T17:31:19.349Z"
     }
   ]
 }
