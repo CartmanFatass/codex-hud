@@ -101,6 +101,27 @@ for (const [name, job, harness] of [
   if (job.bro) assert.doesNotMatch(stdout, /^processes:/m);
 });
 
+test('doctor gives legacy and versioned Pi receipts the same identity, even with stale compatibility fields', async t => {
+  const place = { harness: 'pi', pi_role: 'implementer', model: 'Lab/A/B:High', thinking: 'high' };
+  const legacy = { job: id, role: 'imp', place, model: place.model, thinking: place.thinking, used_place: 'pi (Lab/A/B:High)' };
+  const { write, run } = fixture(t, legacy, { state: 'working' });
+  const identity = async () => {
+    const { code, stdout } = await run();
+    assert.equal(code, 0);
+    return JSON.parse(/^identity: (.*)$/m.exec(stdout)[1]);
+  };
+  const expected = await identity();
+  assert.deepEqual(expected, { role: 'imp', harness: 'pi', place, model: place.model,
+    project: '/tmp/synthetic-project', used_place: legacy.used_place });
+  write('job.json', { ...legacy, project_root: expected.project, place: { harness: 'bro' }, model: 'Wrong/Model', placement: {
+    version: 1, role: { role: 'imp' }, place, options: {}, canContinue: true, index: 0, preset: null, chain: null,
+    identity: { kind: 'pi-qualified', providerKey: 'lab', localExact: 'A/B:High' }, key: 'pi:lab/A/B:High',
+    switch_ids: ['pi', 'pi:lab'], poolMatchInput: { model: place.model }, poolKey: null,
+    label: legacy.used_place, modelSource: null, requestedThinking: { value: 'high', source: null },
+  } });
+  assert.deepEqual(await identity(), expected);
+});
+
 test('doctor labels missing, corrupt and oversize records', async (t) => {
   const { dir, run, write } = fixture(t, { cli: { agent: 'claude' } });
   for (const body of ['{', ' '.repeat(64 * 1024) + '{}', null]) {

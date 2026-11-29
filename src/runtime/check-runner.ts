@@ -1,5 +1,6 @@
 /** Run main-session checks once for the declared report. Never write lifecycle state. */
 import { checkBinding, CHECKS_FILE, CHECK_TIMEOUT_MS, readCheckReceipt, sameChecks } from '../roles/job-checks.js';
+import { decodeJobPlacement } from '../roles/resolved-place/index.js';
 import { publishRunnerLifetime } from '../utils/runner-lifetime.js';
 import { procStat } from '../utils/proc.js';
 import { readJsonFile, writeJsonPrivate } from '../utils/atomic-fs.js';
@@ -49,7 +50,7 @@ export function main() {
   lock.on('error', (error) => { if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error; });
   lock.listen(`\0myhud-check-${createHash('sha256').update(dir).digest('hex')}`, async () => {
     try {
-      const job = readJsonFile(join(dir, jobFiles.job)) as Job;
+      const job = decodeJobPlacement(readJsonFile(join(dir, jobFiles.job))) as Job;
       const binding = checkBinding(dir, job, readJsonFile(join(dir, jobFiles.status)) as JobStatus);
       if (!binding || !sameChecks(binding, expected)) return;
       const prior = readCheckReceipt(dir);

@@ -10,6 +10,7 @@ import { recordStopOrigin } from '../roles/job-archive.js';
 import { fileStampOf } from '../roles/job-index-cache.js';
 import { reapWorkerTree, tabTreeGrant } from '../roles/worker-tree.js';
 import { removeQueuedJob } from '../roles/concurrency.js';
+import { decodeJobPlacement } from '../roles/resolved-place/index.js';
 import { OBJECTIVE_HASH } from '../collectors/objectives.js';
 import { hasHerdrHiddenTabs, hasHerdrHiddenTabsPeek, herdrEndpoint, request as herdrRequest } from '../runtime/herdr-socket.js';
 
@@ -124,7 +125,7 @@ export async function stopJob(jobDir: string, env: NodeJS.ProcessEnv): Promise<{
     const { result, complete, issue } = await reapWorkerTree(jobDir, status, () => {
       const currentSession = readSessionLaunch(jobDir);
       const sameLaunch = !initialSession || currentSession?.stamp === initialSession.stamp;
-      if (sameLaunch && isRecord(readJson(join(jobDir, 'job.json'))?.cli) && status?.state === 'idle_grace') {
+      if (sameLaunch && isRecord(decodeJobPlacement(readJson(join(jobDir, jobFiles.job)))?.cli) && status?.state === 'idle_grace') {
         try { fs.writeFileSync(join(jobDir, jobFiles.closeRequested), '', { flag: 'wx', mode: 0o600 }); }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
       }

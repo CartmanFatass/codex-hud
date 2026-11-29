@@ -488,7 +488,7 @@ function recordSessions(dir: string, job: Job, status: Partial<JobStatus>, piFil
   const receipt = { ...latest, sessions: merged };
   try { writeJsonAtomic(jobFile, receipt, 2); }
   catch (error) { warn(`sessions ${job.job}`, `record sessions ${job.job}: ${(error as NodeJS.ErrnoException).code ?? 'unknown'}`); }
-  return receipt;
+  return decodeJobPlacement(receipt);
 }
 const isSonicSession = (job: Job, status: Partial<JobStatus>) => status.slot === 'sonic' || (job.headless && job.role === 'sonic');
 function hasLocalPiSession(dir: string, job: Job, status: Partial<JobStatus>, localFiles: string[]) {

@@ -1,4 +1,5 @@
 import { lookupModelEntry, SHIPPED_MODELS_CATALOG } from '../models/catalog.js';
+import { piProviderKey } from '../models/pi-identity.js';
 
 /** Vendor marks shared by the panel and the pi footer. Recognisable model vendors win over gateways. */
 export interface ProviderMark {
@@ -31,7 +32,7 @@ export function providerMark(
   if (!model) return null;
   const name = (model.id ?? model.name ?? '').toLowerCase();
   const vendor = VENDOR_MATCHERS.find(({ pattern }) => pattern.test(name))?.id ?? null;
-  const id = (model.provider ?? '').toLowerCase();
+  const id = piProviderKey(model.provider ?? '');
   const mark =
     PROVIDERS[vendor ?? id] ??
     (/localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]/.test(model.baseUrl ?? '') ? PROVIDERS.litellm : null);

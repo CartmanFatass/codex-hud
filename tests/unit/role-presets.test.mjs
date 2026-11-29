@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { currentPreset, plan, readRoster, roleRegistry } from '../../dist/roles/roster.js';
+import { currentPreset, plan, readRoster, roleRegistry, switchRevision } from '../../dist/roles/roster.js';
 import { controlFacts, editPlaces, editPreset } from '../../dist/roles/role-control.js';
 import { readJsonBounded } from '../../dist/utils/atomic-fs.js';
 
@@ -300,15 +300,20 @@ test('create and whole-chain saves only materialize the changed named chain and 
   const f = fixture(t), { presets: _, ...shipped } = stored(join(bundled, 'roles/imp.json'));
   assert.equal(edit(f, { op: 'select', name: 'hydrogen' }).ok, true);
   assert.deepEqual(stored(f.file), { ...shipped, active_preset: 'hydrogen' });
-  const authored = { name: 'own', run: [{ harness: 'pi', pi_args: ['--verbose'], extra: { nested: true } }] };
+  const authored = { name: 'own', run: [{ harness: 'pi', pi_args: ['--verbose'], vendor_meta: { nested: true } }] };
   f.put(f.file, { ...f.own, presets: [authored], active_preset: 'own' });
-  const old = f.registry(), original = old.roles().get('imp'), revision = old.revision(original);
-  assert.equal(edit(f, { op: 'create', name: 'copy', revision, run: old.editableRun(original) }).ok, true);
+  const evidence = () => {
+    const registry = f.registry(), role = registry.roles().get('imp');
+    const context = registry.routing();
+    assert.equal('editableRun' in registry, false);
+    assert.doesNotMatch(JSON.stringify(registry.draftRun(role, context)), /vendor_meta/);
+    return { revision: registry.revision(role), switches: switchRevision(context.disabled) };
+  };
+  const opened = evidence();
+  assert.equal(edit(f, { ...opened, op: 'draft', name: 'copy', slots: [{ index: 0 }] }).ok, true);
   assert.deepEqual(stored(f.file).presets, [authored, { ...authored, name: 'copy' }]);
-  assert.equal(edit(f, { op: 'delete', revision }).message, 'Role changed on disk; reopen the action');
-  const current = f.registry(), role = current.roles().get('imp');
-  const run = current.editableRun(role).map((place) => ({ ...place, model: 'synthetic/new' }));
-  assert.equal(edit(f, { op: 'run', run, revision: current.revision(role) }).ok, true);
+  assert.equal(edit(f, { ...opened, op: 'delete' }).message, 'Role changed on disk; reopen the action');
+  assert.equal(edit(f, { ...evidence(), op: 'draft', slots: [{ index: 0, fields: { model: 'synthetic/new' } }] }).ok, true);
   assert.deepEqual(stored(f.file), { ...f.own, active_preset: 'copy',
     presets: [authored, { name: 'copy', run: [{ ...authored.run[0], model: 'synthetic/new' }] }] });
   const reread = f.registry(), configured = reread.roles().get('imp'), assigned = reread.assignment(configured, 0);
@@ -323,9 +328,9 @@ const readEdit = (f, role = 'imp', root = bundled) => {
   const configured = snapshot.configured.get(role);
   const view = snapshot.view.get(role);
   const save = (change, revision = snapshot.registry.revision(configured)) =>
-    snapshot.registry.saveRoleEdit(configured, revision, change, editClock);
+    snapshot.registry.saveRoleEdit(configured, revision, change, editClock,
+      change.op === 'draft' ? switchRevision(snapshot.context.disabled) : undefined);
   return { ...view, configured, save, semanticView: () => snapshot.semanticView(configured),
-    editable: () => snapshot.registry.editableRun(configured),
     dispatch: () => plan({ registry: snapshot.registry, role: configured, now: editClock, context: snapshot.context }, { args: {} }) };
 };
 const launch = ({ origin, model, thinking, ...slot }) => ({ ...slot, model: model.value, thinking: thinking.value });
@@ -408,7 +413,7 @@ test('mixed-harness reorder reads back the same slots and only selects an eligib
   f.put(join(f.hud, 'harnesses.json'), { disabled: ['pi:lab'], agy: { state_trust: 'turn' } });
   for (const command of ['pi', 'herdr', 'agy', 'jev-ask']) fs.writeFileSync(join(f.cwd, command), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
   const before = readEdit(f), order = [2, 0, 1];
-  before.save({ op: 'run', run: order.map(i => run[i]) });
+  before.save({ op: 'draft', slots: order.map(index => ({ index })) });
   const after = readEdit(f);
   assert.deepEqual(after.fileChain.slots.map(launch), order.map(i => launch(before.fileChain.slots[i])));
   assert.deepEqual(stored(f.file), { ...f.own, run: order.map(i => run[i]) });
@@ -431,14 +436,14 @@ const moved = { ...lower, run: [{ ...lower.run[0], pi_role: 'architect' }] };
 for (const [label, initial, command, expected, selected] of [
   ['replace a legacy single with a whole run', () => legacy, { op: 'run', run: replacement },
     () => ({ role: 'imp', can_continue: true, extra: 'legacy', idle_grace_s: 321, instructions: 'oracle', run: replacement }), null],
-  ['reorder a file run', owner => ({ ...owner, run }), before => ({ op: 'run', run: before.editable().reverse() }),
+  ['reorder a file run', owner => ({ ...owner, run }), { op: 'draft', slots: [{ index: 1 }, { index: 0 }] },
     owner => ({ ...owner, run: [...run].reverse() }), null],
   ['rename an inherited chain', owner => ({ ...owner, active_preset: 'lower' }), { op: 'rename', name: 'renamed' },
     owner => ({ ...owner, active_preset: 'renamed', hidden_presets: ['lower'], presets: [local, { ...moved, name: 'renamed' }] }), 'renamed'],
   ['create from an empty draft', owner => owner, { op: 'create', name: 'new', run: replacement },
     owner => ({ ...owner, active_preset: 'new', presets: [local, { name: 'new', run: replacement }] }), 'new'],
   ['copy an inherited chain', owner => ({ ...owner, active_preset: 'lower' }),
-    before => ({ op: 'create', name: 'copy', run: before.editable() }),
+    { op: 'draft', name: 'copy', slots: [{ index: 0 }] },
     owner => ({ ...owner, active_preset: 'copy', presets: [local, { ...moved, name: 'copy' }] }), 'copy'],
   ['select without replacing the file run', owner => owner, { op: 'select', name: 'local' },
     owner => ({ ...owner, active_preset: 'local' }), 'local'],

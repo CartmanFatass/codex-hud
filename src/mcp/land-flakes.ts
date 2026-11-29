@@ -12,6 +12,7 @@ import { filterTimedOutQuestions, getJobIndexCache } from '../roles/job-index-ca
 import { jobCallerPane } from '../roles/job-pane.js';
 import { sharedRoot } from '../roles/projects.js';
 import { cachedReportSignature, readReportMeta } from '../roles/report-meta.js';
+import { decodeJobPlacement } from '../roles/resolved-place/index.js';
 import { runTicketEdit } from '../tickets/archive.js';
 import { type FlakeCase } from '../tickets/flake-cases.js';
 import {
@@ -784,7 +785,7 @@ export async function settleAutoLandFlakeJob(
     try {
       // A clean STATUS is published after Pi persists any final question timeouts.
       status = readJsonFile(statusFile) as Partial<JobStatus>;
-      job = readJsonFile(jobFile) as Job;
+      job = decodeJobPlacement(readJsonFile(jobFile)) as Job;
     } catch {
       return { action: 'noop' as const };
     }

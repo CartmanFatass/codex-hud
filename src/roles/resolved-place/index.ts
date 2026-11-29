@@ -541,7 +541,7 @@ function mergeHarnessDefaults(base: Record<string, unknown>, override: Record<st
     if (harness === 'pi' && (badStrings(merged.pi_args) || piPlacementRefusal(merged.pi_args) ||
         (merged.model !== undefined && typeof merged.model !== 'string'))) continue;
     result[name] = {
-      ...merged,
+      ...Object.fromEntries(LEGACY_PLACE_KEYS.filter(key => key in merged).map(key => [key, merged[key]])),
       harness,
       ...(harness === 'cli' ? { state_trust: merged.state_trust === 'turn' ? 'turn' : 'advisory' } : {}),
     } as HarnessDefault;
@@ -1061,13 +1061,13 @@ export function roleRegistry(
     if (refused.length) throw new RefusedRoleEdit(refused);
   }
   /** Preserve authored launch fields for valid chains. */
-  function editableRun(role: Role, named?: string): RolePlace[] {
+  function editableRun(role: Role): RolePlace[] {
     const { layers, presets } = sources.get(role)!;
     const layer = layers.at(-1)!;
-    const name = named ?? currentPreset(role);
+    const name = currentPreset(role);
     const saved = name === null ? undefined : presets.get(name);
     // Legacy equality labels the file chain, but doesn't make the normalized preset its source.
-    const selected = saved && (named !== undefined || saved.preset.run === role.run) ? saved : undefined;
+    const selected = saved?.preset.run === role.run ? saved : undefined;
     const profile = implicitPiProfile(layer.file.instructions);
     const run = selected?.preset.run ?? role.run;
     return (selected?.raw.run ?? fileRun(layer.raw)).map((p, i) => {
@@ -1304,7 +1304,7 @@ export function roleRegistry(
     return { semanticView };
   }
   return { roles, invalid, invalidRole, assignment, selection, routing, snapshot, placeView, convention, project, projectConfigIgnored,
-    revision, editableRun, draftRun, draftTarget, roleRefusals, assertEditable, saveRoleEdit, setOptionalRoleEnabled };
+    revision, draftRun, draftTarget, roleRefusals, assertEditable, saveRoleEdit, setOptionalRoleEnabled };
 }
 
 const ROLE_SWITCH_LIMIT = 64 * 1024;

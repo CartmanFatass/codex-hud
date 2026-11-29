@@ -1,7 +1,8 @@
 import * as fs from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { JOB_ID_RE, type JobIndexCache } from '../roles/job-index-cache.js';
 import { readReportMeta } from '../roles/report-meta.js';
+import { decodeJobPlacement } from '../roles/resolved-place/index.js';
 import { readFileBounded, writePrivateFile } from '../utils/atomic-fs.js';
 import { firstReportProse } from '../utils/report-summary.js';
 import type { Job, JobStatus } from './job-contracts.js';
@@ -36,8 +37,10 @@ function readJson<T>(cache: JobIndexCache, file: string): T | null {
   if (res.status === 'ok') return res.value;
   if (res.status === 'missing' || res.status === 'invalid') return null;
   if (res.status === 'truncated') {
-    try { return JSON.parse(fs.readFileSync(file, 'utf8')) as T; }
-    catch { return null; }
+    try {
+      const raw: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return (basename(file) === jobFiles.job ? decodeJobPlacement(raw) : raw) as T;
+    } catch { return null; }
   }
   return null;
 }

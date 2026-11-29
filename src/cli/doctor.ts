@@ -12,6 +12,7 @@ import { isRecord, runCommand } from '../roles/herdr-run.js';
 import { herdrWorkerPreflight } from '../runtime/herdr-socket.js';
 import { JobIndexCache, JOB_ID_RE } from '../roles/job-index-cache.js';
 import { readCheckReceipt, sameChecks } from '../roles/job-checks.js';
+import { decodeJobPlacement } from '../roles/resolved-place/index.js';
 import { readFileBounded, readJsonBounded } from '../utils/atomic-fs.js';
 import { SAFE_GIT_ARGS, safeGitEnv } from '../utils/git-safety.js';
 import { isActiveProcState, isValidPid, listProcPids, readProcCmdline, readProcStat, readProcUid } from '../utils/proc.js';
@@ -53,7 +54,7 @@ export function collectDoctor(dir: string) {
   const path = (file: string) => join(dir, file);
   const jobFile = objectFile<Partial<Job>>(path(files.job));
   const statusFile = objectFile<Partial<JobStatus>>(path(files.status));
-  const j = typeof jobFile === 'object' ? jobFile : {};
+  const j = typeof jobFile === 'object' ? decodeJobPlacement(jobFile) : {};
   const s = typeof statusFile === 'object' ? statusFile : null;
   const browser = j.bro || j.jev || s?.harness === 'bro' || j.place?.harness === 'bro';
   const cli = !browser && (s?.harness === 'cli' || !!j.cli || j.place?.harness === 'cli');

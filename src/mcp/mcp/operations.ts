@@ -22,7 +22,7 @@ import { takeLease } from '../../roles/lease.js';
 import { ensureQueueWatcher, paneInfo, watching, notify } from '../../roles/notify.js';
 import { piSwitches } from '../../roles/roster.js';
 import { missingRepairPreset, repairPresetDiagnostic } from '../../roles/repair-preset.js';
-import { readRoster } from '../../roles/resolved-place/index.js';
+import { decodeJobPlacement, readRoster } from '../../roles/resolved-place/index.js';
 import { ROLE_TOOLS as tools } from '../../roles/tool-definitions.js';
 import { reapWorkerTree, tabTreeGrant } from '../../roles/worker-tree.js';
 import { readFileBounded, writePrivateFile } from '../../utils/atomic-fs.js';
@@ -409,7 +409,7 @@ async function readColdJobObservation(id: string, full: boolean, detail: boolean
     });
   } catch { return null; }
   if (!cold) return null;
-  const archivedJob = parseColdJson<Job>(cold.entries.get(jobFiles.job));
+  const archivedJob = decodeJobPlacement(parseColdJson<Job>(cold.entries.get(jobFiles.job)));
   const archivedStatus = parseColdJson<Partial<JobStatus>>(cold.entries.get(jobFiles.status));
   const reportSlice = cold.slices.get(jobFiles.report);
   const reportMeta = parseColdReportMeta(cold.entries.get(jobFiles.reportMeta), reportSlice);
