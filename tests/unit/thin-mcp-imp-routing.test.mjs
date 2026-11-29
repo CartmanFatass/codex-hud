@@ -4,11 +4,15 @@ import { promisify } from 'node:util';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { markExhausted } from '../../dist/roles/roster.js';
+import { markExhausted, roleRegistry } from '../../dist/roles/roster.js';
 import { projectJobFacts } from '../../dist/roles/job-archive.js';
+import { getJobIndexCache } from '../../dist/roles/job-index-cache.js';
+import { createSettingsFlow } from '../../dist/panel/settings-flow.js';
+import { beginNotice, readDeliveryRecord, settleNotice } from '../../dist/utils/delivery-record.js';
+import { noticeReader, taskNoticeSource } from '../../dist/workflows/events.js';
 import { defaultSettings, loadSettings } from '../../dist/settings.js';
 import { SETTING_ROWS, handleSettingsInput, renderSettingsPage, resetSettingsGroup } from '../../dist/render/settings-page.js';
-import { cardText, configureFakeDecision, fakeDecisionServer, fallbackRole, fixture, sonicTask, until, waitFixtureJob, workerFor, writeRepairPreset } from '../helpers/thin-mcp-harness.mjs';
+import { cardText, configureFakeDecision, fakeDecisionServer, fallbackRole, fixture, paneList, sonicTask, until, waitFixtureJob, workerFor, writeRepairPreset } from '../helpers/thin-mcp-harness.mjs';
 import { writeFixtureFile as write } from '../helpers/thin-mcp-files.mjs';
 import { goodTicket, setupWorkflowProject } from '../helpers/workflow-ticket-project.mjs';
 
@@ -129,6 +133,40 @@ const repairTickets = {
   '03-frontend.md': goodTicket(3).replace('**Blocked by:** none', '**Blocked by:** none\n**Repairs:** sample/01\n**Role:** frontend-imp'),
 };
 const evenPool = { impPlacement: 'even', impEvenPool: ['small'] };
+const repairNotice = 'Missing Imp preset frontier (repairPreset); repairs use normal placement';
+const repairMarker = job => join(job.task_dir, 'repair-preset.noticed');
+const dispatchWithoutPane = async (f, request_key) => {
+  const module = new URL('../../dist/mcp/dispatch/orchestrator.js', import.meta.url).href;
+  const input = { role: 'imp', ticket: 'sample/02', request_key, mode: 'headless' };
+  const script = `import { dispatchTicketJob } from ${JSON.stringify(module)};
+    console.log(JSON.stringify(await dispatchTicketJob(${JSON.stringify(input)}, undefined)));`;
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script], { cwd: f.root, env: f.env, encoding: 'utf8' });
+  return JSON.parse(stdout);
+};
+
+test('Settings warns for a missing preset only when the registered project has Imp', async t => {
+  const f = await setupWorkflowProject(t);
+  writeRepairPreset(f);
+  settings(f, { repairPreset: 'frontier' });
+  const registry = roleRegistry(f.home, f.root, f.env);
+  const draft = loadSettings(f.env);
+  const selected = SETTING_ROWS.findIndex(row => row.key === 'repairPreset');
+  const draw = () => createSettingsFlow(draft, { selected, offset: 0 }, {}, name => registry.roles().get(name))
+    .paint(80, 40, () => ({}), () => []).join('\n');
+  const file = join(f.root, '.hud', 'project.json'), project = read(file);
+  assert.equal(registry.project().registered, true);
+  assert.ok(registry.roles().get('imp').presets.some(p => p.name === draft.repairPreset));
+  write(file, JSON.stringify({ ...project, roles: ['sonic'] }));
+  assert.equal(registry.roles().has('imp'), false);
+  assert.doesNotMatch(draw(), /Missing Imp preset/);
+  write(file, JSON.stringify({ ...project, roles: ['imp', 'sonic'] }));
+  const hidden_presets = registry.roles().get('imp').presets.map(p => p.name);
+  fs.mkdirSync(join(f.root, '.hud', 'roles'));
+  write(join(f.root, '.hud', 'roles', 'imp.json'), JSON.stringify({ role: 'imp', instructions: 'implementer',
+    can_continue: true, run: [pi('daily')], hidden_presets }));
+  assert.deepEqual(registry.roles().get('imp').presets, []);
+  assert.match(draw(), /Missing Imp preset frontier \(repairPreset\)/);
+});
 
 test('Legacy stored roles and create requests use the replacement roles and presets', { timeout: 20_000 }, async t => {
   const f = await setupWorkflowProject(t, { count: 3, secondBlocker: 'none' });
@@ -287,7 +325,59 @@ test('Missing, exhausted or untrusted repair presets fall back to Imp placement 
   await dispatch('missing again after resolution', absent, 'frontier');
 });
 
-test('a repair preset deleted while queued falls back and notifies main once', { timeout: 30_000 }, async t => {
+test('main pulls the original fallback once after a successful repair dispatch while main is absent', { timeout: 20_000 }, async t => {
+  const f = await setupWorkflowProject(t, { tickets: repairTickets, fixtureOptions: { inHerdr: false } });
+  role(f, undefined);
+  settings(f, { ...evenPool, machineCap: 0 });
+  paneList(f);
+  const fallback = await dispatchWithoutPane(f, 'missing while away');
+  assert.match(fallback.route?.fallback, /Skipped repair preset frontier:.*no longer configured/, JSON.stringify(fallback));
+  assert.equal(readDeliveryRecord(repairMarker(fallback)).state, 'pending');
+  writeRepairPreset(f);
+  const restored = await dispatchWithoutPane(f, 'restored while away');
+  assert.equal(restored.route?.source, 'repair-route', JSON.stringify(restored));
+  assert.equal(restored.route.preset, 'frontier');
+  assert.equal(readDeliveryRecord(repairMarker(fallback)).state, 'pending');
+
+  // The reconnecting pull client sees main in its live pane inventory; keep the push fixture offline.
+  const pane = 'w4E:p1', source = taskNoticeSource(f.home, pane, f.root);
+  const pull = noticeReader(f.home, pane, f.root, f.env, async () => ({
+    panes: [{ pane_id: pane, agent: 'claude', cwd: f.root }], workerPanes: new Set(),
+  }));
+  const events = await source(pull);
+  assert.deepEqual(events.map(event => [event.marker, event.line]), [[repairMarker(fallback), repairNotice]]);
+  assert.equal(beginNotice(events[0]), true);
+  assert.equal(settleNotice(events[0], 'sent', 'mcp-changes'), true);
+  assert.deepEqual(await source(pull), []);
+});
+
+test('an oversized first repair fallback receipt is delivered once and later fallbacks do not repeat it', { timeout: 20_000 }, async t => {
+  const f = await setupWorkflowProject(t, { tickets: repairTickets });
+  role(f, undefined);
+  settings(f, { ...evenPool, machineCap: 0 });
+  paneList(f);
+  const fallback = await dispatchWithoutPane(f, 'missing with a large receipt');
+  assert.match(fallback.route?.fallback, /Skipped repair preset frontier:.*no longer configured/, JSON.stringify(fallback));
+  const jobFile = join(fallback.task_dir, 'job.json');
+  write(jobFile, JSON.stringify({ ...read(jobFile), stderr_tail: 'x'.repeat(70_000) }));
+  assert.equal(getJobIndexCache(f.home).readJob(fallback.job).status, 'truncated');
+  assert.equal(readDeliveryRecord(repairMarker(fallback)).state, 'pending');
+
+  paneList(f, f.env.HERDR_PANE_ID);
+  // Either transport may win. Count only the repair notice across both, and verify its original marker.
+  const prompts = () => f.fakeLog().filter(c => c.command === 'herdr' && c.args.join(' ') === `agent prompt ${f.env.HERDR_PANE_ID} ${repairNotice}`);
+  const pulled = (await f.call('hud_roster')).changes?.filter(line => line === repairNotice) ?? [];
+  await until(() => readDeliveryRecord(repairMarker(fallback)).state === 'accepted', t.signal);
+  assert.equal(pulled.length + prompts().length, 1);
+  const later = await create(f, 'Still missing.', { ticket: 'sample/02' });
+  assert.match(later.route?.fallback, /Skipped repair preset frontier:.*no longer configured/);
+  assert.ok(!later.changes?.includes(repairNotice));
+  assert.ok(!(await f.call('hud_roster')).changes?.includes(repairNotice));
+  assert.equal(readDeliveryRecord(repairMarker(later)).state, 'pending');
+  assert.equal(pulled.length + prompts().length, 1);
+});
+
+test('a repair preset deleted while queued falls back and notifies main once after restoration', { timeout: 30_000 }, async t => {
   const f = await setupWorkflowProject(t, { tickets: repairTickets });
   role(f, undefined);
   writeRepairPreset(f);
@@ -297,20 +387,29 @@ test('a repair preset deleted while queued falls back and notifies main once', {
   const queued = await create(f, 'Wait for the repair pool.', { ticket: 'sample/02' });
   assert.equal(queued.state, 'queued');
   assert.equal(queued.route.source, 'repair-route');
-  const pane = f.env.HERDR_PANE_ID;
-  write(join(f.env.HOME, 'pane-list.json'), JSON.stringify({ result: { panes: [{ pane_id: pane, agent: 'claude', cwd: f.root }] } }));
+  paneList(f); // The queue starts the fallback with no main available.
   role(f, undefined);
   // Wake the watcher without giving a stale GPT plan a slot.
   settings(f, { ...evenPool, pools: { gpt: 1 }, machineCap: 5 });
   await until(() => receipt(queued).dispatch_exit_code === 0, 8000, 'queued fallback did not launch');
   assert.equal(receipt(queued).model, 'synthetic/small');
   assert.match(receipt(queued).route.fallback, /Skipped repair preset frontier:.*no longer configured/);
-  const line = 'Missing Imp preset frontier (repairPreset); repairs use normal placement';
-  const prompts = () => f.fakeLog().filter(c => c.command === 'herdr' && c.args.join(' ') === `agent prompt ${pane} ${line}`);
-  const marker = join(queued.task_dir, 'repair-preset.noticed');
-  await until(() => fs.existsSync(marker) && read(marker).state === 'accepted', 8000, 'main was not notified');
+  const marker = repairMarker(queued);
+  assert.equal(readDeliveryRecord(marker).state, 'pending');
+  writeRepairPreset(f);
+  settings(f, { ...evenPool, pools: { gpt: 2 }, machineCap: 5 });
+  const restored = await dispatchWithoutPane(f, 'restored before push');
+  assert.equal(restored.route?.source, 'repair-route', JSON.stringify(restored));
+  assert.equal(restored.route.preset, 'frontier');
+  assert.equal(readDeliveryRecord(marker).state, 'pending');
+
+  const pane = 'w4E:p9';
+  paneList(f, pane);
+  f.drop(); // Reconnect the watcher to Herdr so the new pane inventory is reconciled.
+  const prompts = () => f.fakeLog().filter(c => c.command === 'herdr' && c.args.join(' ') === `agent prompt ${pane} ${repairNotice}`);
+  await until(() => readDeliveryRecord(marker).state === 'accepted', 12_000, 'main was not notified');
   assert.equal(prompts().length, 1);
-  assert.ok(!(await f.call('hud_roster')).changes?.includes(line));
+  assert.ok(!(await f.call('hud_roster')).changes?.includes(repairNotice));
 });
 
 test('queued repair waits for a full pool and falls back on exhaustion or startup quota', { timeout: 30_000 }, async t => {

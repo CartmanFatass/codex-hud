@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "feature": "worker-guard",
+  "tickets": [
+    {
+      "number": 1,
+      "title": "Oracle guard allows writes under the project's git-ignored tmp/",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Owner 2026-11-29: give oracle write access. Spec §2 (`docs/spec.md:55`) says only that oracle \"advises without changing tracked files or owner state\". Today the pi oracle guard (`src/harness/pi/worker/guard.ts:170-183`) refuses every path inside the project, including the git-ignored `tmp/`. Briefs that name `tmp/tasks/<WP>/...` outputs therefore fail, and main has to copy staged files by hand (oracle jobs ja9fdca077e72d6e3 and j587b92602733b9a9 hit this today).\n\nChange: in `oracle` mode, `allowed()` also accepts a destination whose physical path is inside `<projectRoot>/tmp/` or `<cwd>/tmp/`, never the `tmp` directory itself. All the existing checks stay: `..` segments, symlink resolution through `physicalPath`, hard links (`nlink > 1`) and dangling symlinks. `strict` mode is unchanged, and everything else in the repository stays refused. Bash scratch commands use the same `allowed()`, so they follow automatically; confirm that with a test. Edit (in-place) stays refused for oracle. Update the guard's refusal hint and `docs/reference.md:287` plus the matching line in `docs/reference.zh.md`.\n\nOut of scope: agy/Claude CLI oracle places, reviewer guards, and writes to tracked files.\n\nSize: about 15 source lines, plus tests in `tests/unit/pi-worker-guard.test.mjs`.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "In oracle mode, write and bash scratch writes to `<projectRoot>/tmp/tasks/X/file.md` are allowed, and so are the same writes from a worktree cwd to `<cwd>/tmp/...`",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Writes to tracked repository paths, to the `tmp` directory itself, through a symlink escaping `tmp/`, through `..`, or to a hard-linked file stay refused; strict mode refuses `tmp/` as before",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "EN and ZH references and the refusal hint name the project `tmp/` as an allowed oracle scratch location",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T14:17:35.530Z",
+      "updated_at": "2026-11-29T14:17:35.530Z"
+    }
+  ]
+}

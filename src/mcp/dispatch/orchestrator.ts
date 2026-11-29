@@ -388,9 +388,10 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
       : 'code' in escalated && escalated.code === 'role_unavailable' && 'reason' in escalated ? escalated.reason : undefined;
     if (typeof fallback !== 'string' || !fallback) return escalated;
     const ordinary = await create(target, { fallback: repairSkipped(preset, fallback) });
-    if ('repair_preset_missing' in escalated && escalated.repair_preset_missing) {
+    const missing = 'repair_preset_missing' in escalated ? escalated.repair_preset_missing : undefined;
+    if (typeof missing === 'string') {
       const job = 'job' in ordinary ? ordinary.job : isTaskReply(ordinary) ? tasks.get(ordinary.taskId)?.job : undefined;
-      if (job) await recordRepairPresetState(hudHome, sharedRoot(cwd), { name: preset, job });
+      if (job) await recordRepairPresetState(hudHome, sharedRoot(cwd), { name: missing, job });
     }
     return ordinary;
   });

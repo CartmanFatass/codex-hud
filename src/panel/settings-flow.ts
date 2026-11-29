@@ -13,6 +13,7 @@ import {
 import {
   handleSettingsConfirmation, renderSettingsConfirmation, type SettingsConfirmationFrame, type SettingsConfirmationState,
 } from '../render/settings-confirmation.js';
+import type { Role } from '../roles/roster.js';
 import { withDisplaySettings } from '../settings-runtime.js';
 import { loadSettings, saveSettings, settingsPatch, type HudSettings } from '../settings.js';
 import { herdrEndpoint, request as herdrRequest } from '../runtime/herdr-socket.js';
@@ -55,7 +56,12 @@ type SettingsEffects = {
 type SettingsFacts = NonNullable<Parameters<typeof renderSettingsPage>[3]>;
 
 /** Own the Settings draft, dirty-navigation prompt and overlaid Help. */
-export function createSettingsFlow(saved: HudSettings, place: PanelPlace['settings'] | undefined, effects: SettingsEffects, rolePresets: (role: 'imp' | 'sonic') => readonly string[]) {
+export function createSettingsFlow(saved: HudSettings, place: PanelPlace['settings'] | undefined, effects: SettingsEffects,
+  findRole: (role: 'imp' | 'sonic') => Pick<Role, 'presets'> | undefined) {
+  const rolePresets = (name: 'imp' | 'sonic') => {
+    const role = findRole(name);
+    return role ? role.presets?.map(p => p.name) ?? [] : undefined;
+  };
   const presets = () => ({ impPresets: rolePresets('imp'), sonicPresets: rolePresets('sonic') });
   // Draft edits replace values rather than mutating the opening snapshot.
   const openPage = (settings: HudSettings, position: NonNullable<PanelPlace['settings']>): SettingsPageState => ({

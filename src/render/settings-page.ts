@@ -213,7 +213,7 @@ export function withRowValue(settings: HudSettings, row: SettingRow, value: Sett
 }
 export interface SettingsPageState {
   draft: HudSettings;
-  impPresets?: readonly string[];
+  impPresets?: readonly string[]; // Undefined when Imp is absent, empty when Imp has no presets.
   sonicPresets?: readonly string[];
   poolIndex?: number;
   sonicPoolIndex?: number;
@@ -315,7 +315,7 @@ export function renderSettingsPage(
       index: i,
       back: i === selected ? Math.max(0, width - visualLength(tail)) : undefined,
     });
-    if (row.key === 'repairPreset' && state.impPresets && !state.impPresets.includes(state.draft.repairPreset)) {
+    if (row.key === 'repairPreset' && state.impPresets !== undefined && !state.impPresets.includes(state.draft.repairPreset)) {
       const warning = t(MISSING_REPAIR_PRESET, { name: state.draft.repairPreset });
       for (const text of stemLines(warning, width, theme.board.attention)) content.push({ text });
     }

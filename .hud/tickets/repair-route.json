@@ -100,6 +100,53 @@
       "comments": [],
       "created_at": "2026-11-29T13:21:49.654Z",
       "updated_at": "2026-11-29T13:59:22.029Z"
+    },
+    {
+      "number": 3,
+      "title": "Repair-preset notice: keep undelivered notices, no false warning without Imp, read large receipts",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "repair-route/02"
+      ],
+      "what": "Milestone review j30071190bc215f0d found three defects in repair-route/02. Fix all three in this one ticket and keep the fix inside the repair-preset notice and Settings diagnostic paths. Do not add a setting, a preset migration or any change to ordinary placement.\n\n1. Keep an undelivered notice until it is delivered. `recordRepairPresetState(home, root)` without a missing name (called from `src/mcp/dispatch/orchestrator.ts` ~819-823 when the preset resolves) removes the project's entry in `src/workflows/repair-preset-notices.ts` without checking delivery. Sequence that loses the notice: repair falls back because `frontier` is missing, with no main pane available; `frontier` is restored; another repair dispatches; main reconnects and gets nothing. Keep the pending occurrence (job + name) separate from the dedup state that suppresses repeats. A resolvable dispatch may end the missing state, but it must not drop an occurrence that has not been delivered.\n\n2. Distinguish 'no Imp role' from 'Imp role with zero presets'. `src/panel/controller.ts` ~206 maps a missing imp role to `[]` (the role is removed when `.hud/project.json` omits `imp`, `src/roles/roster.ts` ~694-697), so `src/render/settings-page.ts` ~318-321 warns that the preset is missing. Warn only when an Imp role exists and the selected name is not among its presets. Show no warning when the project has no Imp role. hud_roster and dispatch (`role_unavailable`) already behave correctly; match them.\n\n3. A truncated receipt must not silence the notice. `repairPresetNotices` skips every non-`ok` `readJob` result, including `truncated` (default 64 KiB cap). On `truncated`, do one bounded larger read of that indexed job.json, the same way `flakeBlock` does in `src/workflows/events.ts` ~59-64. Adapt the >64 KiB receipt case in `tests/unit/thin-mcp-land-flakes.test.mjs` ~1835.\n\nCleanup: the fallback reply already carries the missing name in `repair_preset_missing`. Use that name directly instead of rebuilding it from `preset` (`orchestrator.ts` ~391-393).\n\nBefore reporting, check every other consumer of the repair-preset notice file and of the Imp preset list in the Settings/Roles diagnostics for the same three patterns, and name each one in the report.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: fallback with main absent, then the preset is restored and another repair dispatches, then main reconnects: main receives exactly one notice naming the earlier fallback (on both the pull and the queued push path)",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Test: registered project whose project.json omits imp, with a valid owner repair preset: Settings shows no missing-preset warning. An Imp role with no matching preset still shows the warning (EN/ZH golden frames unchanged for the existing warning case)",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "Test: first fallback job.json larger than 64 KiB: the notice is still delivered once, and later fallbacks in the same state do not repeat it",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "Dispatch uses the carried `repair_preset_missing` name; existing repair-route/02 tests (missing vs exhausted vs untrusted, normal placement fallback) still pass",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T14:27:41.192Z",
+        "job": "j8cfb28689f8992f6",
+        "flow": "f8cfb28689f8992f6",
+        "replay_base": "8392b5352836a089e304d3784bd4df49461b00e8",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T14:10:02.021Z",
+      "updated_at": "2026-11-29T14:27:41.192Z"
     }
   ]
 }
