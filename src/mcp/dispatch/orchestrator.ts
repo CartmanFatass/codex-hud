@@ -29,7 +29,7 @@ import { excerptTargetEnded, excerptTargetSupported, jobProjectRoot, recordSelec
 import { readReportMeta, validPreviewPath } from '../../roles/report-meta.js';
 import { EXPERIMENT_TAG_MAX_LENGTH } from '../../roles/tool-definitions.js';
 import {
-  currentPreset, harnessDefaults, readExhausted, isQuotaFailure, markExhausted, describePlace, recordFailureExhaustion,
+  currentPreset, quotaKey, readExhausted, isQuotaFailure, markExhausted, describePlace, recordFailureExhaustion,
   piPlacementRefusal,
   type Role, type RolePlace,
 } from '../../roles/roster.js';
@@ -83,7 +83,7 @@ import { plainSkillName, dispatchPi } from './harness-pi.js';
 import { piResumeRefusal } from './pi-resume-args.js';
 import {
   piOptionKeys, placementOverrides, roleCwd, registry, launchPlan, evenPlanner, harnessSwitchFailure,
-  replayOptions, harnessesSourceFor, argsForPlace, validPiArgs,
+  replayOptions, argsForPlace, validPiArgs,
 } from './places.js';
 import { ensureWatcher, launchError, launchFailure, canTryNext, rejectLaunch, resolveWorkspace, run, refusedBeforeInput, type DispatchResult } from './proc.js';
 import { SHELL_WORKER_UNSUPPORTED, herdrEndpoint, herdrWorkerPreflight, isShellLaunchedWorker } from '../../runtime/herdr-socket.js';
@@ -568,7 +568,7 @@ function reservedPlacement(base: Job, { cwd, args, retryInput }: Pick<ReservedLa
 async function nextEvenLaunch(even: ReturnType<typeof evenPlanner>, job: Job, result: DispatchResult, reason: string) {
   // Only replay startup refusals: a worker that could have taken the brief is never relaunched here.
   if (!job.route || !job.place_key || !result.preInput || result.cleanupFailed || !isQuotaFailure(reason)) return;
-  if (!readExhausted(hudHome).has(job.place_key)) markExhausted(hudHome, job.place_key, reason);
+  if (!readExhausted(hudHome).has(quotaKey(job.place_key))) markExhausted(hudHome, job.place_key, reason);
   return even(job.route, reason);
 }
 
@@ -712,7 +712,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
     throw error;
   }
   const onName = args.on !== undefined ? required(args, 'on') : null;
-  const defaults = onName ? harnessDefaults(hudHome, bundled) : null;
+  const defaults = onName ? routing.table : null;
   const onEntry = onName ? defaults?.[onName] : undefined;
   if (onName && !onEntry) {
     return { ok: false, code: 'invalid_arguments', error: `unknown harness: ${onName}` };
@@ -1045,7 +1045,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
       else if (!job.scout_only && !job.council) void ensureQueueWatcher(pane, hudHome);
     };
     const { job, result, reason, queued } = await launchAttempts(base, { cwd: landCwd ?? cwd, args, retryInput, chain, plan, worktree }, {
-      even, modelSource: modelOverride !== undefined ? 'hud_create' : onEntry?.model !== undefined ? harnessesSourceFor(onName) : undefined,
+      even,
       beforeInput: workflow?.beforeInput,
       async prepare(job, browser, first) {
         if (first) {
@@ -1201,7 +1201,7 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
     try { routing = found.routing(now); }
     catch (error) { return failQueued(error instanceof Error ? error.message : String(error)); }
     const onName = typeof args.on === 'string' ? args.on : null;
-    const defaults = onName ? harnessDefaults(hudHome, bundled) : null;
+    const defaults = onName ? routing.table : null;
     const onEntry = onName ? defaults?.[onName] : undefined;
     if (onName && !onEntry) return failQueued(`unknown harness: ${onName}`, 'invalid_arguments');
     const presetName = typeof args.preset === 'string' ? args.preset : undefined;
@@ -1316,12 +1316,9 @@ async function launchReservedJob(base: Job, launch: ReservedLaunch, scoutOutcome
   // Keep an ordinary queued job's even planner if admission already used it; a fixed batch pins its own preset.
   const { even, repairFallback } = !base.batch_flow && (!queued || base.route?.source === 'repair-route')
     ? reservedPlacement(base, launch, found) : { even: queued?.even, repairFallback: undefined };
-  const onName = typeof args.on === 'string' ? args.on : null;
-  const onEntry = onName === null ? undefined : harnessDefaults(hudHome, bundled)[onName];
   const poolEntry = base.prewalk?.find(entry => entry.kind === 'pool');
   const { job, result, reason, queued: waiting } = await launchAttempts(base, launch, {
     even, repairFallback, callerToken: base.created_at,
-    modelSource: typeof args.model === 'string' ? 'hud_create' : onEntry?.model !== undefined ? harnessesSourceFor(onName) : undefined,
     async prepare(job, browser) {
       let briefContext = queued && browser === (plan.candidates[0].candidate.place.harness === 'bro') ? queued.context : await contextFor(args, browser);
       let scoutNote = '';
@@ -1358,7 +1355,7 @@ function observeRetrySource(job: Job) {
 
 /** Shared place selection and retry/fallback policy for an admitted job. */
 async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, worktree }: ReservedLaunch, hooks: {
-  even?: ReturnType<typeof evenPlanner>; repairFallback?: (reason: string) => Promise<LaunchPlan>; callerToken?: string; modelSource?: string;
+  even?: ReturnType<typeof evenPlanner>; repairFallback?: (reason: string) => Promise<LaunchPlan>; callerToken?: string;
   prepare(job: Job, browser: boolean, first: boolean): Promise<Extract<Awaited<ReturnType<typeof assembleContext>>, { code: string }> |
     (DispatchInput & { standing?: StandingBriefRef; exclusive?: boolean })>;
   beforeInput?: WorkflowDispatch['beforeInput'];
@@ -1394,8 +1391,9 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
     if (mark) { await skipExhausted(mark.until); continue; }
     const first = attempts.length === 0;
     if (!first && isQuotaFailure(reason)) {
-      if (candidate.key === job.place_key) continue;
-      if (!exhausted.has(job.place_key!)) markExhausted(hudHome, job.place_key!, reason);
+      const key = quotaKey(job.place_key!);
+      if (candidate.key === key) continue;
+      if (!exhausted.has(key)) markExhausted(hudHome, key, reason);
     }
     const nextJob: Job = {
       ...base, ...options, place, place_key: candidate.key, reserved_place: undefined,
@@ -1408,7 +1406,7 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
       model: candidate.model.value, bro: place.harness === 'bro' ? place : undefined,
       ...(place.harness === 'bro' ? {} : {
         thinking: place.thinking ?? candidate.thinking.value,
-        model_source: route && route.source !== 'caller' ? candidate.model.source : hooks.modelSource ?? candidate.model.source,
+        model_source: candidate.model.source,
       }),
       ...(place.harness === 'cli' ? { cli: {
         agent: place.agent!, can_continue: (effective.harness === 'bro' ? chain.can_continue : effective.can_continue) === true,

@@ -13,18 +13,15 @@ import { isModelToken, modelSourceStatus, type ModelListCache } from './model-di
 import { placeKey } from './exhausted.js';
 import { implicitPiProfile } from './pi-defaults.js';
 import { missingRepairPreset } from './repair-preset.js';
-import { readRepairPreset } from '../settings.js';
 import {
-  attributePiModel,
-  canonicalPiModel,
   clearExhausted,
   currentPreset,
   validPresetName,
-  harnessDefaults,
   BRO_TOOLS,
   evaluatePlaces,
   qualifiedPiProvider,
-  placeCatalog,
+  piProviderSwitch,
+  switchIds,
   placeReason,
   roleRegistry,
   RefusedRoleEdit,
@@ -35,7 +32,8 @@ import {
   type PlaceState,
   type Role,
   type RolePlace,
-} from './roster.js';
+} from './resolved-place/index.js';
+export { placeSwitch } from './resolved-place/index.js';
 
 type Registry = ReturnType<typeof roleRegistry>;
 const BUNDLED = fileURLToPath(new URL('../../packages/hud-mcp/', import.meta.url));
@@ -121,7 +119,6 @@ export interface ModelLists {
   editor?: {
     off: string[];
     quota: Record<string, number>;
-    providerNames?: ReadonlyMap<string, string>;
     piThinking: string[];
     cliThinking: string[];
     broThinking?: string[];
@@ -160,20 +157,17 @@ export function controlFacts(
   registry: Registry,
   hudHome: string,
   now: number,
-  readJson?: (file: string) => unknown,
-  list?: (directory: string) => string[],
-  repairPreset = readRepairPreset({ ...process.env, HUD_HOME: hudHome }),
+  snapshot = registry.snapshot(now),
+  repairPreset = snapshot.context.policy.repairPreset,
 ): ControlFacts {
   const roles: RoleFact[] = [];
-  const context = registry.routing(now), { disabled, has, providers } = context;
-  const { modelLists } = context;
-  const catalog = placeCatalog(hudHome, BUNDLED, readJson, now, list, context);
-  const table = harnessDefaults(hudHome, BUNDLED, readJson);
-  const referenced = new Set(providers.keys());
+  const { context, catalog, configured } = snapshot;
+  const { disabled, has, providers, modelLists, table } = context;
+  const referenced = new Set([...providers.keys()].map(piProviderSwitch));
   const uses = new Map<string, HarnessSwitchFact['uses']>();
   const destination = (p?: { place: RolePlace; provider?: string | null }) =>
     p ? placeDestination({ ...p.place, label: placeLabel(p.place), provider: p.provider }) : null;
-  for (const role of registry.roles(true).values()) {
+  for (const role of configured.values()) {
     const pinned = projectPinned(registry, role);
     const refused = registry.roleRefusals(role);
     const identity = {
@@ -190,21 +184,15 @@ export function controlFacts(
     const assigned = registry.assignment(role, now, undefined, context);
     const toFact = (entry: (typeof assigned.places)[number], collect = true): PlaceFact => {
       const { place, model, thinking, provider, state, until, missing, off_by } = entry;
-      if (collect && provider) referenced.add(provider);
-      let piModel: PlaceFact['piModel'];
-      if (place.harness === 'pi') {
-        const fallback = place.model === undefined ? model : registry.placeDetails(role, { ...place, model: undefined }, context.providerNames).model;
-        const { effective: defaultId, provider: defaultProvider } = attributePiModel(fallback.value, context);
-        const defaultMark = context.exhausted.get(placeKey({ harness: 'pi' }, fallback.value));
-        piModel = {
-          current: place.model === undefined ? defaultId : model.value,
-          isDefault: place.model === undefined,
-          defaultId,
-          ...(defaultId ? { defaultSource: fallback.value ? 'from pi role' : 'from pi settings' } : {}),
-          defaultOff: disabled.has('pi') || (!!defaultProvider && disabled.has(`pi:${defaultProvider}`)),
-          ...(defaultMark ? { defaultUntil: Date.parse(defaultMark.until) } : {}),
-        };
-      }
+      if (collect && provider) referenced.add(piProviderSwitch(provider));
+      const clear = registry.placeView(role, place, context).clearModel;
+      const piModel: PlaceFact['piModel'] = clear && {
+        current: place.model === undefined ? clear.display : model.value,
+        isDefault: place.model === undefined, defaultId: clear.display,
+        ...(clear.display ? { defaultSource: clear.model.value !== null ? 'from pi role' : 'from pi settings' } : {}),
+        defaultOff: clear.off,
+        ...(clear.mark ? { defaultUntil: Date.parse(clear.mark.until) } : {}),
+      };
       return {
         harness: place.harness, label: placeLabel(place), model: model.value, thinking: thinking.value, state,
         ...(thinking.value && place.thinking === undefined ? { inheritedThinking: true } : {}),
@@ -227,11 +215,9 @@ export function controlFacts(
         next, switchedNext: destination(switched) });
       uses.set(id, list);
     }
-    const editorPlace = (raw: RolePlace, fact: PlaceFact): DraftPlace => {
-      if (raw.harness !== 'pi') return { raw, fact };
-      const defaults = registry.placeDetails(role, { ...raw, model: undefined, thinking: undefined }, context.providerNames);
-      return { raw, fact, defaultModel: defaults.model.value, defaultThinking: defaults.thinking.value,
-        defaultProvider: attributePiModel(defaults.model.value, context).provider };
+    const editorPlace = (raw: RolePlace, fact: PlaceFact, configured: RolePlace): DraftPlace => {
+      const clear = registry.placeView(role, configured, context).clearModel;
+      return clear ? { raw, fact, defaultModel: clear.model.value, defaultThinking: clear.thinking.value, defaultProvider: clear.provider } : { raw, fact };
     };
     const editable = !pinned && !refused.length;
     const targets = new Map<string, DraftPlace>();
@@ -239,10 +225,10 @@ export function controlFacts(
       const key = targetKey(raw);
       if (targets.has(key) || placeReason(raw, role.instructions, false).reason) continue;
       const preview = registry.assignment(role, now, undefined, context, { run: [raw] }).places[0]!;
-      targets.set(key, editorPlace(raw, toFact(preview, false)));
+      targets.set(key, editorPlace(raw, toFact(preview, false), preview.place));
     }
     const editor = !editable ? undefined : {
-      places: registry.editableRun(role).map((raw, i) => editorPlace(raw, places[i]!)),
+      places: registry.editableRun(role).map((raw, i) => editorPlace(raw, places[i]!, assigned.places[i]!.place)),
       targets: [...targets.values()],
     };
     roles.push({
@@ -267,7 +253,7 @@ export function controlFacts(
   roles.sort((a, b) => rank(a.role) - rank(b.role) || a.role.localeCompare(b.role));
   const sites = { 'jev-ask': ['chatgpt', 'gemini'], 'jev-aistudio': ['argon'], 'jev-flow': ['flow'] };
   const ids = new Set(['pi', ...[...cliAgents].sort().map((id) => `cli:${id}`), ...BRO_TOOLS.map((id) => `bro:${id}`),
-    ...[...referenced].sort().map((id) => `pi:${id}`), ...disabled]);
+    ...[...referenced].sort(), ...disabled]);
   const harnessSwitches: HarnessSwitchFact[] = [...ids].map((id) => {
     const colon = id.indexOf(':'), prefix = id.slice(0, colon);
     const name = id.slice(colon + 1), group = id === 'pi' ? 'runner' : prefix === 'cli' ? 'cli' : prefix === 'bro' ? 'browser' : 'provider';
@@ -282,11 +268,11 @@ export function controlFacts(
   return {
     roles,
     models: {
-      pi: disabled.has('pi') ? [] : (modelLists?.pi ?? catalog.pi.offline).filter((id) => {
+      pi: disabled.has('pi') ? [] : (modelLists?.pi === undefined ? catalog.pi.offline : context.models).filter((id) => {
         const provider = qualifiedPiProvider(id);
-        return !!provider && isModelToken(id) && !disabled.has(`pi:${provider}`);
+        return !!provider && isModelToken(id) && !disabled.has(piProviderSwitch(provider));
       }),
-      piFacts: modelLists?.piFacts,
+      piFacts: context.piFacts,
       piExhausted: Object.fromEntries([...context.exhausted].flatMap(([key, mark]) =>
         key.startsWith('pi:') ? [[key.slice(3), Date.parse(mark.until)]] : [])),
       piStatus: { ...modelSourceStatus(modelLists, 'pi'), offline: modelLists?.pi === undefined,
@@ -294,7 +280,6 @@ export function controlFacts(
       cliStatus: { agy: modelSourceStatus(modelLists, 'agy'), grok: modelSourceStatus(modelLists, 'grok') },
       cli: catalog.cli.models, bro: catalog.bro.models,
       editor: { off: [...disabled], quota: Object.fromEntries([...context.exhausted].map(([id, mark]) => [id, Date.parse(mark.until)])),
-        providerNames: context.providerNames,
         piThinking: catalog.pi.thinking, cliThinking: catalog.cli.thinking, broThinking: [...SHIPPED_MODELS_CATALOG.harnesses.bro.thinking], flowKinds: catalog.bro.kinds },
     },
     harnessSwitches,
@@ -396,12 +381,12 @@ function harnessOptions(role: Role, table: Record<string, HarnessDefault>, catal
 }
 /** The same routing order as a saved chain, using the Control snapshot rather than doing I/O during paint. */
 export function previewDraft(run: DraftPlace[], lists: ModelLists, now: number): PlaceFact[] {
-  const { quota = {}, off = [], providerNames } = lists.editor ?? {};
+  const { quota = {}, off = [] } = lists.editor ?? {};
   return evaluatePlaces(run.map(({ raw, fact, defaultModel, defaultProvider, defaultThinking }) => {
     let place = raw;
     let provider;
     if (raw.harness === 'pi') {
-      const model = raw.model === undefined ? undefined : canonicalPiModel(raw.model, providerNames);
+      const model = raw.model;
       const thinking = raw.thinking;
       provider = model === undefined ? defaultProvider : qualifiedPiProvider(model);
       place = { ...raw, model };
@@ -411,11 +396,10 @@ export function previewDraft(run: DraftPlace[], lists: ModelLists, now: number):
     }
     const mark = quota[placeKey(place, defaultModel)];
     return { place, fact, missing: fact.missing,
-      switch_ids: place.harness === 'pi' ? ['pi', ...(provider ? [`pi:${provider}`] : [])] : [placeSwitch(place)],
+      switch_ids: switchIds(place, provider),
       until: mark !== undefined && mark > now ? new Date(mark).toISOString() : undefined };
   }), new Set(off)).map(({ fact, state, off_by, until }) => ({ ...fact, state, offBy: off_by, until: until ? Date.parse(until) : undefined }));
 }
-export const placeSwitch = (raw: RolePlace) => raw.harness === 'pi' ? 'pi' : raw.harness === 'cli' ? `cli:${raw.agent}` : `bro:${raw.tool}`;
 export function editPlaces(
   hudHome: string,
   cwd: string,

@@ -1,7 +1,7 @@
 /** Pure picker input: Enter returns the chosen model to its caller. */
 import type { ProjectSnapshot } from '../collectors/project-board.js';
 import { MODEL_ID_MAX } from '../roles/model-discovery.js';
-import { qualifiedPiProvider } from '../roles/roster.js';
+import { piModelKey, piProviderKey, qualifiedPiProvider, splitPiModel } from '../roles/resolved-place/index.js';
 import { placeItem, placeModels, type ModelLists, type PlaceFact, type RoleFact } from '../roles/role-control.js';
 import type { WorkbenchInput } from '../utils/workbench-input.js';
 import type { MonitorContext, MonitorOutcome, MonitorRow, MonitorState } from './monitor.js';
@@ -72,10 +72,13 @@ export function pickOf(data: ProjectSnapshot | undefined, input: ModelInput, pre
       if (p.harness !== 'pi') continue;
       const id = (p.piModel?.isDefault ?? !p.model) ? p.piModel?.defaultId : p.piModel?.current ?? p.model;
       const provider = qualifiedPiProvider(id);
-      if (provider) inUse.set(provider, (inUse.get(provider) ?? 0) + 1);
+      if (provider) {
+        const key = piProviderKey(provider);
+        inUse.set(key, (inUse.get(key) ?? 0) + 1);
+      }
     }
   }
-  const off = (data.harnessSwitches ?? []).filter((s) => s.group === 'provider' && s.off).map((s) => s.name).sort();
+  const off = (data.harnessSwitches ?? []).filter((s) => s.group === 'provider' && s.off).map((s) => piProviderKey(s.name)).sort();
   return { ...common, inUse, off };
 }
 
@@ -100,24 +103,28 @@ function matchRank(id: string, parts: string[]) {
 export function pickView(pick: ModelPick, input: ModelInput) {
   const { place, lists, presets, inUse = new Map<string, number>(), previous } = pick, needle = input.text.trim().toLowerCase();
   const currentId = place.piModel?.current ?? place.model;
-  const currentProvider = qualifiedPiProvider(currentId);
-  const isUsed = (provider: string) => provider === currentProvider || inUse.has(provider);
+  const providerKey = (provider?: string) => provider && piProviderKey(provider);
+  const currentProvider = providerKey(qualifiedPiProvider(currentId));
+  const isUsed = (provider: string) => piProviderKey(provider) === currentProvider || inUse.has(piProviderKey(provider));
   const isDefault = place.piModel?.isDefault ?? !place.model;
   const flat = place.harness !== 'pi';
+  const key = flat ? (model: string) => model : piModelKey;
+  const currentKey = currentId === null ? null : key(currentId);
+  const providerOff = (provider?: string) => !!provider && (pick.off?.includes(piProviderKey(provider)) ?? false);
   const flatOff = flat && (lists.editor?.off.includes(place.harness === 'cli' ? `cli:${place.label}` : 'bro:jev-aistudio') ?? place.state === 'off');
   const reference = (model: string, p: PlaceFact): PickEntry => {
     if (flat) return { id: `pin:${model}`, label: model, model, until: p.until,
       fact: flatOff ? 'off' : undefined, value: flatOff ? undefined : model };
     const provider = qualifiedPiProvider(model);
-    const fact = p.state === 'off' || lists.piStatus?.runnerOff || (provider && pick.off?.includes(provider)) ? 'off'
+    const fact = p.state === 'off' || lists.piStatus?.runnerOff || providerOff(provider) ? 'off'
       : !provider ? 'unknown' : undefined;
-    return { id: `pin:${model}`, label: model, model, fact, until: p.until ?? lists.piExhausted?.[model],
+    return { id: `pin:${key(model)}`, label: model, model, fact, until: p.until ?? lists.piExhausted?.[key(model)],
       value: fact ? undefined : model };
   };
   const current = currentId ? { ...reference(currentId, place), current: true } : undefined;
   const defaultId = place.piModel?.defaultId ?? undefined;
   const provider = qualifiedPiProvider(defaultId);
-  const canUnset = flat ? !flatOff : !place.piModel?.defaultOff && !lists.piStatus?.runnerOff && !(provider && pick.off?.includes(provider));
+  const canUnset = flat ? !flatOff : !place.piModel?.defaultOff && !lists.piStatus?.runnerOff && !providerOff(provider);
   const unsetLabel = defaultId ? t(place.piModel?.defaultSource === 'from pi role' ? "role's model ({model})" : "pi's model ({model})", {
     model: provider ? defaultId.slice(provider.length + 1) : defaultId,
   }) : t('clear');
@@ -125,22 +132,22 @@ export function pickView(pick: ModelPick, input: ModelInput) {
     fact: flatOff ? 'off' : defaultId && !qualifiedPiProvider(defaultId) ? 'unknown' : undefined,
     until: flat && isDefault ? place.until : place.piModel?.defaultUntil };
   const pins = new Map<string, PickEntry>();
-  if (!needle && current) pins.set(current.model!, isDefault && canUnset ? unset : current);
+  if (!needle && current) pins.set(key(current.model!), isDefault && canUnset ? unset : current);
   if (!needle) for (const preset of presets ?? []) for (const p of preset.places ?? []) {
     if (preset.name === pick.preset || p.harness !== place.harness || p.label !== place.label) continue;
     const id = p.piModel?.current ?? p.model;
     if (!id) continue;
-    const pin = pins.get(id) ?? reference(id, p);
+    const pin = pins.get(key(id)) ?? reference(id, p);
     if (pin.fact === 'off' && !pin.current) continue;
     if (preset.name !== 'default') {
       pin.tags ??= [];
       if (!pin.tags.includes(preset.name)) pin.tags.push(preset.name);
     }
-    pins.set(id, pin);
+    pins.set(key(id), pin);
   }
   const top = [...pins.values()];
-  if (!needle && previous && (previous !== currentId || isDefault)) {
-    const pinned = pins.get(previous), pin = pinned?.value ? pinned : reference(previous, { ...place, state: 'standby', until: undefined });
+  if (!needle && previous && (key(previous) !== currentKey || isDefault)) {
+    const pinned = pins.get(key(previous)), pin = pinned?.value ? pinned : reference(previous, { ...place, state: 'standby', until: undefined });
     if (!pin.fact) {
       if (pin === pinned) pin.was = true;
       else top.push({ ...pin, was: true });
@@ -150,25 +157,31 @@ export function pickView(pick: ModelPick, input: ModelInput) {
   else if (!needle && !current && (canUnset || flat && isDefault)) top.unshift(unset);
 
   const groups = new Map<string, PickEntry[]>(), parts = needle ? needle.split(/\s+/) : [];
-  const ids = new Set(placeModels(place, lists) ?? []);
+  const ids = new Map<string, string>();
+  for (const id of placeModels(place, lists) ?? []) if (!ids.has(key(id))) ids.set(key(id), id);
+  const providerLabels = new Map<string, string>();
   const matches: { entry: PickEntry; used: boolean; current: boolean; rank: number }[] = [];
   const pinned = flat && !needle ? new Set(top.map((entry) => entry.model)) : undefined;
-  for (const value of ids) {
+  for (const [id, value] of ids) {
     if (pinned?.has(value)) continue;
+    const parsed = flat ? undefined : splitPiModel(value);
+    const provider = parsed?.provider;
+    if (!flat && (!provider || providerOff(provider) || lists.piStatus?.runnerOff)) continue;
     const entry: PickEntry = { id: `model:${value}`, label: value, model: value, value: flatOff ? undefined : value,
-      current: value === currentId && (!!needle || !isDefault),
-      fact: flatOff ? 'off' : undefined, until: flat ? value === currentId ? place.until : undefined : lists.piExhausted?.[value] };
-    const slash = value.indexOf('/'), provider = value.slice(0, slash);
+      current: id === currentKey && (!!needle || !isDefault),
+      fact: flatOff ? 'off' : undefined, until: flat ? id === currentKey ? place.until : undefined : lists.piExhausted?.[id] };
     if (needle || flat) {
       const rank = matchRank(value.toLowerCase(), parts);
-      if (rank >= 0) matches.push({ entry, rank, used: !flat && isUsed(provider), current: !flat && provider === currentProvider });
-    } else {
-      const group = groups.get(provider) ?? [];
-      group.push({ ...entry, label: value.slice(slash + 1) });
-      groups.set(provider, group);
+      if (rank >= 0) matches.push({ entry, rank, used: !!provider && isUsed(provider), current: providerKey(provider) === currentProvider });
+    } else if (provider) {
+      const account = piProviderKey(provider);
+      if (!providerLabels.has(account)) providerLabels.set(account, provider);
+      const group = groups.get(providerLabels.get(account)!) ?? [];
+      group.push({ ...entry, label: parsed!.local! });
+      groups.set(providerLabels.get(account)!, group);
     }
   }
-  const useCount = (p: string) => inUse.get(p) ?? 0;
+  const useCount = (p: string) => inUse.get(piProviderKey(p)) ?? 0;
   const groupRows = (providers: string[]) => providers.flatMap((provider) => {
     const entries = groups.get(provider)!.sort((a, b) => alphabetical(a.label, b.label));
     return [{ provider, count: entries.length }, ...entries];
@@ -176,7 +189,7 @@ export function pickView(pick: ModelPick, input: ModelInput) {
   const providers = [...groups.keys()].sort(alphabetical);
   const hasUsed = !!currentProvider || inUse.size > 0;
   const used = providers.filter((p) => !hasUsed || isUsed(p)).sort((a, b) =>
-    Number(b === currentProvider) - Number(a === currentProvider) || useCount(b) - useCount(a) || alphabetical(a, b));
+    Number(piProviderKey(b) === currentProvider) - Number(piProviderKey(a) === currentProvider) || useCount(b) - useCount(a) || alphabetical(a, b));
   const other = hasUsed ? providers.filter((p) => !isUsed(p)) : [];
   const ranked = () => matches.sort((a, b) => Number(b.used) - Number(a.used) || b.rank - a.rank ||
     Number(b.current) - Number(a.current) || alphabetical(a.entry.label, b.entry.label)).map(({ entry }) => entry);

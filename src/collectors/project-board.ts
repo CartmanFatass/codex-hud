@@ -3,9 +3,7 @@ import * as fs from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { readFileBounded } from '../utils/atomic-fs.js';
-import { fileSignature } from '../utils/file-signature.js';
-import { readRepairPreset, settingsPath } from '../settings.js';
-import { executable, roleRegistry } from '../roles/roster.js';
+import { executable, readRoster } from '../roles/resolved-place/index.js';
 import { getJobIndexCache, JOB_ID_RE } from '../roles/job-index-cache.js';
 import { controlFacts, type HarnessFact, type HarnessSwitchFact, type ModelLists, type RoleFact } from '../roles/role-control.js';
 import { HarnessSwitchError } from '../roles/harness-switches.js';
@@ -223,7 +221,6 @@ export class ProjectCollector {
   private ticketStore?: ReturnType<typeof ticketStoreFor>;
   private collectMemo = new Map<string, { key: string; claimFloor: number; claimExpiry: number; snapshot: ProjectSnapshot }>();
   private resultReceipts: ResultReceipts;
-  private repairPresetMemo?: { path: string; stamp: string; name: string };
   constructor(private cwd: string, private hudHome: string, private env = process.env, private home = homedir()) {
     this.tries = new TryLog(hudHome);
     this.resultReceipts = new ResultReceipts(join(hudHome, 'events'));
@@ -299,19 +296,14 @@ export class ProjectCollector {
     if (file.truncated) throw new SyntaxError('truncated');
     return JSON.parse(file.text);
   };
-  private registry = () => roleRegistry(this.hudHome, this.cwd, this.env, this.read, this.names, undefined, this.readJson);
-  private repairPreset(): string {
-    const env = { ...this.env, HUD_HOME: this.hudHome }, path = settingsPath(env);
-    const stamp = fileSignature(path), hit = this.repairPresetMemo;
-    if (stamp !== null && hit?.path === path && hit.stamp === stamp) return hit.name;
-    const name = readRepairPreset(env);
-    this.repairPresetMemo = stamp === null ? undefined : { path, stamp, name };
-    return name;
-  }
+  private roster = (now: number) => readRoster(this.hudHome, this.cwd, now, {
+    env: this.env, read: this.read, list: this.names, readJson: this.readJson,
+  });
   /** The roles and harnesses again at once (signature-cached reads): a Control plane key shows its result before the next full collection. */
   refreshRoles(snapshot: ProjectSnapshot, now: number): void {
     try {
-      const facts = controlFacts(this.registry(), this.hudHome, now, this.readJson, this.names, this.repairPreset());
+      const roster = this.roster(now);
+      const facts = controlFacts(roster.registry, this.hudHome, now, roster);
       Object.assign(snapshot, { roles: facts.roles, harnesses: facts.harnesses, harnessSwitches: facts.harnessSwitches,
         harnessSwitchError: undefined, models: facts.models, roleCount: facts.roles.filter((r) => r.optionalEnabled !== false).length });
     } catch (error) { this.switchError(snapshot, error); }
@@ -323,19 +315,17 @@ export class ProjectCollector {
   private collectControl(out: ProjectSnapshot, now: number, controlPage = false): void {
     const radar = collectControlRadar(this.hudHome, this.env, now);
     if (radar) out.radar = radar;
-    const registry = this.registry();
-    if (controlPage) {
-      out.leases = readActiveLeases(this.hudHome, registry.project().root);
-      out.jobStats = collectControlJobStats(this.hudHome, now);
-    }
+    if (controlPage) out.jobStats = collectControlJobStats(this.hudHome, now);
     try {
-      const facts = controlFacts(registry, this.hudHome, now, this.readJson, this.names, this.repairPreset());
+      const snapshot = this.roster(now), { registry } = snapshot;
+      if (controlPage) out.leases = readActiveLeases(this.hudHome, registry.project().root);
+      const facts = controlFacts(registry, this.hudHome, now, snapshot);
       out.roles = facts.roles;
       out.harnesses = facts.harnesses;
       out.harnessSwitches = facts.harnessSwitches;
       out.models = facts.models;
       out.roleCount = facts.roles.filter((r) => r.optionalEnabled !== false).length;
-      for (const bad of registry.invalid()) out.control.push({ label: 'invalid', value: bad.reason, path: bad.path });
+      for (const bad of snapshot.invalid) out.control.push({ label: 'invalid', value: bad.reason, path: bad.path });
       const ignored = registry.projectConfigIgnored();
       if (ignored) out.control.push({ label: 'ignored', value: '.hud', path: join(ignored, '.hud') });
       const c = registry.convention();

@@ -3,8 +3,9 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { currentPreset, roleRegistry } from '../../dist/roles/roster.js';
+import { currentPreset, readRoster, roleRegistry } from '../../dist/roles/roster.js';
 import { controlFacts, editPlaces, editPreset } from '../../dist/roles/role-control.js';
+import { readJsonBounded } from '../../dist/utils/atomic-fs.js';
 
 const bundled = resolve('packages/hud-mcp');
 const pi = { harness: 'pi', pi_role: 'implementer', split: false };
@@ -100,6 +101,123 @@ test('switch writes a selector, not its run; legacy equality ignores key order b
   assert.equal(currentPreset(f.role()), 'default');
   assert.equal(currentPreset({ ...r, run: [{ ...pi, thinking: 'high' }] }), null);
   assert.equal(currentPreset({ run: [pi] }), null);
+});
+
+test('layer, legacy/run, selector and refused-slot permutations fold without uncovering another definition', t => {
+  const f = fixture(t), shipped = join(f.hud, 'shipped');
+  const paths = [join(shipped, 'roles/role.json'), f.file, join(f.cwd, '.hud/roles/role.json')];
+  const kinds = ['bundled', 'owner', 'project'];
+  f.put(join(f.hud, 'projects.json'), { version: 1, projects: [{ root: f.cwd }] });
+  fs.writeFileSync(join(f.cwd, 'pi'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  const model = (id) => ({ harness: 'pi', model: `Fixture/${id}` });
+  const base = { role: 'imp', instructions: 'implementer', can_continue: true };
+  const cases = ['model', 'models', 'provider', 'thinking'].flatMap(flag => [
+    [flag, [`--${flag.toUpperCase()}=synthetic`]], [flag, ['--verbose', `--${flag}`, 'synthetic']],
+    [flag, ['--verbose', `--${flag.toUpperCase()}`]],
+  ]);
+  for (const [layer, path] of paths.entries()) for (const legacy of [false, true]) {
+    const combinations = [undefined, null, 'desk', 'missing'].flatMap(selector => ['defined', 'hidden', 'inherited'].flatMap(presetMode =>
+      cases.map(([flag, pi_args], caseIndex) => ({ selector, presetMode, flag, pi_args, caseIndex }))));
+    for (const { selector, presetMode, flag, pi_args, caseIndex } of combinations) {
+      const index = caseIndex % 2;
+      const bad = { ...model('refused'), split: false, pi_args };
+      const run = index ? [model('healthy'), bad] : [bad, model('healthy')];
+      const winner = { ...base, ...(legacy ? bad : { run }), active_preset: selector,
+        ...(presetMode === 'defined' ? { presets: [{ name: 'desk', run: [bad] }] } : {}),
+        ...(presetMode === 'hidden' ? { hidden_presets: ['desk'] } : {}) };
+      paths.forEach((file, at) => {
+        if (at > layer) fs.rmSync(file, { force: true });
+        else f.put(file, at === layer ? winner : { ...base, instructions: 'oracle', run: [model('lower')],
+          presets: [{ name: 'desk', run: [model('lower-preset')] }] });
+      });
+      const snap = readRoster(f.hud, f.cwd, 0, { env: { PATH: f.cwd }, bundled: shipped });
+      const role = snap.configured.get('imp'), view = snap.view.get('imp');
+      assert.equal(view.selector, selector);
+      assert.equal(view.fileChain.sourceFile, path);
+      assert.deepEqual(view.fileChain.slots.map(({ kind, origin }) => [kind, origin.layerKind, origin.index]), legacy
+        ? [['refused', kinds[layer], 0]]
+        : [['refused', 'resolved'][index], ['resolved', 'refused'][index]].map((kind, i) => [kind, kinds[layer], i]));
+      assert.match(view.fileChain.slots.find(slot => slot.kind === 'refused').diagnostic, new RegExp(`^--${flag} `));
+      const visible = presetMode === 'defined' || presetMode === 'inherited' && layer > 0;
+      assert.deepEqual([...view.namedChains.keys()], visible ? ['desk'] : []);
+      const picked = selector === 'desk' && visible;
+      assert.equal(view.selectedChain, picked ? view.namedChains.get('desk') : view.fileChain);
+      assert.equal(view.missingSelector, selector && !picked ? selector : undefined);
+      const next = picked ? presetMode === 'defined' ? null : 'Fixture/lower-preset' : legacy ? null : 'Fixture/healthy';
+      assert.equal(snap.registry.assignment(role, 0, undefined, snap.context).runs_on?.model ?? null, next);
+      assert.equal(view.selectedChain.next === null, next === null);
+      if (picked && next) {
+        const [slot] = view.selectedChain.slots;
+        assert.deepEqual([slot.place.pi_role, slot.model.source], ['architect', paths[layer - 1]]);
+      }
+    }
+  }
+});
+
+test('registered-project slot refusal is not a file-level trust refusal', t => {
+  const f = fixture(t);
+  f.put(f.file, f.own);
+  f.put(join(f.hud, 'projects.json'), { version: 1, projects: [{ root: f.cwd }] });
+  const project = join(f.cwd, '.hud/roles/imp.json');
+  f.put(project, { ...f.own, run: [{ ...pi, model: false }] });
+  let roster = readRoster(f.hud, f.cwd, 0, { bundled, env: { PATH: f.cwd } });
+  assert.deepEqual([roster.configured.get('imp').source_file, roster.view.get('imp').selectedChain.slots[0].kind,
+    roster.view.get('imp').selectedChain.next], [project, 'refused', null]);
+  f.put(project, { ...f.own, run: [{ harness: 'cli', agent: 'agy', args: ['--unapproved'] }] });
+  roster = readRoster(f.hud, f.cwd, 0, { bundled, env: { PATH: f.cwd } });
+  assert.equal(roster.configured.get('imp').source_file, f.file);
+  assert.deepEqual(roster.invalid, [{ path: project, reason: 'project CLI places take agent, model and thinking only' }]);
+});
+
+test('one bounded read and one base resolution feed both council views and Roles', t => {
+  const f = fixture(t), shipped = join(f.hud, 'shipped'), now = Date.parse('2026-11-29T00:00:00Z');
+  const source = join(shipped, 'roles/council.json'), owner = join(f.hud, 'roles/council.json');
+  const p = (model) => ({ harness: 'pi', ...(model && { model }) });
+  f.put(source, { role: 'council', members: ['first', 'second'], synthesizer: 'second', instructions: 'oracle',
+    presets: [{ name: 'first', run: [{ ...p('unused'), pi_args: ['--models'] }] }, { name: 'second', run: [p('Lab/Two')] }] });
+  f.put(owner, { role: 'council', active_preset: 'first', run: [p('Lab/File'), { harness: 'pi', pi_role: 'general' }], presets: [
+    { name: 'first', run: [{ ...p(), pi_args: ['--model'] }, p('Lab/One')] },
+  ] });
+  f.put(join(f.hud, 'projects.json'), { version: 1, projects: [{ root: f.cwd }] });
+  f.put(join(f.cwd, '.hud/project.json'), { roles: ['council'] });
+  f.put(join(f.hud, 'harnesses.json'), { disabled: [] });
+  f.put(join(f.hud, 'hud-settings.json'), { poolModels: { 'lab/*': 'lab' } });
+  f.put(join(f.hud, 'display/model-lists.json'), { version: 1, fetchedAt: now, pi: ['lab/One'] });
+  const settings = join(f.hud, 'pi-settings');
+  f.put(join(settings, 'settings.json'), { defaultProvider: 'Lab', defaultModel: 'One' });
+  f.put(join(f.hud, 'exhausted.json'), { version: 1, places: {} });
+  fs.writeFileSync(join(f.cwd, 'pi'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  const reads = [], lists = [], counts = { parse: new Map(), resolve: new Map() };
+  const snap = readRoster(f.hud, f.cwd, now, { bundled: shipped, env: { PATH: f.cwd, PI_CODING_AGENT_DIR: settings },
+    list: file => { lists.push(file); return fs.existsSync(file) ? fs.readdirSync(file) : []; },
+    readJson: file => { reads.push([file, 'role']); return JSON.parse(fs.readFileSync(file, 'utf8')); },
+    readBounded: (file, limit) => { reads.push([file, limit]); return readJsonBounded(file, limit); },
+    slot: (stage, origin) => counts[stage].set(origin.slotId, (counts[stage].get(origin.slotId) ?? 0) + 1),
+  });
+  const view = snap.view.get('council'), role = snap.configured.get('council');
+  assert.equal(view.selectedChain, view.members[0]);
+  assert.equal(view.synthesizer, view.members[1]);
+  assert.notEqual(view.fileChain, view.selectedChain);
+  assert.deepEqual(view.members.map(c => [c.sourceFile, c.next?.index]), [[owner, 1], [source, 0]]);
+  assert.deepEqual(view.members.map(c => c.slots.at(-1).place.pi_role), ['architect', 'architect']);
+  assert.deepEqual(view.members.map(c => c.slots.at(-1).poolKey), ['lab', 'lab']);
+  for (const preset of [undefined, 'first', 'second', null]) snap.registry.assignment(role, now, undefined, snap.context,
+    preset === undefined ? undefined : { preset });
+  const facts = controlFacts(snap.registry, f.hud, now, snap).roles[0];
+  assert.deepEqual(facts.refused.map(p => [p.path, p.preset, p.index]), [[owner, 'first', 0]]);
+  assert.equal(facts.editor, undefined);
+  assert.equal(facts.places[0].model, 'Lab/One');
+  assert.equal(facts.fileChain[0].model, 'Lab/File');
+  assert.equal(snap.registry.invalid().length, 2);
+  assert.equal(snap.registry.invalidRole('council').path, owner);
+  assert.equal(new Set(reads.map(([path]) => path)).size, reads.length);
+  assert.equal(new Set(lists).size, lists.length);
+  assert.deepEqual(reads.find(([path]) => path.endsWith('model-lists.json'))?.[1], 1024 * 1024);
+  assert.ok(reads.some(([path]) => path === join(settings, 'settings.json')));
+  assert.equal(view.fileChain.slots[1].identity.kind, 'pi-native');
+  assert.deepEqual([...counts.parse.values()], Array(6).fill(1));
+  assert.deepEqual([...counts.resolve.values()], Array(5).fill(1));
+  assert.equal(counts.resolve.has(JSON.stringify([source, 'first', 0])), false, 'shadowed refusal does not enter a view');
 });
 
 const stored = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));

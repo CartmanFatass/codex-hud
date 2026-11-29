@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
-import { readFileBounded } from '../utils/atomic-fs.js';
+import { readFileBounded, readJsonFile } from '../utils/atomic-fs.js';
 import { SAFE_GIT_ARGS, safeGitEnv } from '../utils/git-safety.js';
 import { fileSignature } from '../utils/file-signature.js';
 
@@ -125,12 +125,12 @@ export function projectRegistryRoots(value: unknown): string[] {
 }
 
 /** Missing or unparseable `projects.json` means nothing is registered. Never throws. */
-export function registeredProject(hudHome: string, cwd: string): ProjectGate {
+export function registeredProject(hudHome: string, cwd: string, readJson = readJsonFile): ProjectGate {
   const root = projectRoot(cwd);
   const hud_dir = join(root, '.hud');
   let registered = false;
   try {
-    registered = projectRegistryRoots(JSON.parse(fs.readFileSync(join(hudHome, 'projects.json'), 'utf8')))
+    registered = projectRegistryRoots(readJson(join(hudHome, 'projects.json')))
       .some((stored) => sameRoot(stored, root));
   } catch {
     registered = false;

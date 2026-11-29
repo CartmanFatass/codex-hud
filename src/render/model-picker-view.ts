@@ -2,7 +2,7 @@
 import type { ProjectSnapshot } from '../collectors/project-board.js';
 import { MODEL_CACHE_TTL_MS } from '../roles/model-discovery.js';
 import type { PlaceFact } from '../roles/role-control.js';
-import { qualifiedPiProvider } from '../roles/roster.js';
+import { piModelKey, qualifiedPiProvider, splitPiModel } from '../roles/resolved-place/index.js';
 import { theme, truncateAnsi, visualLength } from './colors.js';
 import { pickerAge, pickerCap, pickerFact, pickerListRows, pickerQuery, pickerRows, presetTag } from './control-view.js';
 import { t } from './i18n.js';
@@ -15,22 +15,24 @@ const MODEL_PICKER_WIDE = 100;
 const muted = (s: string) => theme.board.muted(s);
 const placeName = (role: string, preset: string | null | undefined) => [monitorText(role), presetTag(preset)].filter(Boolean).join(' ');
 const location = (role: string, preset: string | null | undefined, index: number) => `${placeName(role, preset)} ${t('#{n}', { n: index + 1 })}`;
-const capsOf = (pick: ModelPick, entry: PickEntry) => entry.model ? pick.lists.piFacts?.[entry.model] : undefined;
+const capsOf = (pick: ModelPick, entry: PickEntry) => entry.model ? pick.lists.piFacts?.[piModelKey(entry.model)] : undefined;
 const end = (s: string, n: number) => ' '.repeat(Math.max(0, n - visualLength(s))) + truncateAnsi(s, n);
 const center = (s: string, n: number) => fit(' '.repeat(Math.max(0, Math.floor((n - visualLength(s)) / 2))) + s, n);
 const note = (entry: PickEntry, now: number) => entry.fact === 'off' ? pickerFact(entry, now, true) : pickerFact(entry, now);
 const listedStatus = (entry: PickEntry, pick: ModelPick) =>
-  pick.lists.pi.includes(entry.model ?? '') ? pick.lists.piStatus?.offline ? 'offline catalog' : 'listed' : 'not listed';
+  entry.model && pick.lists.pi.some(id => piModelKey(id) === piModelKey(entry.model!)) ? pick.lists.piStatus?.offline ? 'offline catalog' : 'listed' : 'not listed';
 
 /** Resolved IDs are exact; an ambiguous bare ID is a separate reference, not a use of either provider. */
 function uses(data: ProjectSnapshot, model: string, place: PlaceFact, bare?: string) {
   const exact: string[] = [], ambiguous: string[] = [];
+  const key = place.harness === 'pi' ? piModelKey : (id: string) => id;
+  const target = key(model);
   for (const role of data.roles) {
     const found: string[] = [], unresolved: string[] = [];
     const scan = (chain: PlaceFact[], preset: string | null | undefined) => chain.forEach((p, i) => {
       if (p.harness !== place.harness || p.label !== place.label) return;
       const id = p.piModel?.current ?? p.model;
-      const hits = id === model ? found : bare && id === bare ? unresolved : undefined;
+      const hits = id && key(id) === target ? found : bare && id === bare ? unresolved : undefined;
       hits?.push([presetTag(preset), t('#{n}', { n: i + 1 })].filter(Boolean).join(' '));
     });
     const presets = role.presets ?? [];
@@ -50,7 +52,7 @@ function detail(data: ProjectSnapshot, input: ModelInput, pick: ModelPick, view:
   const target = location(input.role, pick.preset, input.index);
   const clear = () => t('clears the model override for {place}', { place: target });
   if (!model && entry.value === '') return [theme.board.identifier(full), '', ...flowLines(`⏎ ${clear()}`, width)];
-  const provider = qualifiedPiProvider(model);
+  const { provider, local } = splitPiModel(model);
   const off = entry.fact === 'off', offBy = pick.lists.piStatus?.runnerOff ? 'pi' : provider;
   const status = pick.lists.piStatus;
   const listed = listedStatus(entry, pick), fact = pickerFact(entry, now, true);
@@ -82,8 +84,9 @@ function detail(data: ProjectSnapshot, input: ModelInput, pick: ModelPick, view:
     top.push(...valueRows('', t('it can still be set; the place is skipped until then'), muted));
   }
   const current = view.current?.model;
-  const bare = provider && model ? model.slice(provider.length + 1) : undefined;
-  if (bare && model !== current && current?.endsWith(`/${bare}`)) top.push(...valueRows('also in', monitorText(current), muted));
+  const bare = provider ? local : undefined;
+  if (bare && model && current && piModelKey(model) !== piModelKey(current) && splitPiModel(current).local === bare)
+    top.push(...valueRows('also in', monitorText(current), muted));
   top.push(...valueRows('current', entry.current ? t('yes · {place}', { place: target })
     : current ? t('no · {place} is now {model}', { place: t('place #{n}', { n: input.index + 1 }), model: monitorText(current) }) : t('no')));
 

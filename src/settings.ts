@@ -216,17 +216,25 @@ export function settingsPath(env = process.env): string {
   return resolveHudEnv(env, 'HUD_SETTINGS_PATH') || path.join(getHudHome(env), 'hud-settings.json');
 }
 
-function readSettings(file: string, absentBase?: Partial<HudSettings>): HudSettings {
+function readSettingsJson(file: string, limit: number): unknown {
+  const { bytes, truncated } = readFileBounded(file, limit, { followSymlinks: true });
+  if (truncated) throw new Error('HUD settings file is too large (maximum 64 KiB).');
+  return JSON.parse(bytes.toString('utf8'));
+}
+function readSettings(file: string, absentBase?: Partial<HudSettings>, read = readSettingsJson): HudSettings {
   try {
-    const { bytes, truncated } = readFileBounded(file, MAX_SETTINGS_BYTES, { followSymlinks: true });
-    if (truncated) throw new Error('HUD settings file is too large (maximum 64 KiB).');
-    return mergeValidated(defaultSettings(), JSON.parse(bytes.toString('utf8')));
+    return mergeValidated(defaultSettings(), read(file, MAX_SETTINGS_BYTES));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return absentBase ? mergeValidated(defaultSettings(), absentBase) : defaultSettings();
     }
     throw error;
   }
+}
+
+export function readPlacementSettings(env: NodeJS.ProcessEnv, read?: typeof readSettingsJson): Pick<HudSettings, 'poolModels' | 'repairPreset'> {
+  try { return readSettings(settingsPath(env), undefined, read); }
+  catch { return defaultSettings(); }
 }
 
 export function readRepairPreset(env = process.env): string {

@@ -22,7 +22,7 @@ import { takeLease } from '../../roles/lease.js';
 import { ensureQueueWatcher, paneInfo, watching, notify } from '../../roles/notify.js';
 import { piSwitches } from '../../roles/roster.js';
 import { missingRepairPreset, repairPresetDiagnostic } from '../../roles/repair-preset.js';
-import { readRepairPreset } from '../../settings.js';
+import { readRoster } from '../../roles/resolved-place/index.js';
 import { ROLE_TOOLS as tools } from '../../roles/tool-definitions.js';
 import { reapWorkerTree, tabTreeGrant } from '../../roles/worker-tree.js';
 import { readFileBounded, writePrivateFile } from '../../utils/atomic-fs.js';
@@ -34,7 +34,7 @@ import { prepareCouncil, synthesisTemplate } from '../dispatch/council.js';
 import { settleMainCouncil } from '../council-settle.js';
 import { requestPrewalkStop } from '../prewalk-flow.js';
 import { sendJob, dispatchJob, resumeJob } from '../dispatch/orchestrator.js';
-import { registry, harnessSwitchFailure, compactAssignment } from '../dispatch/places.js';
+import { harnessSwitchFailure, compactAssignment } from '../dispatch/places.js';
 import { paneText, ensureWatcher } from '../dispatch/proc.js';
 import { jobCallerPane } from '../../roles/job-pane.js';
 import type { AnswerActor, Job, JobStatus } from '../job-contracts.js';
@@ -621,25 +621,23 @@ export async function call(name: string, args: Args, scan: JobScan, by?: Request
   if (name === 'hud_roster') {
     if (args.convention_version !== undefined && typeof args.convention_version !== 'string')
       throw new Error('invalid_arguments: convention_version');
-    const found = registry(jobCwd(args));
+    const now = Date.now();
+    let snapshot;
+    try { snapshot = readRoster(hudHome, jobCwd(args), now, { bundled }); }
+    catch (error) {
+      if (error instanceof HarnessSwitchError) return harnessSwitchFailure(error);
+      throw error;
+    }
+    const { registry: found, configured, context: routing, invalid } = snapshot;
     const { root, registered } = found.project();
     const project = { root, registered };
     const ignored = found.projectConfigIgnored();
-    const invalid = found.invalid();
     const convention = found.convention();
     // Include the project and source. For a capped file, invalidate on changes beyond the returned prefix too.
     const stat = convention.truncated ? fs.statSync(convention.path, { bigint: true, throwIfNoEntry: false }) : undefined;
     const beyondCap = stat && `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
     const convention_version = createHash('sha256').update(JSON.stringify([project, convention, beyondCap])).digest('hex');
-    const now = Date.now();
-    let routing;
-    try { routing = found.routing(now); }
-    catch (error) {
-      if (error instanceof HarnessSwitchError) return harnessSwitchFailure(error);
-      throw error;
-    }
-    const configured = found.roles(true);
-    const repairPreset = readRepairPreset();
+    const repairPreset = routing.policy.repairPreset;
     const roles = [...configured.values()].filter(role => role.optionalEnabled !== false).map((role) => {
       const assignment = found.assignment(role, now, undefined, routing);
       if (role.members) {

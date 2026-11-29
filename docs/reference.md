@@ -1002,7 +1002,7 @@ Invalid or unreadable switch data is a configuration error, not an all-on defaul
 Roles, `hud_roster` and `hud_create` use the same next-place evaluation: off, live quota and missing executables are skipped in order.
 With `pi:xai` off, `imp [daily]` can go to `agy` without changing the preset or deleting the pi place.
 Restoring xai lets it return to its original position, but not until any real quota mark is cleared or expires.
-Set Pi placement with `model: "provider/local-id"` and `thinking`: HUD matches the provider before the first slash case-insensitively and leaves the local ID verbatim; a bare model has no inferred provider.
+Set Pi placement with `model: "provider/local-id"` and `thinking`: HUD compares the provider before the first slash case-insensitively and the local ID exactly. Pi receives the configured spelling unchanged; a bare model has no inferred provider.
 HUD refuses `--model`, `--models`, `--thinking`, and `--provider` in `pi_args` for that place or one-job override; other places in the role file are unaffected.
 A Pi receipt with any of these flags in `pi_args` cannot resume; start a new job instead.
 The same placement policy applies to per-job `preset`, `on` and `model` overrides; an explicit off target is refused, not silently rerouted.
@@ -1125,7 +1125,8 @@ Overlapping refreshes coalesce; typing, redraws and ticks never run them.
 The same cache under `$HUD_HOME/display` holds the last good results and pi model facts; older caches still open.
 The wide pi picker shows the list age.
 The picker flags a failed refresh or a stale list when that status is available.
-Without a successful pi list the picker labels the limited offline catalog.
+Without a successful pi list the picker labels the limited shipped offline catalog. Owner `harnesses.json#catalog.pi.models`
+entries are no longer read by the picker; the key stays on disk. Configured role models can still appear as references.
 A successful empty pi list is shown as empty.
 Other harnesses' fields use their separate catalogs, merging discovered models where supported, then shipped and owner catalog models, then models from owner role files.
 A chain save updates only its owner role file, keeping unrelated fields and presets.

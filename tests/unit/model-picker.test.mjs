@@ -178,6 +178,54 @@ test('a qualified Pi model opens and ranks its provider; bare models do not', as
   assert.deepEqual(models.map((row) => row.trim().split(/\s+/).at(-1)), ['openai/gpt-current', 'openai/gpt-next', 'arena/gpt-other']);
 });
 
+test('offline picker ignores owner Pi rows; cross-case catalog, current, pins and marks share identity', async (t) => {
+  const f = await fixture(t);
+  const config = join(f.hud, 'harnesses.json'), cache = join(f.hud, 'display/model-lists.json');
+  const privateRow = 'synthetic/manual-only', local = 'Family/Model:High';
+  const p = model => ({ harness: 'pi', model });
+  f.put(config, { disabled: ['pi:LaB'], catalog: { pi: { models: [privateRow] } }, keep: true });
+  f.put(join(f.hud, 'roles/imp.json'), { role: 'imp', can_continue: true, instructions: 'implementer',
+    run: [p(`Lab/${local}`)], presets: [{ name: 'backup', run: [p(`LAB/${local}`), p('LAB/Family/Model:high')] },
+      { name: 'offline-pin', run: [p('OpenAI/gpt-6.1-sol')] }] });
+  const until = NOW + 15 * 60_000;
+  f.put(join(f.hud, 'exhausted.json'), { version: 1, places: {
+    [`pi:lAb/${local}`]: { reason: 'synthetic quota', until: new Date(until).toISOString() },
+    'pi:OPENAI/gpt-6.1-sol': { reason: 'synthetic offline quota', until: new Date(until).toISOString() },
+  } });
+  rmSync(cache, { force: true });
+  const show = async (text = '') => {
+    const snapshot = await f.collector.collect('control', f.board, NOW), role = snapshot.roles.find(r => r.role === 'imp');
+    const input = { role: role.role, index: 0, place: role.places[0], text, otherOpen: true };
+    const pick = pickOf(snapshot, input), view = pickView({ ...pick, previous: `lAB/${local}` }, input);
+    return { snapshot, view };
+  };
+  let result = await show('manual-only');
+  assert.deepEqual(result.view.entries, [], 'no offline owner row, including its set operation');
+  assert.equal(result.snapshot.models.piStatus.offline, true);
+  result = await show('openai/gpt-6.1-sol');
+  assert.deepEqual(result.view.entries.map(row => [row.value, row.until]), [['openai/gpt-6.1-sol', until]]);
+  const offlinePin = (await show()).view.entries.find(row => row.tags?.includes('offline-pin'));
+  assert.deepEqual([offlinePin.value, offlinePin.until], ['OpenAI/gpt-6.1-sol', until]);
+  f.put(cache, { version: 1, fetchedAt: NOW, pi: [`lAB/${local}`, `lab/${local}`, 'lab/Family/Model:high', `Other/${local}`],
+    piFacts: { [`lAB/${local}`]: ['32K', '4K', true, false], [`lab/${local}`]: ['64K', '4K', true, false] } });
+  result = await show('Family');
+  assert.deepEqual(result.view.entries.map(row => row.value), [`Other/${local}`]);
+  assert.deepEqual([result.view.current.model, result.view.current.fact, result.view.current.until], [`Lab/${local}`, 'off', until]);
+  assert.equal(result.snapshot.models.piFacts[`lab/${local}`], undefined, 'conflicting alias facts are unknown');
+  const { setHarnessDisabled } = await import('../../dist/roles/harness-switches.js');
+  setHarnessDisabled(f.hud, 'pi:lab', false);
+  result = await show('Family');
+  const browse = result.view.entries.filter(row => row.value?.toLowerCase().startsWith('lab/'));
+  assert.deepEqual(browse.map(row => [row.value, row.current, row.until]), [
+    ['lab/Family/Model:high', false, undefined], [`lAB/${local}`, true, until],
+  ]);
+  const { view } = await show();
+  const pins = view.entries.filter(row => row.id.startsWith('pin:'));
+  assert.deepEqual(pins.filter(row => row.current || row.tags?.includes('backup')).map(row => [row.model, row.tags, row.was]), [
+    [`Lab/${local}`, ['backup'], undefined], ['LAB/Family/Model:high', ['backup'], undefined],
+  ]);
+});
+
 test('draft reorder keeps clickable pi and CLI model fields in the in-memory chain', async (t) => {
   const f = await fixture(t), { draw, state } = modelPickerSample(f);
   for (const layout of ['classic', 'split']) for (const lang of ['en', 'zh']) {

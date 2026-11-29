@@ -7,6 +7,7 @@ import type { MonitorRow } from './monitor.js';
 import { pickerListWindow, pickView, type ModelInput, type ModelPick, type PickEntry } from './model-input.js';
 import { boardRow, section, mark, kvRows, minuteAge } from './workboard-rows.js';
 import { MODEL_CACHE_TTL_MS } from '../roles/model-discovery.js';
+import { piModelKey } from '../roles/resolved-place/index.js';
 import { stripModelSnapshotDate } from '../models/catalog.js';
 import { monitorText, fit, flowLines, pair, squeeze } from './monitor-text.js';
 import { theme, truncateAnsi, visualLength } from './colors.js';
@@ -195,7 +196,7 @@ export function pickerRows(input: ModelInput, pick: ModelPick, width: number, ro
   const detail: MonitorRow[] = [];
   if (isPi && selected?.model && room >= 3) {
     const muted = theme.board.muted;
-    const [ctx, out, thinking, images] = lists.piFacts?.[selected.model] ?? [];
+    const [ctx, out, thinking, images] = lists.piFacts?.[piModelKey(selected.model)] ?? [];
     const fields = [muted(`${monitorText(ctx ?? '?')} ${t('ctx')}`), muted(`${monitorText(out ?? '?')} ${t('out')}`),
       `${muted(t('think'))} ${pickerCap(thinking)}`, `${muted(t('img'))} ${pickerCap(images)}`];
     while (fields.length > 1 && visualLength(fields.join('  ')) > width) fields.pop();

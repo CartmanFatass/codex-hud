@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { BILLING_EXHAUSTED_TTL_MS, EXHAUSTED_TTL_MS, isBillingFailure, isQuotaFailure, parseQuotaResetMs } from '../../dist/roles/exhausted.js';
-import { clearExhausted, markExhausted, placeKey, readExhausted, roleRegistry } from '../../dist/roles/roster.js';
+import { clearExhausted, markExhausted, placeKey, readExhausted, readRoster, roleRegistry } from '../../dist/roles/roster.js';
 import { setHarnessDisabled } from '../../dist/roles/harness-switches.js';
 import { ProjectCollector } from '../../dist/collectors/project-board.js';
 import { handleMonitorInput, renderMonitor } from '../../dist/render/monitor.js';
@@ -411,13 +411,69 @@ test('a 136,626-byte model catalog gives Roles, draft and dispatch the same prov
   const data = await new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, now);
   const role = data.roles.find(r => r.role === 'synth');
   const fact = p => [p.model, p.state, p.offBy];
-  assert.deepEqual(fact(role.places[0]), [model, 'off', 'pi:SynthProv']);
+  assert.deepEqual(fact(role.places[0]), [run[0].model, 'off', 'pi:synthprov']);
   assert.deepEqual(fact(previewDraft(role.editor.places, data.models, now)[0]), fact(role.places[0]));
-  assert.deepEqual(data.harnessSwitches.filter(s => s.id.toLowerCase() === 'pi:synthprov').map(s => s.id), ['pi:SynthProv']);
+  assert.deepEqual(data.harnessSwitches.filter(s => s.id === 'pi:synthprov').map(s => s.models), [1]);
   const dispatch = await f.call('hud_create', { role: 'synth', task: 'Synthetic disabled account.' });
   assert.equal(dispatch.code, 'no_available_place');
   const [entry] = dispatch.places;
   assert.deepEqual([entry.model.value, entry.state, entry.off_by], fact(role.places[0]));
+});
+
+test('provider spellings vary independently without changing quota, switches, pool or the local ID', async t => {
+  const f = await fixture(t), home = f.env.HUD_HOME, now = Date.now();
+  const bundled = join(home, 'shipped'), roleFile = join(home, 'roles/synthetic.json');
+  const switches = join(home, 'harnesses.json'), quota = join(home, 'exhausted.json'), cache = join(home, 'display/model-lists.json');
+  const put = (file, value) => { fs.mkdirSync(join(file, '..'), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); };
+  const read = () => readRoster(home, f.root, now, { env: f.env, bundled });
+  const local = 'Family/A:High';
+  const variants = ['Lab', 'lAb'];
+  const mark = (ms, reason) => ({ until: new Date(now + ms).toISOString(), reason, marked_at: new Date(now).toISOString() });
+  const writeListing = (provider, fields = {}) => put(cache, { version: 1, fetchedAt: now, pi: [`${provider}/${local}`, 'Other/Family/A:High'], ...fields });
+  put(f.env.HUD_SETTINGS_PATH, { poolModels: { 'LAB/**': 'synthetic' } });
+  for (const authored of variants) for (const discovered of variants) for (const disabled of variants) for (const exhausted of variants) {
+    const configured = `${authored}/${local}`;
+    const models = [configured, `${authored}/family/A:High`, `${authored}/Family/A:high`, 'Other/Family/A:High', 'Family A:High'];
+    put(roleFile, { role: 'synthetic', instructions: 'implementer', can_continue: true, run: models.map(model => ({ harness: 'pi', model })) });
+    writeListing(discovered);
+    put(switches, { disabled: [`pi:${disabled}`, 'pi:LaB', 'cli:codex'], keep: [1] });
+    put(quota, { version: 1, places: { [`pi:${exhausted}/${local}`]: mark(2000, 'latest'), [`pi:LaB/${local}`]: mark(1000, 'earlier'),
+      'pi:lab/Family/A:high': mark(3000, 'distinct local'), 'pi:other/expired': mark(-1000, 'unrelated') } });
+    const disk = [switches, quota, roleFile].map(file => fs.readFileSync(file, 'utf8'));
+    const snap = read(), role = snap.configured.get('synthetic'), slots = snap.view.get('synthetic').selectedChain.slots;
+    assert.deepEqual(slots[0].identity, { kind: 'pi-qualified', providerKey: 'lab', localExact: local });
+    assert.deepEqual(slots[4].identity, { kind: 'pi-bare', localExact: models[4] });
+    assert.deepEqual(slots.map(s => [s.model.value, s.key, s.poolKey]), models.map((model, i) =>
+      [model, ['pi:lab/Family/A:High', 'pi:lab/family/A:High', 'pi:lab/Family/A:high', 'pi:other/Family/A:High', 'pi:Family A:High'][i],
+        i < 3 ? 'synthetic' : null]));
+    assert.deepEqual(slots.map(s => s.mark?.reason), ['latest', undefined, 'distinct local', undefined, undefined]);
+    const expected = ['off', 'off', 'off', 'active', 'standby'];
+    assert.deepEqual(snap.registry.assignment(role, now, undefined, snap.context).places.map(p => p.state), expected);
+    assert.deepEqual(controlFacts(snap.registry, home, now, snap).roles[0].places.map(p => p.state), expected);
+    assert.deepEqual([switches, quota, roleFile].map(file => fs.readFileSync(file, 'utf8')), disk);
+    setHarnessDisabled(home, 'pi:LAB', true);
+    assert.equal(fs.readFileSync(switches, 'utf8'), disk[0], 'explicit disable of equivalent key is a no-op');
+  }
+  for (const [state, update] of [
+    ['absent', () => fs.unlinkSync(cache)], ['refresh', () => writeListing('lAB')],
+    ['failed', () => writeListing('LAB', { status: { pi: { failed: true, fetchedAt: now - 9000 } } })],
+    ['empty', () => writeListing('lab', { pi: [] })],
+  ]) {
+    update();
+    const snap = read(), panel = controlFacts(snap.registry, home, now, snap);
+    assert.equal(panel.roles[0].places[0].state, 'off', state);
+    assert.equal(panel.models.piStatus.offline, state === 'absent');
+    assert.equal(panel.models.piStatus.failed, state === 'failed');
+    assert.equal(panel.models.piStatus.empty, state === 'empty');
+    assert.equal(panel.models.pi.some(id => id.toLowerCase().startsWith('lab/')), false);
+  }
+  setHarnessDisabled(home, 'pi:lAb', false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(switches, 'utf8')), { disabled: ['cli:codex'], keep: [1] });
+  assert.equal(read().view.get('synthetic').selectedChain.slots[0].offBy, undefined);
+  assert.equal(read().view.get('synthetic').selectedChain.next.index, 1, 'still marked, but another exact local is usable');
+  assert.equal(clearExhausted(home, `pi:LAB/${local}`, now), true);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(quota, 'utf8')).places), ['pi:lab/Family/A:high', 'pi:other/expired']);
+  assert.equal(read().view.get('synthetic').selectedChain.next.index, 0);
 });
 
 test('Pi settings still attribute an unset model; bare models dispatch without an inferred provider', { timeout: 10000 }, async (t) => {

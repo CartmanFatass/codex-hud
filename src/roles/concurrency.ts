@@ -1,6 +1,8 @@
 /** Shared concurrency limits and queue-order helpers. */
 import * as fs from 'node:fs';
-import { join, matchesGlob } from 'node:path';
+import { join } from 'node:path';
+import { subscriptionPool } from './resolved-place/index.js';
+export { subscriptionPool };
 import { jobFiles } from '../mcp/paths.js';
 import type { Job, JobStatus } from '../mcp/job-contracts.js';
 import { clearHeadlessSends } from '../mcp/headless-sends.js';
@@ -54,15 +56,6 @@ export function loadConcurrencySettings(env = process.env): ConcurrencySettings 
 }
 
 type SlotPlace = Partial<NonNullable<Job['reserved_place']>>;
-export function subscriptionPool(settings: ConcurrencySettings, { model, place }: SlotPlace): string | undefined {
-  const id = (model ?? place?.model ?? '').toLowerCase();
-  if (id) for (const [pattern, pool] of Object.entries(settings.poolModels))
-    if (matchesGlob(id, pattern.toLowerCase())) return pool;
-  if (place?.agent === 'codex' || place?.provider === 'chatgpt' || /(?:^|\/)gpt-/.test(id)) return 'gpt';
-  if (place?.agent === 'agy' || place?.provider === 'gemini' || /(?:^|\/)gemini-/.test(id)) return 'gemini';
-  if (place?.agent === 'claude' || id.startsWith('anthropic/') || /(?:^|\/)claude-/.test(id)) return 'claude';
-}
-
 export function poolLimit(settings: ConcurrencySettings, working: readonly Job[], target: SlotPlace) {
   const pool = subscriptionPool(settings, target);
   const cap = pool && Object.hasOwn(settings.pools, pool) ? settings.pools[pool] : 0;

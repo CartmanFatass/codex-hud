@@ -3,6 +3,8 @@ import { readJsonBounded, writePrivateFile } from '../utils/atomic-fs.js';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import type { CliAgent } from './cli-kinds.js';
+import { quotaKey } from './resolved-place/index.js';
+export { placeKey } from './resolved-place/index.js';
 
 export const EXHAUSTED_TTL_MS = 60 * 60 * 1000;
 export const BILLING_EXHAUSTED_TTL_MS = 12 * EXHAUSTED_TTL_MS;
@@ -84,16 +86,6 @@ export function parseQuotaResetMs(text: string, nowMs = Date.now()): number | nu
   return null;
 }
 
-export function placeKey(
-  place: Pick<RolePlace, 'harness' | 'agent' | 'tool' | 'provider' | 'model'>,
-  resolvedModel?: string | null
-): string {
-  const model = place.model ?? resolvedModel ?? '';
-  if (place.harness === 'pi') return `pi:${model}`;
-  if (place.harness === 'cli') return `cli:${place.agent ?? ''}:${model}`;
-  return `bro:${place.tool ?? ''}:${place.provider ?? ''}:${model}`;
-}
-
 export function describePlace(
   place: Pick<RolePlace, 'harness' | 'agent' | 'tool' | 'provider' | 'model'>,
   resolvedModel?: string | null
@@ -108,27 +100,28 @@ export function describePlace(
   return model ? `${base} (${model})` : base;
 }
 
-function readMap(file: string, nowMs: number): Map<string, ExhaustedMark> {
-  const marks = new Map<string, ExhaustedMark>();
+function readRecord(file: string, readJson = readJsonBounded) {
   try {
-    const parsed = readJsonBounded(file, 65536) as { version?: unknown; places?: unknown };
-    if (!parsed || typeof parsed !== 'object' || parsed.version !== 1 || !parsed.places || typeof parsed.places !== 'object') {
-      return marks;
-    }
-    for (const [key, value] of Object.entries(parsed.places as Record<string, unknown>)) {
-      if (!value || typeof value !== 'object') continue;
-      const entry = value as Partial<ExhaustedMark>;
-      if (typeof entry.until !== 'string' || typeof entry.reason !== 'string') continue;
-      const untilMs = Date.parse(entry.until);
-      if (!Number.isFinite(untilMs) || untilMs <= nowMs) continue;
-      marks.set(key, {
-        until: entry.until,
-        reason: entry.reason,
-        marked_at: typeof entry.marked_at === 'string' ? entry.marked_at : entry.until,
-      });
-    }
-  } catch {
-    /* Missing or invalid exhausted state treats all places as available. */
+    const parsed = readJson(file, 65536) as { version?: unknown; places?: unknown } | null;
+    if (parsed?.version === 1 && parsed.places && typeof parsed.places === 'object' && !Array.isArray(parsed.places))
+      return { ...parsed, version: 1, places: parsed.places as Record<string, unknown> };
+  } catch { /* Missing or invalid exhausted state supplies no evidence. */ }
+  return { version: 1, places: {} };
+}
+
+function readMap(file: string, nowMs: number, readJson = readJsonBounded): Map<string, ExhaustedMark> {
+  const marks = new Map<string, ExhaustedMark>();
+  for (const [key, value] of Object.entries(readRecord(file, readJson).places)) {
+    if (!value || typeof value !== 'object') continue;
+    const entry = value as Partial<ExhaustedMark>;
+    if (typeof entry.until !== 'string' || typeof entry.reason !== 'string') continue;
+    const untilMs = Date.parse(entry.until);
+    if (!Number.isFinite(untilMs) || untilMs <= nowMs) continue;
+    marks.set(key, {
+      until: entry.until,
+      reason: entry.reason,
+      marked_at: typeof entry.marked_at === 'string' ? entry.marked_at : entry.until,
+    });
   }
   return marks;
 }
@@ -145,14 +138,20 @@ function assertExhaustedFile(file: string): boolean {
   }
 }
 
-function writeExhausted(file: string, marks: Map<string, ExhaustedMark>): void {
-  writePrivateFile(file, JSON.stringify({ version: 1, places: Object.fromEntries(marks) }, null, 2) + '\n', {
+function writeExhausted(file: string, record: ReturnType<typeof readRecord>): void {
+  writePrivateFile(file, JSON.stringify(record, null, 2) + '\n', {
     mkdir: false, beforeRename: () => assertExhaustedFile(file),
   });
 }
 
-export function readExhausted(hudHome: string, nowMs = Date.now()): Map<string, ExhaustedMark> {
-  return readMap(join(hudHome, EXHAUSTED_FILE), nowMs);
+export function readExhausted(hudHome: string, nowMs = Date.now(), readJson = readJsonBounded): Map<string, ExhaustedMark> {
+  const indexed = new Map<string, ExhaustedMark>();
+  for (const [stored, mark] of readMap(join(hudHome, EXHAUSTED_FILE), nowMs, readJson)) {
+    const key = quotaKey(stored), prior = indexed.get(key);
+    // Keep the first stored explanation on ties.
+    if (!prior || Date.parse(prior.until) < Date.parse(mark.until)) indexed.set(key, mark);
+  }
+  return indexed;
 }
 
 // Keep the read-modify-write synchronous so tool calls in one process cannot interleave it.
@@ -161,7 +160,7 @@ function updateExhausted(hudHome: string, nowMs: number, update: (marks: Map<str
   assertExhaustedFile(file);
   const marks = readMap(file, nowMs);
   if (!update(marks)) return false;
-  writeExhausted(file, marks);
+  writeExhausted(file, { version: 1, places: Object.fromEntries(marks) });
   return true;
 }
 
@@ -175,12 +174,19 @@ export function markExhausted(hudHome: string, key: string, reason: string, nowM
     marked_at: new Date(nowMs).toISOString(),
   };
   updateExhausted(hudHome, nowMs, (marks) => {
-    marks.set(key, entry);
+    marks.set(quotaKey(key), entry);
     return true;
   });
   return entry;
 }
 
-export function clearExhausted(hudHome: string, key: string, nowMs = Date.now()): boolean {
-  return updateExhausted(hudHome, nowMs, (marks) => marks.delete(key));
+export function clearExhausted(hudHome: string, key: string, _nowMs = Date.now()): boolean {
+  const file = join(hudHome, EXHAUSTED_FILE);
+  if (!assertExhaustedFile(file)) return false;
+  const record = readRecord(file), target = quotaKey(key);
+  const aliases = Object.keys(record.places).filter(alias => quotaKey(alias) === target);
+  if (!aliases.length) return false;
+  for (const alias of aliases) delete record.places[alias];
+  writeExhausted(file, record);
+  return true;
 }

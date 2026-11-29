@@ -1,11 +1,10 @@
 /** Role roster, placement and launch planning. */
-import { join } from 'node:path';
 import { cliKinds } from '../../roles/cli-kinds.js';
 import { HarnessSwitchError } from '../../roles/harness-switches.js';
 import { currentPreset, readExhausted, roleRegistry, piPlacementRefusal, piSwitches, type RolePlace, type Role } from '../../roles/roster.js';
 import { defaultImpRoute, pickEvenPreset } from '../imp-routing.js';
 import type { PiOptions, Job, JobRoute } from '../job-contracts.js';
-import { hudHome, bundled, json } from '../store/job-store.js';
+import { hudHome, bundled } from '../store/job-store.js';
 import { required, type Args } from './context.js';
 
 export function registry(cwd: string) {
@@ -88,20 +87,6 @@ export function argsForPlace(args: Args, place: RolePlace, retryInput?: Args) {
   return compatible;
 }
 
-export function harnessesSourceFor(onName: string | null): string {
-  let overrideHarnesses: Record<string, { model?: string }> | null = null;
-  if (onName) {
-    try {
-      overrideHarnesses = json<Record<string, { model?: string }>>(join(hudHome, 'harnesses.json'));
-    } catch {
-      overrideHarnesses = null;
-    }
-  }
-  return onName && overrideHarnesses?.[onName]?.model !== undefined
-    ? join(hudHome, 'harnesses.json')
-    : join(bundled, 'harnesses.json');
-}
-
 type Registry = ReturnType<typeof registry>;
 type Assignment = ReturnType<Registry['assignment']>;
 
@@ -113,7 +98,8 @@ export function launchPlan(found: Registry, chain: Role, now: number, args: Args
   const useOverrides = !route || route.source === 'caller';
   const pin = route?.preset;
   const missingPin = typeof pin === 'string' && !chain.presets?.some(p => p.name === pin);
-  const choice = useOverrides && onEntry ? { run: [{ ...chain.run.find(p => matchPlace(p, onEntry)), ...onEntry }] }
+  const choice = useOverrides && onEntry ? { run: [{ ...chain.run.find(p => matchPlace(p, onEntry)), ...onEntry }],
+    source: typeof args.on === 'string' && onEntry.model !== undefined ? routing.templateSource(args.on) : undefined }
     : useOverrides && preset !== undefined ? { preset }
     : pin !== undefined && pin !== chain.preset && !missingPin ? { preset: pin } : undefined;
   const explicit = args.mode !== undefined;

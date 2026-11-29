@@ -101,8 +101,7 @@ test('placeCatalog returns shipped defaults and merges HUD_HOME catalog addition
     'openai/gpt-6.1-sol',
     'openai/gpt-6-astra',
     'arena/gpt-6.1-sol',
-    'custom/pi-next',
-  ]);
+  ]); // Owner Pi rows no longer contribute to the offline picker.
   assert.ok(extended.pi.thinking.includes('custom-think'));
   assert.deepEqual(extended.pi.offline, extended.pi.models);
   assert.deepEqual(extended.cli.agents, ['agy', 'claude', 'codex', 'grok']);
