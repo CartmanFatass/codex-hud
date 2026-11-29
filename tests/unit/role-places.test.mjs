@@ -7,6 +7,8 @@ import { BILLING_EXHAUSTED_TTL_MS, EXHAUSTED_TTL_MS, isBillingFailure, isQuotaFa
 import { clearExhausted, decodeJobPlacement, markExhausted, placementIntent, placeKey, plan, projectAttempt, readExhausted, readRoster, roleRegistry } from '../../dist/roles/roster.js';
 import { piWorkerArgv } from '../../dist/mcp/dispatch/pi-worker-argv.js';
 import { readContract } from '../../dist/harness/pi/worker/contract.js';
+import { matchesPiModel } from '../../dist/models/pi-identity.js';
+import { poolLimit } from '../../dist/roles/concurrency.js';
 import { setHarnessDisabled } from '../../dist/roles/harness-switches.js';
 import { ProjectCollector } from '../../dist/collectors/project-board.js';
 import { handleMonitorInput, renderMonitor } from '../../dist/render/monitor.js';
@@ -543,8 +545,8 @@ test('clear to a settings-attributed model keeps the native argument and quota k
   assert.deepEqual([planned.prepared.place.model, planned.prepared.key, planned.prepared.switch_ids], [undefined, 'pi:', ['pi', 'pi:lab']]);
 });
 
-test('provider spellings vary independently without changing quota, switches, pool or the local ID', async t => {
-  const f = await fixture(t), home = f.env.HUD_HOME, now = Date.now();
+test('provider spellings vary independently across roster, control, switches, quota, pool, worker and picker', async t => {
+  const f = await fixture(t), home = f.env.HUD_HOME, now = Date.UTC(2026, 0, 1);
   const bundled = join(home, 'shipped'), roleFile = join(home, 'roles/synthetic.json');
   const switches = join(home, 'harnesses.json'), quota = join(home, 'exhausted.json'), cache = join(home, 'display/model-lists.json');
   const put = (file, value) => { fs.mkdirSync(join(file, '..'), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); };
@@ -572,7 +574,19 @@ test('provider spellings vary independently without changing quota, switches, po
     assert.deepEqual(slots.map(s => s.mark?.reason), ['latest', undefined, 'distinct local', undefined, undefined]);
     const expected = ['off', 'off', 'off', 'active', 'standby'];
     assert.deepEqual(snap.registry.assignment(role, now, undefined, snap.context).places.map(p => p.state), expected);
-    assert.deepEqual(controlFacts(snap.registry, home, now, snap).roles[0].places.map(p => p.state), expected);
+    const panel = controlFacts(snap.registry, home, now, snap), places = panel.roles[0].places;
+    assert.deepEqual(places.map(p => p.state), expected);
+    assert.deepEqual(slots.map(s => s.switch_ids), [['pi', 'pi:lab'], ['pi', 'pi:lab'], ['pi', 'pi:lab'], ['pi', 'pi:other'], ['pi']]);
+    const picker = pickView({ place: places[0], lists: panel.models, off: ['lab'] },
+      { role: 'synthetic', index: 0, place: places[0], text: 'Family' });
+    assert.deepEqual(picker.entries.map(row => row.value), ['Other/Family/A:High']);
+    assert.deepEqual([picker.current.model, picker.current.value, picker.current.until], [configured, undefined, now + 2000]);
+    const native = { provider: discovered, id: 'Family/A:High' };
+    assert.deepEqual(models.map(model => matchesPiModel(model, native)), [true, false, false, false, false]);
+    const occupied = { role: 'synthetic', reserved_place: { model: `${exhausted}/family/A:high`, place: {} } };
+    const policy = { ...snap.context.policy, pools: { synthetic: 1 } };
+    assert.deepEqual(slots.map(slot => poolLimit(policy, [occupied], { place: slot.place })),
+      ['Subscription pool synthetic is full', 'Subscription pool synthetic is full', 'Subscription pool synthetic is full', undefined, undefined]);
     assert.deepEqual([switches, quota, roleFile].map(file => fs.readFileSync(file, 'utf8')), disk);
     setHarnessDisabled(home, 'pi:LAB', true);
     assert.equal(fs.readFileSync(switches, 'utf8'), disk[0], 'explicit disable of equivalent key is a no-op');
@@ -597,6 +611,12 @@ test('provider spellings vary independently without changing quota, switches, po
   assert.equal(clearExhausted(home, `pi:LAB/${local}`, now), true);
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(quota, 'utf8')).places), ['pi:lab/Family/A:high', 'pi:other/expired']);
   assert.equal(read().view.get('synthetic').selectedChain.next.index, 0);
+  writeListing('LaB', { pi: ['lAB/Family/A:High', 'LAB/Family/A:High', 'Lab/Family/A:high'] });
+  const snapshot = read(), facts = controlFacts(snapshot.registry, home, now, snapshot), [place] = facts.roles[0].places;
+  const offered = pickView({ place, lists: facts.models }, { role: 'synthetic', index: 0, place, text: 'Family' });
+  assert.deepEqual(offered.entries.map(row => [row.value, row.current, row.until]), [
+    ['lAB/Family/A:High', true, undefined], ['Lab/Family/A:high', false, now + 3000],
+  ]);
 });
 
 test('Pi settings still attribute an unset model; bare models dispatch without an inferred provider', { timeout: 10000 }, async (t) => {

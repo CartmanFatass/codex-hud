@@ -1,5 +1,6 @@
 /** Shared model and route marks for Jobs, Inspector and Project diagnostics. */
 import { lookupModelEntry, SHIPPED_MODELS_CATALOG } from '../models/catalog.js';
+import { piProviderKey } from '../models/pi-identity.js';
 import type { OwnerWorker } from '../collectors/workboard-types.js';
 import { theme } from './colors.js';
 import { EFFORT_GLYPHS, classifyModelFamily, roleIcon, versionedModelLabel } from './model-glyphs.js';
@@ -22,7 +23,7 @@ export function workerModelName(model?: string | null, provider?: string | null)
   if (word) return word.toLowerCase();
   const codename = /^gemini-\d+(?:\.\d+)?-([a-z]+)/i.exec(bare)?.[1];
   if (codename) return codename.toLowerCase();
-  const provId = (provider ?? '').trim().toLowerCase();
+  const provId = piProviderKey((provider ?? '').trim());
   const tag = (entry?.vendor ? PROVIDERS[entry.vendor] : providerMark({ id: bare, provider: provId || undefined }))?.ascii;
   return tag ? tag.toLowerCase() : shortModel(whole);
 }
