@@ -93,6 +93,59 @@ test('hud_create refuses an older fork without agy_background_work before openin
   assert.equal(f.commands().some(({ args }) => ['tab', 'agent'].includes(args[0])), false);
 });
 
+test('hud_create retries a Herdr ping that answers after the initial timeout', { timeout: 15_000 }, async t => {
+  const f = await fixture(t, { customHerdrSocket: false, herdrPing: reply => setTimeout(reply, 2200) });
+  const job = await f.call('hud_create', { role: 'imp', task: 'Synthetic slow ping.' });
+  assert.equal(job.state, 'working', JSON.stringify(job));
+  assert.ok(f.socketRequests.filter(req => req.method === 'ping').length >= 2);
+});
+
+test('hud_create reports a retryable Herdr no-answer without recording a job', { timeout: 20_000 }, async t => {
+  let responding = false;
+  const f = await fixture(t, { customHerdrSocket: false, herdrPing: reply => { if (responding) reply(); } });
+  const args = { role: 'imp', task: 'Synthetic unanswered ping.', request_key: 'synthetic-retry' };
+  const reply = await f.call('hud_create', args);
+  assert.equal(reply.ok, false);
+  assert.equal(reply.code, 'herdr_no_answer');
+  assert.equal(reply.retryable, true);
+  assert.match(reply.error, /herdr did not answer ping/i);
+  assert.ok(f.socketRequests.filter(req => req.method === 'ping').length >= 2);
+  assert.equal(f.socketRequests.some(req => req.method === 'agent.start'), false);
+  const jobs = join(f.env.HUD_HOME, 'jobs');
+  assert.deepEqual(fs.existsSync(jobs) ? fs.readdirSync(jobs).filter(id => /^j[0-9a-f]{16}$/.test(id)) : [], []);
+  responding = true;
+  assert.equal((await f.call('hud_create', args)).state, 'working');
+});
+
+test('a queued job waits through an unanswered Herdr preflight and starts on a later scan', { timeout: 30_000 }, async t => {
+  let responding = true;
+  const f = await fixture(t, { customHerdrSocket: false, watcherTickMs: 100, herdrPing: reply => { if (responding) reply(); } });
+  const cap = imp => writeFixtureFile(f.env.HUD_SETTINGS_PATH, JSON.stringify({ autoPrewalk: false, roleCaps: { imp } }));
+  cap(1);
+  assert.equal((await f.call('hud_create', { role: 'imp', task: 'Synthetic slot holder.' })).state, 'working');
+  const queued = await f.call('hud_create', { role: 'imp', task: 'Synthetic queued job.' });
+  assert.equal(queued.state, 'queued');
+  const pings = f.socketRequests.filter(req => req.method === 'ping').length;
+  responding = false;
+  cap(2);
+  await until(() => f.socketRequests.filter(req => req.method === 'ping').length > pings, t.signal);
+  assert.equal(cliState(queued.task_dir)?.state, 'queued');
+  await until(() => /herdr did not answer ping; retrying/i.test(cliState(queued.task_dir)?.reason ?? ''), t.signal);
+  assert.equal(cliState(queued.task_dir)?.state, 'queued');
+  assert.equal(f.socketRequests.filter(req => req.method === 'agent.start').length, 1);
+  responding = true;
+  await until(() => cliState(queued.task_dir)?.state === 'working', t.signal);
+  assert.equal(f.socketRequests.filter(req => req.method === 'agent.start').length, 2);
+});
+
+test('hud_create distinguishes an unconfigured Herdr socket from a stock fork', async t => {
+  const f = await fixture(t, { probe: 'delete process.env.HERDR_SOCKET_PATH' });
+  const reply = await f.call('hud_create', { role: 'imp', task: 'Synthetic missing endpoint.' });
+  assert.equal(reply.code, 'herdr_no_endpoint');
+  assert.match(reply.reason, /no herdr socket endpoint/i);
+  assert.equal(f.commands().some(({ args }) => ['tab', 'agent'].includes(args[0])), false);
+});
+
 test('hud_send and hud_close refuse legacy shell receipts without touching the worker', async (t) => {
   const f = await fixture(t);
   const job = 'j0000000000000001', dir = join(f.env.HUD_HOME, 'jobs', job);

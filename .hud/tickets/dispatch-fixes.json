@@ -6,7 +6,7 @@
       "number": 1,
       "title": "Herdr preflight: a slow ping is not 'fork required'; queued jobs stay queued and retry",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -17,22 +17,29 @@
         {
           "id": 1,
           "text": "A ping that answers only after the request timeout, or not at all, never produces the 'requires the HUD herdr fork' message; a queued job stays queued and is admitted once herdr answers",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "A reply without -hud, or without the needed capability, keeps today's refusal; no endpoint gives its own reason",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Running hud_tickets again after a pre-launch failure starts a new attempt for that ticket instead of re-adopting the failed job",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T17:00:29.055Z",
+        "job": "jf325c123ca9bc37e",
+        "flow": "ff325c123ca9bc37e",
+        "replay_base": "d7b5f0165a13c91ebab109ea8de67820dfccf31c",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T16:28:00.627Z",
-      "updated_at": "2026-11-29T16:28:00.627Z"
+      "updated_at": "2026-11-29T17:00:29.055Z"
     }
   ]
 }

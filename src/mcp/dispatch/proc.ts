@@ -224,7 +224,7 @@ export type DispatchResult = {
   directRollback?: DirectStartIdentity; status?: JobStatus; path?: string;
 };
 export const canTryNext = (job: Job, result: DispatchResult) => (job.role !== 'sonic' || job.headless) &&
-  result.code !== 'herdr_fork_required' && result.preInput && !result.cleanupFailed;
+  result.code !== 'herdr_fork_required' && result.code !== 'herdr_no_endpoint' && result.preInput && !result.cleanupFailed;
 export const launchError = (stderr: string, code?: Job['dispatch_code']): DispatchResult => ({ exit_code: 1, stdout: '', stderr, code });
 export function rejectLaunch(result: DispatchResult): DispatchResult {
   return { ...result, preInput: true, cleanupFailed: false };

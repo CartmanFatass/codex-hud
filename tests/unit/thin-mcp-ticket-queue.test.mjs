@@ -18,8 +18,8 @@ import { writeFixtureFile } from '../helpers/thin-mcp-files.mjs';
 import { setupWorkflowProject } from '../helpers/workflow-ticket-project.mjs';
 
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
-async function project(t, { thirdBlocker = 'none', frontend = false, crossProject = false, done = [], upstream = [], probe } = {}) {
-  const caller = await fixture(t, { failedRetentionMs: 30_000, probe });
+async function project(t, { thirdBlocker = 'none', frontend = false, crossProject = false, done = [], upstream = [], probe, herdrPing } = {}) {
+  const caller = await fixture(t, { failedRetentionMs: 30_000, probe, herdrPing });
   const f = crossProject ? { ...caller, root: join(caller.root, 'project') } : caller;
   if (crossProject) {
     fs.mkdirSync(f.root);
@@ -627,6 +627,23 @@ test('a resumed queue redispatches a launch failure with the original dispatcher
   assert.notEqual(again, first);
   assert.equal(f.job(again).ticket, 'sample/01');
   assert.deepEqual(f.job(again).dispatcher, dispatcher);
+});
+
+test('hud_tickets run starts a new attempt after a failed Herdr preflight', { timeout: 30_000 }, async t => {
+  let version = '0.9.5';
+  const f = await project(t, { herdrPing: reply => reply(version) });
+  const { flow } = await f.start(1);
+  const failed = await f.end(flow);
+  assert.equal(failed.state, 'failed');
+  const first = failed.tickets[0].job;
+  assert.equal(f.status(first).exit_reason, 'herdr_fork_required');
+  assert.equal(fs.existsSync(join(f.dir(first), 'SESSION.txt')), false);
+
+  version = '0.9.5-hud.test';
+  const { flow: resumed } = await f.start(1);
+  const [again] = await f.jobs(resumed, 1);
+  assert.notEqual(again, first);
+  assert.equal(f.job(again).ticket, 'sample/01');
 });
 
 test('a recovered queue intent with an old scratch path dispatches by ticket ID', { timeout: 30_000 }, async t => {

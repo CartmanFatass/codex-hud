@@ -100,8 +100,10 @@ function requireRoles(home: string, root: string, needed: Set<string>, env: Node
 /** A pre-input launch failure did no work: a resumed queue drops that job and dispatches its ticket again. */
 function launchFailed(home: string, job: string | undefined) {
   if (!job) return false;
-  try { return JSON.parse(fs.readFileSync(join(home, 'jobs', job, 'STATUS.json'), 'utf8'))?.exit_reason === 'dispatch_failed'; }
-  catch { return false; }
+  try {
+    const status = readJsonFile(join(home, 'jobs', job, jobFiles.status)) as { state?: string; exit_reason?: string } | null;
+    return status?.state === 'failed' && ['dispatch_failed', 'herdr_fork_required', 'herdr_no_endpoint', 'untrusted_cwd', 'unsupported_harness', 'invalid_arguments'].includes(status.exit_reason ?? '');
+  } catch { return false; }
 }
 function jobCreatedAtMs(home: string, job: string): number | null {
   try {

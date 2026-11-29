@@ -72,7 +72,7 @@ export function rolePlacesFixture(t, { withPi = true } = {}) {
   return startFixture(t, { routingOnly: true, withPi });
 }
 
-async function startFixture(t, { inHerdr = true, probe = '', watcherTickMs, worker = false, routingOnly = false, withPi = true, path = process.env.PATH, failedRetentionMs = 1000, clockScale = 20, mcpEntry = entry, mcpJson = true, autoPrewalk = false, herdrVersion = '0.9.5-hud.76b187b0', herdrCapabilities = { agy_background_work: true }, customHerdrSocket = false, expectedStderr = '', onPermissionKeys }) {
+async function startFixture(t, { inHerdr = true, probe = '', watcherTickMs, worker = false, routingOnly = false, withPi = true, path = process.env.PATH, failedRetentionMs = 1000, clockScale = 20, mcpEntry = entry, mcpJson = true, autoPrewalk = false, herdrVersion = '0.9.5-hud.76b187b0', herdrCapabilities = { agy_background_work: true }, herdrPing = reply => reply(), customHerdrSocket = false, expectedStderr = '', onPermissionKeys }) {
   const root = fs.mkdtempSync(join(tmpdir(), routingOnly ? 'role-places-' : 'thin-mcp-'));
   const cleanups = [];
   cleanupFixture(t, { root, hudHome: join(root, 'hud_home') }, async () => {
@@ -187,7 +187,9 @@ async function startFixture(t, { inHerdr = true, probe = '', watcherTickMs, work
         const reply = (result) => socket.write(JSON.stringify({ id: req.id, result }) + '\n');
         const error = (code, message) => socket.write(JSON.stringify({ id: req.id, error: { code, message } }) + '\n');
         if (req.method === 'ping') {
-          reply({ type: 'pong', version: herdrVersion, protocol: 22, capabilities: herdrCapabilities });
+          herdrPing((version = herdrVersion) => {
+            if (!socket.destroyed) reply({ type: 'pong', version, protocol: 22, capabilities: herdrCapabilities });
+          });
           return;
         }
         if (req.method === 'agent.start') {

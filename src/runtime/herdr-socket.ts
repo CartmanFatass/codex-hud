@@ -2,6 +2,7 @@ import { createConnection } from 'node:net';
 import { isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline';
 import { clearTimeout, setTimeout } from 'node:timers';
+import { setTimeout as delay } from 'node:timers/promises';
 
 export type PaneStripPosition = 'top' | 'bottom';
 export type DockMode = 'overlay' | 'push';
@@ -113,24 +114,34 @@ export function isShellLaunchedWorker(fields?: { primary?: string; directExec?: 
   return Boolean(fields?.primary && fields.directExec !== '1');
 }
 
-async function pingHudHerdr(env: NodeJS.ProcessEnv, signal?: AbortSignal) {
-  if (!herdrEndpoint(env)) return null;
-  const reply = await request('ping', {}, { signal, env }).catch(() => null);
-  const pong = reply?.result;
-  return !reply?.error && pong && isHudHerdrVersion(pong.version) ? pong : null;
+async function pingHerdr(env: NodeJS.ProcessEnv, signal?: AbortSignal, timeoutMs?: number) {
+  const reply = await request('ping', {}, { signal, env, timeoutMs }).catch(() => null);
+  return !reply?.error && typeof reply?.result?.version === 'string' && reply.result.version ? reply.result : null;
 }
 
 export async function isHudHerdrFork(signal?: AbortSignal, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
-  return (await pingHudHerdr(env, signal)) !== null;
+  return !!herdrEndpoint(env) && isHudHerdrVersion((await pingHerdr(env, signal))?.version);
 }
 
+export type HerdrWorkerPreflight =
+  | { kind: 'ok' }
+  | { kind: 'not_fork'; version: string; reason: string }
+  | { kind: 'no_endpoint' | 'no_answer' | 'missing_capability'; reason: string };
+
 /** New worker launches require native turn status from the running server, not the binary on PATH. */
-export async function herdrWorkerPreflight(env = process.env): Promise<string | null> {
-  const pong = await pingHudHerdr(env);
-  if (!pong) return HERDR_FORK_REQUIRED;
-  if (pong.capabilities?.agy_background_work !== true)
-    return 'Upgrade the running HUD herdr fork (herdr-hud) to one with ping capability agy_background_work.';
-  return null;
+export async function herdrWorkerPreflight(env = process.env): Promise<HerdrWorkerPreflight> {
+  if (!herdrEndpoint(env)) return { kind: 'no_endpoint', reason: 'No herdr socket endpoint (HERDR_SOCKET_PATH).' };
+  // Keep the normal 2 s probe, then allow a slow server more time per request (9.75 s total).
+  for (const [backoff, timeout] of [[0, 2000], [250, 3000], [500, 4000]]) {
+    if (backoff) await delay(backoff);
+    const pong = await pingHerdr(env, undefined, timeout);
+    if (!pong?.version) continue;
+    if (!isHudHerdrVersion(pong.version)) return { kind: 'not_fork', version: pong.version, reason: HERDR_FORK_REQUIRED };
+    if (pong.capabilities?.agy_background_work !== true)
+      return { kind: 'missing_capability', reason: 'Upgrade the running HUD herdr fork (herdr-hud) to one with ping capability agy_background_work.' };
+    return { kind: 'ok' };
+  }
+  return { kind: 'no_answer', reason: 'Herdr did not answer ping.' };
 }
 
 export async function hasHerdrHiddenTabs(env = process.env): Promise<boolean> {

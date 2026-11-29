@@ -151,6 +151,7 @@ function warn(kind: string, message: string) {
 }
 let watcher: fs.FSWatcher | undefined, flowsWatcher: fs.FSWatcher | undefined, settingsWatcher: fs.FSWatcher | undefined, timer: NodeJS.Timeout;
 let autoLandRetryTimer: NodeJS.Timeout | undefined;
+let queueRetryTimer: NodeJS.Timeout | undefined;
 let keepSidebar = false;
 let notify: (event: 'subscribe' | 'idle') => void, subscribed = false,
   queued = false,
@@ -393,6 +394,7 @@ function stopScheduling() {
   settingsWatcher?.close();
   settingsWatcher = undefined;
   clearTimeout(timer);
+  clearTimeout(queueRetryTimer);
   clearTimeout(autoLandRetryTimer);
   autoLandRetryTimer = undefined;
 }
@@ -854,6 +856,7 @@ function scan(retryWatch = false) {
   clearTimeout(timer);
   clearTimeout(autoLandRetryTimer);
   autoLandRetryTimer = undefined;
+  clearTimeout(queueRetryTimer);
   if (retryWatch && (!watcher || !flowsWatcher)) startWatch(); // Install before catch-up, only on the timer path.
   // Piggyback on the on-demand retention scan; never keep the watcher alive for housekeeping.
   const scanAt = performance.now(), housekeep = scanAt >= nextHomeRetention;
@@ -1486,6 +1489,7 @@ function scan(retryWatch = false) {
     void queueAdmission.then(() => {
       admittingQueue = false;
       if (rescanQueue || pass.restart) schedule();
+      else if (pass.retryHerdr && !stopped && !pauseReady) queueRetryTimer = setTimeout(() => schedule(true), cliCheck);
       rescanQueue = false;
     });
   } else if (settingsWatcher && !inFlightStarts.size) {

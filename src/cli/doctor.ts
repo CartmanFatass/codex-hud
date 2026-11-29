@@ -9,7 +9,7 @@ import type { DoneReceipt, Job, JobStatus, Turn } from '../mcp/job-contracts.js'
 import { jobFiles as files, REPO_ROOT } from '../mcp/paths.js';
 import { receiptForTurn, turnToken } from '../roles/cli-turn.js';
 import { isRecord, runCommand } from '../roles/herdr-run.js';
-import { HERDR_FORK_REQUIRED, herdrWorkerPreflight } from '../runtime/herdr-socket.js';
+import { herdrWorkerPreflight } from '../runtime/herdr-socket.js';
 import { JobIndexCache, JOB_ID_RE } from '../roles/job-index-cache.js';
 import { readCheckReceipt, sameChecks } from '../roles/job-checks.js';
 import { readFileBounded, readJsonBounded } from '../utils/atomic-fs.js';
@@ -448,9 +448,9 @@ async function installDoctor(io: HudIO): Promise<number> {
     state = [...generationChecks(home, bindings.roots), ...bindings.results, projectTrust(projects, bindings),
       credentialsMode(home), stuckLeases(home), await trees];
   }
-  const forkError = await preflight;
-  checks.push(!forkError && herdr ? check('herdr', 'reachable (herdr-hud)') : check('herdr',
-    herdr ? 'fork capability not confirmed' : 'not on PATH', `${forkError ?? HERDR_FORK_REQUIRED} Run hud doctor inside that session with herdr on PATH.`),
+  const fork = await preflight;
+  checks.push(fork.kind === 'ok' && herdr ? check('herdr', 'reachable (herdr-hud)') : check('herdr',
+    herdr ? 'fork capability not confirmed' : 'not on PATH', `${fork.kind === 'ok' ? '' : `${fork.reason} `}Run hud doctor inside that session with herdr on PATH.`),
     check('pi', pi ? quoted(pi) : 'not on PATH', pi ? undefined : 'Install pi and put it on PATH.'), ...install, ...state);
   await io.stdout(checks.map(({ name, detail, fix }) => `${fix ? 'FAIL' : 'PASS'} ${name}: ${detail}${fix ? ` — Fix: ${fix}` : ''}\n`).join(''));
   return checks.some((row) => row.fix) ? 1 : 0;
