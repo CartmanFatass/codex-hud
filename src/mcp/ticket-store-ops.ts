@@ -6,7 +6,7 @@ import { localProjectRoots } from '../roles/projects.js';
 import { runTicketEdit, type TicketEditWriter } from '../tickets/archive.js';
 import { commitTicketWrites } from '../tickets/commit.js';
 import {
-  canonicalTicketRef, legacyTicketPaths, normalizeHomePaths, parseTicketRef, readJsonTicketFeature, readTicketFeature, requireFrameGolden, resolveArchivedTicket,
+  canonicalTicketRef, legacyRolePlacement, legacyTicketPaths, normalizeHomePaths, parseTicketRef, readJsonTicketFeature, readTicketFeature, requireFrameGolden, resolveArchivedTicket,
   splitRemovals, storedTicket, ticketFeaturePath, ticketNumber, ticketRef, TICKET_FEATURE, TICKET_KINDS, TICKET_ROLES,
   TICKET_STATUSES, type TicketFeatureDoc, type TicketRecord,
 } from '../tickets/store.js';
@@ -48,21 +48,26 @@ function resolveTicketTarget(featureArg: unknown, ticketArg: unknown, refError =
   return { feature, number };
 }
 
+function ticketForDisplay(ticket: TicketRecord): TicketRecord {
+  const placement = legacyRolePlacement(ticket.role, ticket.preset);
+  return placement ? { ...ticket, ...placement } : ticket;
+}
+
 export function getTickets(cwd: string, args: Record<string, unknown>) {
   const { mainRoot } = localProjectRoots(cwd);
   if (args.ticket === undefined) {
     const feature = featureSlug(args.feature);
     const doc = readTicketFeature(mainRoot, feature);
     if (!doc) throw new Error(`unknown ticket feature: ${feature}`);
-    return { ok: true, feature: doc };
+    return { ok: true, feature: { ...doc, tickets: doc.tickets.map(ticketForDisplay) } };
   }
   const { feature, number: n } = resolveTicketTarget(args.feature, args.ticket, 'ticket (expected feature/NN)');
   const doc = readTicketFeature(mainRoot, feature);
   const matches = doc?.tickets.filter(ticket => ticket.number === n) ?? [];
   if (matches.length > 1) throw new Error(`ambiguous ticket: ${ticketRef(feature, n)}`);
-  if (matches.length) return { ok: true, feature, ticket: matches[0] };
+  if (matches.length) return { ok: true, feature, ticket: ticketForDisplay(matches[0]) };
   const archived = !doc?.mirror && resolveArchivedTicket(mainRoot, feature, n);
-  if (archived) return { ok: true, feature: archived.doc.feature, ticket: archived.record };
+  if (archived) return { ok: true, feature: archived.doc.feature, ticket: ticketForDisplay(archived.record) };
   if (!doc) throw new Error(`unknown ticket feature: ${feature}`);
   throw new Error(`unknown ticket: ${ticketRef(feature, n)}`);
 }

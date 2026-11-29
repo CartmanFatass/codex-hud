@@ -371,7 +371,7 @@
       "number": 9,
       "title": "Repair ticket store: keep raw legacy roles on write; drop stale instruction-borrowing docs",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -387,22 +387,29 @@
         {
           "id": 1,
           "text": "Test: editing one ticket in a feature leaves a sibling stored with role frontier-imp byte-identical; dispatch still maps it to imp + current repairPreset",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Test: a legacy-role ticket with an explicit stored preset dispatches on that preset",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "No instruction-borrowing guidance remains in docs/reference.md or docs/ARCHITECTURE.md; the land gate passes",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T01:40:59.528Z",
+        "job": "jabe8c0c5f0b7a577",
+        "flow": "fabe8c0c5f0b7a577",
+        "replay_base": "f192fa102dcb4d471b11785705533fcca0af1b01",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T01:04:00.838Z",
-      "updated_at": "2026-11-29T01:04:00.838Z"
+      "updated_at": "2026-11-29T01:40:59.528Z"
     }
   ]
 }

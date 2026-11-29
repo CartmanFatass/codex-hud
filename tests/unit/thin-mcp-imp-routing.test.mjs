@@ -156,6 +156,48 @@ test('Legacy stored roles and create requests use the replacement roles and pres
   assert.deepEqual(batch.scale.presets, ['neon']);
 });
 
+test('Editing a ticket leaves its legacy-role sibling byte-identical and dispatch uses the current repair preset', { timeout: 20_000 }, async t => {
+  const f = await setupWorkflowProject(t, { secondBlocker: 'none' });
+  role(f, undefined);
+  settings(f, { ...evenPool, repairPreset: 'small' });
+  const file = join(f.root, '.hud/tickets/sample.json');
+  const before = fs.readFileSync(file, 'utf8').replace(/("number": 2,[\s\S]*?"status": "ready-for-agent",)/, '$1\n      "role": "frontier-imp",');
+  write(file, before);
+
+  const updated = await f.call('hud_tickets', { op: 'update', ticket: 'sample/01', status: 'done' });
+  assert.equal(updated.ok, true);
+  const after = fs.readFileSync(file, 'utf8');
+  const sibling = '    {\n      "number": 2,';
+  assert.ok(before.includes(sibling) && after.includes(sibling));
+  assert.equal(after.slice(after.indexOf(sibling)), before.slice(before.indexOf(sibling)));
+  assert.equal(JSON.parse(after).tickets[1].role, 'frontier-imp');
+
+  settings(f, { ...evenPool, repairPreset: 'deep' });
+  const { ticket } = await f.call('hud_tickets', { op: 'get', ticket: 'sample/02' });
+  assert.equal(ticket.role, 'imp');
+  assert.equal(ticket.preset, 'deep');
+  const { flow } = await f.call('hud_tickets', { op: 'run', feature: 'sample' });
+  const [id] = await f.jobs(flow, 1);
+  const job = f.job(id);
+  assert.equal(job.role, 'imp');
+  assert.equal(job.route.preset, 'deep');
+});
+
+test('A ticket with a legacy role dispatches on its explicit stored preset', { timeout: 20_000 }, async t => {
+  const f = await setupWorkflowProject(t, { count: 1 });
+  role(f, undefined);
+  settings(f, { ...evenPool, repairPreset: 'deep' });
+  const file = join(f.root, '.hud/tickets/sample.json'), doc = read(file);
+  Object.assign(doc.tickets[0], { role: 'frontier-imp', preset: 'daily' });
+  write(file, JSON.stringify(doc));
+
+  const { flow } = await f.call('hud_tickets', { op: 'run', feature: 'sample' });
+  const [id] = await f.jobs(flow, 1);
+  const job = f.job(id);
+  assert.equal(job.role, 'imp');
+  assert.equal(job.route.preset, 'daily');
+});
+
 test('Main Imp repair tickets escalate ahead of even placement, but retry and land repair keep the source', async t => {
   const f = await setupWorkflowProject(t, { tickets: repairTickets });
   role(f, undefined);

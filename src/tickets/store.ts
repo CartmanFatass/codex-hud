@@ -17,21 +17,29 @@ export const TICKET_FEATURE = /^[a-z0-9-]+$/;
 export const TICKET_STATUSES = ['needs-triage', 'needs-info', 'ready-for-agent', 'ready-for-human', 'claimed', 'done', 'wontfix'] as const;
 export const TICKET_KINDS = ['impl', 'flake-list', 'research', 'prototype', 'grilling', 'task'] as const;
 export const TICKET_ROLES = ['imp', 'frontend-imp'] as const;
-const LEGACY_ROLE_NAMES = ['frontier-imp', 'prototyper', 'innovator'] as const;
+// Historical aliases can remain on disk without becoming roles for new tickets.
+const LEGACY_ROLES = {
+  'frontier-imp': { role: 'imp', fallback: readRepairPreset },
+  prototyper: { role: 'imp', fallback: () => 'neon' },
+  innovator: { role: 'oracle', fallback: () => 'carbon' },
+} as const;
 export type TicketStatus = typeof TICKET_STATUSES[number];
 export type TicketKind = typeof TICKET_KINDS[number];
-// Keep historical role names readable without offering them for new tickets.
 export type TicketRole = typeof TICKET_ROLES[number] | 'oracle' | 'general';
+type LegacyRole = keyof typeof LEGACY_ROLES;
+const isLegacyRole = (role: string | undefined): role is LegacyRole => role !== undefined && Object.hasOwn(LEGACY_ROLES, role);
 
-export function legacyRolePlacement(role: string | undefined): { role: TicketRole; preset: string } | undefined {
-  switch (role) {
-    case 'frontier-imp': return { role: 'imp', preset: readRepairPreset() };
-    case 'prototyper': return { role: 'imp', preset: 'neon' };
-    case 'innovator': return { role: 'oracle', preset: 'carbon' };
-  }
+export function effectiveTicketRole(role: TicketRecord['role']): TicketRole | undefined {
+  return isLegacyRole(role) ? LEGACY_ROLES[role].role : role;
 }
 
-export function markdownTicketRole(rawRole: string | undefined): Pick<TicketRecord, 'role' | 'preset'> {
+export function legacyRolePlacement(role: string | undefined, preset?: string): { role: TicketRole; preset: string } | undefined {
+  if (!isLegacyRole(role)) return;
+  const alias = LEGACY_ROLES[role];
+  return { role: alias.role, preset: preset ?? alias.fallback() };
+}
+
+export function markdownTicketRole(rawRole: string | undefined): { role?: TicketRole; preset?: string } {
   const role = rawRole?.toLowerCase().match(/^[\w-]+/)?.[0];
   return legacyRolePlacement(role) ?? (role === 'oracle' || role === 'general' ? { role }
     : role === 'frontend-imp' || role === 'frontend-implementer' ? { role: 'frontend-imp' } : {});
@@ -49,7 +57,7 @@ export interface TicketRecord {
   kind?: TicketKind;
   status: TicketStatus;
   claimed_at?: string;
-  role?: TicketRole;
+  role?: TicketRole | LegacyRole;
   preset?: string;
   repo?: string;
   main_review?: boolean;
@@ -181,7 +189,7 @@ const object = (fields: Record<string, Check>): Check => (x, field) => {
 const text = check(string), timestamp = check(date), positive = check(ticketNumber);
 const record = object({
   number: positive, title: text, kind: optional(choice(...TICKET_KINDS)), status: choice(...TICKET_STATUSES),
-  claimed_at: optional(timestamp), role: optional(choice(...TICKET_ROLES, 'oracle', 'general', ...LEGACY_ROLE_NAMES)), preset: optional(text), repo: optional(text), main_review: optional(check(bool)),
+  claimed_at: optional(timestamp), role: optional(choice(...TICKET_ROLES, 'oracle', 'general', ...Object.keys(LEGACY_ROLES))), preset: optional(text), repo: optional(text), main_review: optional(check(bool)),
   owner_try: check(bool), live_try: text, approved_removals: array(text), blocked_by: array(check(canonicalTicketRef)),
   repairs: optional(array(check(canonicalTicketRef))),
   objective: optional(text), what: text,
@@ -205,7 +213,6 @@ export function validateTicketFeature(value: unknown, feature?: string): TicketF
   if (feature !== undefined && doc.feature !== feature) invalid('feature (does not match filename)');
   const numbers = new Set<number>();
   for (const ticket of doc.tickets) {
-    Object.assign(ticket, legacyRolePlacement(ticket.role));
     const id = ticketRef(doc.feature, ticket.number);
     if (numbers.has(ticket.number)) invalid(`${id} (duplicate ticket number)`);
     numbers.add(ticket.number);
@@ -594,11 +601,12 @@ export function requireFrameGolden(ticket: TicketRecord): void {
 
 export function renderTicketBrief(ticket: TicketRecord, feature: Pick<TicketFeatureDoc, 'objective' | 'spec_path'> = {}): string {
   const objective = ticket.objective ?? feature.objective;
+  const role = effectiveTicketRole(ticket.role);
   return [
     `# ${String(ticket.number).padStart(2, '0')}: ${ticket.title}`, '',
     `**Status:** ${ticket.status}`,
     ...(ticket.kind && ticket.kind !== 'impl' ? [`**Kind:** ${ticket.kind}`] : []),
-    ...(ticket.role ? [`**Role:** ${ticket.role}`] : []),
+    ...(role ? [`**Role:** ${role}`] : []),
     ...(ticket.repo ? [`**Repo:** ${ticket.repo}`] : []),
     ...(ticket.main_review ? ['**Main review:** yes'] : []),
     `**Owner try:** ${ticket.owner_try ? 'yes' : 'no'}`,

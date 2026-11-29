@@ -10,7 +10,7 @@ import { readFileBounded } from '../utils/atomic-fs.js';
 import { writeTicketEdit } from './archive.js';
 import { isRunningListTicket, parseFlakeCaseLine, parseFlakeCases } from './flake-cases.js';
 import {
-  legacyTicketRepo, LEGACY_TICKET_HEADER_END, markdownTicketRole, MAX_TICKET_BYTES, TICKET_FEATURE, TICKET_KINDS, TICKET_STATUSES, readJsonTicketFeature,
+  effectiveTicketRole, legacyTicketRepo, LEGACY_TICKET_HEADER_END, markdownTicketRole, MAX_TICKET_BYTES, TICKET_FEATURE, TICKET_KINDS, TICKET_STATUSES, readJsonTicketFeature,
   renderTicketBrief, serializeTicketFeature, splitRemovals, ticketNumber, ticketRef, validateTicketFeature,
   withTicketStoreLock,
   type AcceptanceItem, type AcceptanceReceipt, type FlakeCaseRecord, type LandingRecord,
@@ -178,7 +178,7 @@ function extractBody(body: string) {
 export function extractTicketFacts(record: TicketRecord, featureObjective?: string) {
   return {
     number: record.number, title: record.title, kind: record.kind ?? 'impl', status: record.status,
-    role: record.role ?? 'imp', repo: record.repo, main_review: record.main_review === true, owner_try: record.owner_try,
+    role: effectiveTicketRole(record.role) ?? 'imp', repo: record.repo, main_review: record.main_review === true, owner_try: record.owner_try,
     live_try: record.live_try, approved_removals: record.approved_removals, blocked_by: record.blocked_by,
     repairs: record.repairs ?? [], objective: record.objective ?? featureObjective, what: record.what,
     cases: (record.cases ?? []).map(({ recorded_at: _at, ...fact }) => fact),

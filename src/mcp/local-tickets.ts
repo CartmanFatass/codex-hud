@@ -11,7 +11,8 @@ import type { JobIndexCache } from '../roles/job-index-cache.js';
 import { projectJobFilter } from '../roles/job-project.js';
 import { localProjectRoots, projectList, projectRoot } from '../roles/projects.js';
 import {
-  compactHomePath, expandHomePath, legacyTicketRepo, LEGACY_TICKET_HEADER_END, markdownTicketRole, normalizeHomePaths, parseMarkdownRepairRefs, parseTicketRef, readJsonTicketFeature,
+  compactHomePath, effectiveTicketRole, expandHomePath, legacyRolePlacement, legacyTicketRepo, LEGACY_TICKET_HEADER_END,
+  markdownTicketRole, normalizeHomePaths, parseMarkdownRepairRefs, parseTicketRef, readJsonTicketFeature,
   renderTicketBrief, sampledFrames, splitRemovals, storedTicket, ticketFeaturePath, ticketFeatureSlugs,
   TicketFeatureFull, type AcceptanceItem, type TicketFeatureDoc, type TicketRecord, type TicketRole,
 } from '../tickets/store.js';
@@ -119,7 +120,8 @@ export function ticketBrief(cwd: string, ticket: unknown, legacy: boolean, targe
     const { record, doc } = stored;
     if (!record) return null;
     if (!matches(record.repo)) return;
-    return { task: renderTicketBrief(record, doc), preset: record.preset, frameRule: sampledFrames(record.what).length ? frameRule : undefined };
+    const preset = record.preset ?? legacyRolePlacement(record.role)?.preset;
+    return { task: renderTicketBrief(record, doc), preset, frameRule: sampledFrames(record.what).length ? frameRule : undefined };
   }
   if (!legacy) return;
   const path = namedTicketPath(checkout, ticket) ?? (checkout !== mainRoot ? namedTicketPath(mainRoot, ticket) : undefined);
@@ -137,7 +139,7 @@ export function ticketIsImpRepair(cwd: string, ticket: unknown, root: string): b
   if (!ref) return false;
   try {
     const stored = storedTicket(root, ticket);
-    if (stored) return !!stored.record?.repairs?.length && (stored.record.role ?? 'imp') === 'imp';
+    if (stored) return !!stored.record?.repairs?.length && (effectiveTicketRole(stored.record.role) ?? 'imp') === 'imp';
     const checkout = projectRoot(cwd);
     const path = namedTicketPath(checkout, ticket) ?? (checkout !== root ? namedTicketPath(root, ticket) : undefined);
     const record = path ? parseTicketForReadiness(path, ref.number, ref.feature) : undefined;
@@ -396,7 +398,7 @@ function jsonReadiness(root: string, doc: TicketFeatureDoc, record: TicketRecord
   const state = status === 'wontfix' ? 'dropped' : status === 'done' || record.accepted ? 'done'
     : status === 'ready-for-human' ? 'try' : 'ready';
   return { number: nn(record.number), title, status, state, repo: record.repo, path: ticketFeaturePath(root, doc.feature), at: 0,
-    what: record.what.trimStart().split(/\r?\n/, 1)[0].replace(/\s+/g, ' ').trim(), role: record.role ?? 'imp', runningList: record.kind === 'flake-list',
+    what: record.what.trimStart().split(/\r?\n/, 1)[0].replace(/\s+/g, ' ').trim(), role: effectiveTicketRole(record.role) ?? 'imp', runningList: record.kind === 'flake-list',
     objective: record.objective ?? doc.objective, ...(record.repairs?.length && { repairs: [...record.repairs] }), items, checked, total: items.length,
     ...supersession(`${title}\n${record.what}`, record.comments.map(c => c.text).join('\n')),
     blockers: record.blocked_by.length ? [record.blocked_by.join(', ')] : [] };
