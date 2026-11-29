@@ -102,6 +102,11 @@ export function escalatedQuestion(handback?: Pick<TicketHandback, 'kind' | 'job'
   }
 }
 
+export function isAcceptEscalation(q: TicketQueue) {
+  return !q.unattended && q.handback?.step === 'accept' && q.handback.kind === 'escalate' &&
+    q.handback.choices.includes('resume');
+}
+
 export const questionReply = (job: string, question: string) =>
   `Answer the worker: hud_respond job=${job} request_id=${question} answer=<answer>`;
 
@@ -260,12 +265,19 @@ export function ticketQueueView(q: TicketQueue) {
     landed: q.tickets.filter(item => item.landed).map(item => item.ticket),
     jobs: q.tickets.map(({ ticket, job, land }) => ({ ticket, job, land })) };
 }
+type RepairTicket = { ticket: string };
+
+function newRepairTicketCount(q: TicketQueue, tickets: readonly RepairTicket[]) {
+  const admitted = new Set(q.tickets.map(t => t.ticket));
+  return tickets.filter(t => !admitted.has(t.ticket)).length;
+}
+
 /** Check admission and reset the workflow steps for another repair round. Callers own hand-back and lead closure. */
 export function prepareTicketQueueRepair(q: TicketQueue, stepKeys: readonly string[], workset: () => {
-  tickets: readonly { ticket: string }[]; queued?: readonly unknown[];
+  tickets: readonly RepairTicket[]; queued?: readonly unknown[];
 }) {
   const { tickets, queued } = workset();
-  if (!queued?.length && !tickets.some(t => !q.tickets.some(own => own.ticket === t.ticket))) return { kind: 'no_work' } as const;
+  if (!queued?.length && !newRepairTicketCount(q, tickets)) return { kind: 'no_work' } as const;
   q.repair_rounds = (q.repair_rounds ?? 0) + 1;
   q.repair_admitted_base = q.tickets.length;
   delete q.review_job;
@@ -281,7 +293,20 @@ export function recordDecision(q: TicketQueue, entry: RunDecision): void {
   q.decisions = list.length > MAX_RUN_DECISIONS ? list.slice(-MAX_RUN_DECISIONS) : list;
 }
 
-export function ticketQueueNotice(q: TicketQueue) {
+function acceptResumeHint(q: TicketQueue, readyTickets?: () => readonly RepairTicket[]) {
+  const finish = q.tickets.some(t => t.held) ? 'cannot finish while tickets are held' : 'will finish the run';
+  if (readyTickets) {
+    try {
+      const count = newRepairTicketCount(q, readyTickets());
+      return count
+        ? ` At this pause, resume will continue with ${count} new ready ticket${count === 1 ? '' : 's'} in a repair round.`
+        : ` No new ready tickets at this pause; resume ${finish} unless new tickets are ready when you answer.`;
+    } catch { /* Don't turn an unavailable readiness check into a zero count or suppress the hand-back. */ }
+  }
+  return ` Resume rechecks for new ready tickets and starts a repair round if any are ready; otherwise, it ${finish}.`;
+}
+
+export function ticketQueueNotice(q: TicketQueue, readyTickets?: () => readonly RepairTicket[]) {
   const landed = q.tickets.filter(item => item.landed).map(item => item.ticket);
   if (q.state === 'superseded') {
     return `${q.flow} (ticket queue ${q.feature}) — superseded${q.superseded_by ? ` by ${q.superseded_by}` : ''}. Landed: ${landed.join(', ') || 'none'}.`;
@@ -305,5 +330,5 @@ export function ticketQueueNotice(q: TicketQueue) {
     verdict + todo + unclosed + held + heldHint +
     (base_moves ? ` Base moves absorbed: ${base_moves}.` : '') +
     (q.state === 'completed' ? '' : ` Still running: ${q.remaining?.join(', ') || 'none'}.`) +
-    reply;
+    reply + (reply && !question && isAcceptEscalation(q) ? acceptResumeHint(q, readyTickets) : '');
 }

@@ -1373,6 +1373,14 @@ test('configurable escalation_rule reaches lead packet; escalate wakes main once
   const leadId = f.flow(flow).active_lead.job;
   assert.ok(fs.readFileSync(join(f.dir(leadId), 'brief.md'), 'utf8').includes(rule));
 
+  // A follow-up waiting on another feature is queued, not ready to start a repair round.
+  f.writeJsonTicket(1, {}, 'direct');
+  f.writeJsonTicket(2, { blocked: 'direct/01' });
+  f.git(f.root, 'add', '.hud/tickets/direct.json', '.hud/tickets/sample.json');
+  f.git(f.root, 'commit', '-qm', 'synthetic follow-up and blocker');
+  const readiness = await f.call('hud_tickets', { op: 'ready', cwd: f.root });
+  assert.deepEqual(readiness.tickets.map(t => t.ticket), ['direct/01']);
+
   await f.settleLead(leadId, 'Decision: escalate\nReason: Would delete a user-visible feature.\n');
   const escalated = await f.end(flow);
   assert.equal(escalated.state, 'paused');
@@ -1383,6 +1391,7 @@ test('configurable escalation_rule reaches lead packet; escalate wakes main once
   assert.equal(escNotices.length, 1);
   assert.match(escNotices[0], /escalated: Would delete a user-visible feature/);
   assert.match(escNotices[0], new RegExp(`hud_respond job=${flow} answer=<resume\\|stop>`));
+  assert.match(escNotices[0], /No new ready tickets at this pause; resume will finish the run/);
   assert.equal((await f.call('hud_read', { job: flow })).changes, undefined);
   assert.equal(escalated.steps.accept.state, 'asking');
 
@@ -1399,9 +1408,6 @@ test('configurable escalation_rule reaches lead packet; escalate wakes main once
   assert.deepEqual(finished.decisions.map(d => [d.job, d.decision]), [[leadId, 'escalate'], ['main', 'resume']]);
 
   // Separate feature with handback_to: main wakes main directly at accept with zero lead jobs.
-  f.writeJsonTicket(1, {}, 'direct');
-  f.git(f.root, 'add', '.hud/tickets/direct.json');
-  f.git(f.root, 'commit', '-qm', 'direct feature');
   const { flow: directFlow } = await f.call('hud_tickets', { op: 'run', feature: 'direct', max_parallel: 1, cwd: f.root, handback_to: 'main' });
   const [dJob] = await f.jobs(directFlow, 1);
   await f.settle(dJob);
@@ -1428,17 +1434,24 @@ test('hud_respond stop cancels an ordinary lead escalation without undoing the l
   await f.settleReview(f.flow(flow).review_job);
   await until(() => f.flow(flow).active_lead?.kind === 'accept', 15_000);
   const lead = f.flow(flow).active_lead.job;
+  await f.call('hud_tickets', {
+    op: 'add', cwd: f.root, feature: 'sample',
+    tickets: [{ title: 'Ready follow-up', blocked_by: [], what: 'Fix a finding.', acceptance: ['Fixed'], live_try: 'none' }],
+  });
   await f.settleLead(lead, 'Decision: escalate\nReason: Needs an owner choice.\n');
   const paused = await f.end(flow);
   assert.equal(paused.state, 'paused');
   assert.equal(paused.steps.accept.state, 'asking');
   assert.deepEqual(paused.handback.choices, ['resume', 'stop']);
+  assert.match(paused.notices['pause-0'], /resume will continue with 1 new ready ticket in a repair round/);
 
   const stopped = await f.call('hud_respond', { job: flow, answer: 'stop: Keep the current land.' });
   assert.equal(stopped.ok, true);
   assert.equal(stopped.state, 'cancelled');
   assert.equal(stopped.handback, undefined);
   assert.deepEqual(stopped.landed, ['sample/01']);
+  assert.equal(stopped.repair_rounds, 0);
+  assert.deepEqual(stopped.jobs.map(j => j.ticket), ['sample/01']);
   assert.equal(f.flow(flow).steps.accept.state, 'cancelled');
   assert.deepEqual(stopped.decisions.map(d => [d.job, d.decision]), [[lead, 'escalate'], ['main', 'stop']]);
 });
@@ -1571,6 +1584,7 @@ test('hud_respond answers main hand-back (finish, repair, escalate) and rejects 
   assert.match(escalated.reason, /escalated: Would delete a user-visible option\./);
   assert.equal(f.flow(escFlow).steps.accept.state, 'asking');
   assert.equal(f.flow(escFlow).decisions[0].decision, 'escalate');
+  assert.match(f.flow(escFlow).notices['pause-1'], /No new ready tickets at this pause; resume will finish the run/);
 
   const afterEsc = await f.call('hud_respond', { job: escFlow, answer: 'resume' });
   assert.equal(afterEsc.ok, true);
@@ -1781,7 +1795,7 @@ test('failed reviewer citations appear in the report digest and at the top of th
   assert.equal(f.job(lead).citations.failed.length, 1);
 });
 
-test('lead admits third and fourth acceptance repairs and can escalate a repeated finding', { timeout: 60_000 }, async t => {
+test('lead escalates a repeated finding after four repairs and resume admits a new repair in the same run', { timeout: 60_000 }, async t => {
   const f = await setupWorkflowProject(t, { tickets: { '01-first.md': goodTicket(1) } });
   const { flow } = await f.call('hud_tickets', { op: 'run', feature: 'sample', max_parallel: 1, cwd: f.root });
   let prevReview;
@@ -1816,12 +1830,36 @@ test('lead admits third and fourth acceptance repairs and can escalate a repeate
   const escNotices = await collectDeliveredNotices(f, flow, readEsc, 1);
   assert.equal(escNotices.length, 1);
   assert.match(escNotices[0], /Finding from the initial review recurred after repair/);
+  assert.match(escNotices[0], /No new ready tickets at this pause; resume will finish the run/);
   assert.equal(escalated.steps.accept.state, 'asking');
-  const resumed = await f.call('hud_respond', { job: flow, answer: 'resume' });
+
+  await f.call('hud_tickets', {
+    op: 'add', cwd: f.root, feature: 'sample',
+    tickets: [{ title: 'Fix repeated finding', blocked_by: [], repairs: ['sample/01'], what: 'Fix the repeated finding.', acceptance: ['Fixed'], live_try: 'none' }],
+  });
+  const resumed = await f.call('hud_respond', { job: flow, answer: 'resume: Run the new repair.' });
   assert.equal(resumed.ok, true);
-  assert.equal(resumed.state, 'completed');
-  assert.equal(resumed.repair_rounds, 4);
+  assert.equal(resumed.flow, flow);
+  assert.equal(resumed.state, 'working');
+  assert.equal(resumed.repair_rounds, 5);
+  assert.equal(resumed.verdict, undefined);
   assert.deepEqual(resumed.decisions.map(d => d.decision), ['repair', 'repair', 'repair', 'repair', 'escalate', 'resume']);
+  assert.equal(resumed.decisions.at(-1).reason, 'Run the new repair.');
+
+  const repair = (await f.jobs(flow, 6)).at(-1);
+  assert.equal(f.job(repair).ticket_queue, flow);
+  assert.equal(f.job(repair).ticket, 'sample/06');
+  assert.equal(f.flow(flow).tickets.at(-1).round, 5);
+  await f.settle(repair);
+  await until(() => f.flow(flow).review_job && f.flow(flow).review_job !== prevReview, 15_000);
+  await f.settleReview(f.flow(flow).review_job);
+  await until(() => f.flow(flow).active_lead?.kind === 'accept', 15_000);
+  const nextLead = f.flow(flow).active_lead.job;
+  assert.notEqual(nextLead, prevLead);
+  assert.match(fs.readFileSync(join(f.dir(nextLead), 'brief.md'), 'utf8'), /Current repair round: 5 /);
+  assert.deepEqual(f.flow(flow).reviews.map(r => r.round), [0, 1, 2, 3, 4, 5]);
+  await f.settleLead(nextLead);
+  assert.equal((await f.end(flow)).state, 'completed');
 });
 
 test('repair ticket repairs ref is admitted onto q.tickets[] and archived on ticket_queue event naming B, not A', { timeout: 60_000 }, async t => {

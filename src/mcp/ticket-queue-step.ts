@@ -365,7 +365,8 @@ function terminalNotice(q: TicketQueue, keyPrefix: 'end' | 'pause' = 'end') {
 }
 
 function pauseNotice(q: TicketQueue) {
-  return { [`pause-${q.epoch ?? 0}`]: ticketQueueNotice(q).replace(/\r?\n/g, ' | ') };
+  const notice = ticketQueueNotice(q, () => ticketReadiness(q.root, jobCache, q.feature, { home: hudHome }).tickets);
+  return { [`pause-${q.epoch ?? 0}`]: notice.replace(/\r?\n/g, ' | ') };
 }
 
 /** Hand-back settlement for ticket-queue problems:

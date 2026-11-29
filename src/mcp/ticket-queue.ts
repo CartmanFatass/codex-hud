@@ -24,7 +24,7 @@ import { BUNDLED_ROOT, jobFiles } from './paths.js';
 import { jobCache } from './store/job-store.js';
 import { ensureJobWatcher } from './watch-pid.js';
 import {
-  blockerHandbackItem, cancelTicketQueue, claimQueueTask, clearItemHold, clearQueueTask, escalatedQuestion, isTicketQueueId, prepareTicketQueueRepair,
+  blockerHandbackItem, cancelTicketQueue, claimQueueTask, clearItemHold, clearQueueTask, escalatedQuestion, isAcceptEscalation, isTicketQueueId, prepareTicketQueueRepair,
   questionReply, QUEUE_TASK_TTL_MS, queueIds, readTicketQueue, recordDecision, syncBlockerHandback, ticketQueueNotice, ticketQueueView,
   writeTicketQueue, type RunDecision, type TicketQueue, type TicketQueueItem,
 } from './ticket-queue-state.js';
@@ -447,10 +447,9 @@ export async function answerTicketQueueHandback(
         error: `Invalid choice for ${id} (${step}); expected one of: ${cur.handback.choices.join(', ')} (optional ": <reason>" or newline)`,
       };
     }
-    // At ordinary milestone acceptance, resume is main's finish verdict, not a retry of the settled lead.
-    const overridesEscalation = parsed.choice === 'resume' && cur.handback.kind === 'escalate'
-      && step === 'accept' && !cur.unattended;
-    if (parsed.choice === 'resume' && !overridesEscalation) {
+    // Resume at ordinary milestone acceptance starts a repair round or finishes, not a retry of the settled lead.
+    const acceptResume = parsed.choice === 'resume' && isAcceptEscalation(cur);
+    if (parsed.choice === 'resume' && !acceptResume) {
       const at = new Date().toISOString();
       const handback = cur.handback;
       const decisionKind: RunDecision['kind'] = handback.kind === 'blocker' ? 'blocker'
@@ -507,20 +506,17 @@ export async function answerTicketQueueHandback(
       writeTicketQueue(home, cur);
       return { ok: true, queue: cur, resumed: false };
     }
-    if (parsed.choice === 'repair') {
-      const repair = prepareTicketQueueRepair(cur, handbackStepKeys(home, cur),
-        () => ticketReadiness(cur.root, jobCache, cur.feature, { home }));
-      if (repair.kind === 'no_work') {
-        return {
-          ok: false,
-          code: 'no_repair_tickets',
-          error: `No new ready repair tickets in feature ${cur.feature}; add repair ticket(s) via hud_tickets before answering repair`,
-        };
-      }
+    const repair = parsed.choice === 'repair' || acceptResume
+      ? prepareTicketQueueRepair(cur, handbackStepKeys(home, cur), () => {
+        const readiness = ticketReadiness(cur.root, jobCache, cur.feature, { home });
+        // Resume requires work that can start now; explicit repair may also wait on cross-feature blockers.
+        return acceptResume ? { tickets: readiness.tickets } : readiness;
+      }) : undefined;
+    if (repair?.kind === 'ready') {
       const handback = cur.handback;
       const at = new Date().toISOString();
       recordDecision(cur, {
-        step, kind: 'accept', job: 'main', decision: 'repair',
+        step, kind: 'accept', job: 'main', decision: parsed.choice,
         ...(step === 'tickets' && handback.ticket && { ticket: handback.ticket }),
         ...(step === 'tickets' && handback.job && { worker_job: handback.job }),
         ...(parsed.reason && { reason: parsed.reason }),
@@ -538,6 +534,13 @@ export async function answerTicketQueueHandback(
       if (opts.claimTask && cur.task) claimQueueTask(home, cur, Date.now() + QUEUE_TASK_TTL_MS);
       writeTicketQueue(home, cur);
       return { ok: true, queue: cur, resumed: true };
+    }
+    if (parsed.choice === 'repair') {
+      return {
+        ok: false,
+        code: 'no_repair_tickets',
+        error: `No new ready repair tickets in feature ${cur.feature}; add repair ticket(s) via hud_tickets before answering repair`,
+      };
     }
     if (parsed.choice === 'escalate') {
       const handback = cur.handback;
@@ -559,11 +562,12 @@ export async function answerTicketQueueHandback(
       cur.remaining = cur.remaining ?? [];
       cur.handback = { step, choices: ['resume', 'stop'], kind: 'escalate' };
       cur.state = 'paused';
-      cur.notices = { [`pause-${cur.epoch}`]: ticketQueueNotice(cur).replace(/\r?\n/g, ' | ') };
+      const notice = ticketQueueNotice(cur, () => ticketReadiness(cur.root, jobCache, cur.feature, { home }).tickets);
+      cur.notices = { [`pause-${cur.epoch}`]: notice.replace(/\r?\n/g, ' | ') };
       writeTicketQueue(home, cur);
       return { ok: true, queue: cur, resumed: false };
     }
-    const choice = overridesEscalation ? 'finish' : parsed.choice;
+    const choice = acceptResume ? 'finish' : parsed.choice;
     if (!cur.unattended && choice === 'finish' && cur.tickets.some(t => t.held)) {
       const held = cur.tickets.find(t => t.held)!;
       return {
@@ -573,7 +577,7 @@ export async function answerTicketQueueHandback(
       };
     }
     const handback = cur.handback;
-    const reason = parsed.reason ?? (overridesEscalation ? 'escalation overridden by main' : undefined);
+    const reason = parsed.reason ?? (acceptResume ? 'escalation overridden by main' : undefined);
     const verdict = reason ? `${choice}: ${reason}` : choice;
     const at = new Date().toISOString();
     recordDecision(cur, {
