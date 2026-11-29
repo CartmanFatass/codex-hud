@@ -153,7 +153,7 @@ test('Settings warns for a missing preset only when the registered project has I
   const registry = roleRegistry(f.home, f.root, f.env);
   const draft = loadSettings(f.env);
   const selected = SETTING_ROWS.findIndex(row => row.key === 'repairPreset');
-  const draw = () => createSettingsFlow(draft, { selected, offset: 0 }, {}, name => registry.roles().get(name))
+  const draw = () => createSettingsFlow(draft, { selected, offset: 0 }, {}, () => registry.roles())
     .paint(80, 40, () => ({}), () => []).join('\n');
   const file = join(f.root, '.hud', 'project.json'), project = read(file);
   assert.equal(registry.project().registered, true);

@@ -6,7 +6,7 @@ import { validLandConfig } from '../mcp/land.js';
 import { binScript, BUNDLED_ROOT } from '../mcp/paths.js';
 import { cancelTicketQueueRun, requireTicketQueueRoles } from '../mcp/ticket-queue.js';
 import { registeredProject, sharedRoot } from '../roles/projects.js';
-import { roleRegistry, routeTiers } from '../roles/roster.js';
+import { readRoster, routeTiers } from '../roles/roster.js';
 import { loadSettings } from '../settings.js';
 import { withAbstractLock } from '../utils/abstract-lock.js';
 import { writeJsonPrivate } from '../utils/atomic-fs.js';
@@ -16,9 +16,8 @@ export const withControl = <T>(home: string, run: () => T | Promise<T>) =>
   withAbstractLock('unattended-control', home, run, { timeoutMs: 15_000 });
 
 function requireProjectTrust(home: string, root: string, env: NodeJS.ProcessEnv) {
-  const registry = roleRegistry(home, root, env, undefined, undefined, BUNDLED_ROOT);
+  const now = Date.now(), { registry, context: routing } = readRoster(home, root, now, { env, bundled: BUNDLED_ROOT });
   const roles = registry.roles();
-  const now = Date.now(), routing = registry.routing(now);
   const settings = loadSettings({ ...env, HUD_HOME: home });
   const agents = new Set<string>();
   for (const name of ['imp', 'frontend-imp', 'reviewer', 'lead']) {

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { capForRole, loadConcurrencySettings } from '../roles/concurrency.js';
 import { herdrId } from '../roles/herdr-run.js';
 import { registeredProject, sharedRoot } from '../roles/projects.js';
-import { roleRegistry } from '../roles/roster.js';
+import { readRoster } from '../roles/roster.js';
 import { readObjectives } from '../collectors/objectives.js';
 import { readJsonFile } from '../utils/atomic-fs.js';
 import { beginNotice, settleNotice } from '../utils/delivery-record.js';
@@ -62,9 +62,8 @@ export function requireTicketQueueRoles(
 }
 
 function requireRoles(home: string, root: string, needed: Set<string>, env: NodeJS.ProcessEnv, featureRun: boolean) {
-  const registry = roleRegistry(home, root, env, undefined, undefined, BUNDLED_ROOT);
+  const { registry, configured: withOff } = readRoster(home, root, Date.now(), { env, bundled: BUNDLED_ROOT });
   const enabled = registry.roles();
-  const withOff = registry.roles(true);
   const hidden: string[] = [];
   const off: string[] = [];
   const invalid: string[] = [];

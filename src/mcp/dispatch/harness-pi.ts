@@ -8,7 +8,8 @@ import { isAbsolute, join, dirname } from 'node:path';
 import { jobCallerPane } from '../../roles/job-pane.js';
 import { herdrId } from '../../roles/herdr-run.js';
 import { executablePath, type LaunchRole, type RolePlace } from '../../roles/roster.js';
-import { writePrivateFile } from '../../utils/atomic-fs.js';
+import { registeredProject } from '../../roles/projects.js';
+import { readJsonBounded, writePrivateFile } from '../../utils/atomic-fs.js';
 import { briefPrompt } from '../brief-prompt.js';
 import type { Job } from '../job-contracts.js';
 import { jobFiles } from '../paths.js';
@@ -22,7 +23,7 @@ import {
   writeDirectSessionReceipt, type DirectStartIdentity,
 } from './direct-exec.js';
 import { promptBoundary, recoverStalledPrompt } from './prompt-stall.js';
-import { registry, roleCwd } from './places.js';
+import { roleCwd } from './places.js';
 import {
   run, dispatchBase, tabLabel, workspaceArgs,
   startupFailure, launchError, refusedBeforeInput, promptStalled, directExecEnv, type DispatchResult,
@@ -48,7 +49,7 @@ function skillReason(path: string): string | null {
 }
 /** Role skill dirs and the worker prompt, after `--` and before the caller's `pi_args`. */
 function piSkillArgs(job: Job, role: LaunchRole, place: RolePlace): string[] {
-  const gate = registry(roleCwd(job)).project();
+  const gate = registeredProject(hudHome, roleCwd(job), file => readJsonBounded(file, 1024 * 1024));
   const role_skills: { name: string; path: string }[] = [];
   const skipped_skills: { name: string; reason: string }[] = [];
   const args: string[] = [];

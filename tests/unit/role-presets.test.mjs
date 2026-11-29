@@ -203,6 +203,7 @@ test('one bounded read and one base resolution feed both council views and Roles
   assert.deepEqual(view.members.map(c => c.slots.at(-1).poolKey), ['lab', 'lab']);
   for (const preset of [undefined, 'first', 'second', null]) snap.registry.assignment(role, now, undefined, snap.context,
     preset === undefined ? undefined : { preset });
+  assert.equal(snap.registry.routing(), snap.context, 'dispatch projections share the same pinned evidence');
   const facts = controlFacts(snap.registry, f.hud, now, snap).roles[0];
   assert.deepEqual(facts.refused.map(p => [p.path, p.preset, p.index]), [[owner, 'first', 0]]);
   assert.equal(facts.editor, undefined);
@@ -323,7 +324,8 @@ const readEdit = (f, role = 'imp', root = bundled) => {
   const view = snapshot.view.get(role);
   const save = (change, revision = snapshot.registry.revision(configured)) =>
     snapshot.registry.saveRoleEdit(configured, revision, change, editClock);
-  return { ...view, configured, save,
+  return { ...view, configured, save, semanticView: () => snapshot.semanticView(configured),
+    editable: () => snapshot.registry.editableRun(configured),
     dispatch: () => plan({ registry: snapshot.registry, role: configured, now: editClock, context: snapshot.context }, { args: {} }) };
 };
 const launch = ({ origin, model, thinking, ...slot }) => ({ ...slot, model: model.value, thinking: thinking.value });
@@ -412,6 +414,67 @@ test('mixed-harness reorder reads back the same slots and only selects an eligib
   assert.deepEqual(stored(f.file), { ...f.own, run: order.map(i => run[i]) });
   assert.equal(after.fileChain.next.index, 0);
   assert.equal(after.dispatch().candidates[0].prepared.key, 'bro:jev-ask:gemini:synthetic');
+});
+
+const lower = { name: 'lower', note: { layer: 'shipped' }, run: [
+  { harness: 'pi', model: 'Lab/Lower', skills: [], lens: false, split: true, pi_args: ['--verbose'], extra: 'carry' },
+] };
+const local = { name: 'local', note: { layer: 'owner' }, run: [{ harness: 'pi', model: 'Lab/Local', thinking: 'minimal', extra: 1 }] };
+const keep = { name: 'keep', run: [{ harness: 'pi', model: 'Lab/Keep' }] };
+const legacy = { role: 'imp', can_continue: true, ...lower.run[0], pi_role: 'architect', extra: 'legacy', idle_grace_s: 321 };
+const run = [{ harness: 'pi', model: 'Lab/One', ui_ext: false, skills: [], note: 1 },
+  { harness: 'pi', model: 'Lab/Two', thinking: 'xhigh', split: true, pi_args: ['--no-session-preview'], note: 2 }];
+const replacement = [{ harness: 'cli', agent: 'agy', model: 'synthetic', args: ['--verbose'], note: 'new' },
+  { harness: 'bro', tool: 'jev-flow', provider: 'gemini', kind: 'video', effort: 'high', note: 'fallback' }];
+const moved = { ...lower, run: [{ ...lower.run[0], pi_role: 'architect' }] };
+
+for (const [label, initial, command, expected, selected] of [
+  ['replace a legacy single with a whole run', () => legacy, { op: 'run', run: replacement },
+    () => ({ role: 'imp', can_continue: true, extra: 'legacy', idle_grace_s: 321, instructions: 'oracle', run: replacement }), null],
+  ['reorder a file run', owner => ({ ...owner, run }), before => ({ op: 'run', run: before.editable().reverse() }),
+    owner => ({ ...owner, run: [...run].reverse() }), null],
+  ['rename an inherited chain', owner => ({ ...owner, active_preset: 'lower' }), { op: 'rename', name: 'renamed' },
+    owner => ({ ...owner, active_preset: 'renamed', hidden_presets: ['lower'], presets: [local, { ...moved, name: 'renamed' }] }), 'renamed'],
+  ['create from an empty draft', owner => owner, { op: 'create', name: 'new', run: replacement },
+    owner => ({ ...owner, active_preset: 'new', presets: [local, { name: 'new', run: replacement }] }), 'new'],
+  ['copy an inherited chain', owner => ({ ...owner, active_preset: 'lower' }),
+    before => ({ op: 'create', name: 'copy', run: before.editable() }),
+    owner => ({ ...owner, active_preset: 'copy', presets: [local, { ...moved, name: 'copy' }] }), 'copy'],
+  ['select without replacing the file run', owner => owner, { op: 'select', name: 'local' },
+    owner => ({ ...owner, active_preset: 'local' }), 'local'],
+  ['select Custom (explicit null)', owner => ({ ...owner, active_preset: 'lower' }), { op: 'select', name: null },
+    owner => ({ ...owner, active_preset: null }), null],
+  ['delete a local chain', owner => ({ ...owner, active_preset: 'local' }), { op: 'delete' },
+    owner => ({ ...owner, active_preset: null, presets: [] }), null],
+  ['hide an inherited chain', owner => ({ ...owner, active_preset: 'lower' }), { op: 'delete' },
+    owner => ({ ...owner, active_preset: null, hidden_presets: ['lower'] }), null],
+  ['materialize the first owner override', null, { op: 'select', name: 'lower' },
+    (_owner, base) => ({ ...base, presets: undefined, active_preset: 'lower' }), 'lower'],
+]) test(`${label}: saved semantic view equals the draft`, t => {
+  const f = fixture(t), root = join(f.cwd, 'shipped'), shipped = join(root, 'roles/imp.json');
+  const base = { ...f.own, instructions: 'oracle', presets: [lower, keep], extension: { preserve: [1] } };
+  const owner = { ...f.own, presets: [local], hidden_presets: [], extension: { preserve: [2] } };
+  const target = initial ? join(f.hud, 'roles/owner-imp.json') : f.file;
+  if (initial) f.put(target, initial(owner));
+  const other = [
+    [shipped, base],
+    [join(f.hud, 'roles/reviewer.json'), { ...f.own, role: 'reviewer' }],
+    [join(f.hud, 'harnesses.json'), { disabled: ['pi:off'], agy: { state_trust: 'turn' }, extension: 'unchanged' }],
+    [join(f.hud, 'projects.json'), { version: 1, projects: [{ root: f.cwd }] }],
+    [join(f.cwd, '.hud/project.json'), { roles: ['imp', 'reviewer'] }],
+    [join(f.cwd, '.hud/roles/reviewer.json'), { ...f.own, role: 'reviewer' }],
+  ].map(([path, value]) => { f.put(path, value); return [path, fs.readFileSync(path)]; });
+  for (const bin of ['pi', 'agy', 'herdr', 'jev-flow']) fs.writeFileSync(join(f.cwd, bin), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  const before = readEdit(f, 'imp', root);
+  const draft = before.save(typeof command === 'function' ? command(before) : command);
+  const after = readEdit(f, 'imp', root), actual = after.semanticView();
+  assert.deepEqual(actual, draft.semanticView);
+  assert.equal(actual.selected, selected);
+  assert.deepEqual(after.namedChains.get('keep'), before.namedChains.get('keep'));
+  assert.equal(after.configured.source_file, target);
+  assert.equal(fs.statSync(target).mode & 0o777, 0o600);
+  assert.deepEqual(stored(target), JSON.parse(JSON.stringify(expected(owner, base))));
+  for (const [path, bytes] of other) assert.deepEqual(fs.readFileSync(path), bytes);
 });
 
 test('stale revisions, newly off targets and mismatched serialized drafts write nothing', t => {

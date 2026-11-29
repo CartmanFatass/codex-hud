@@ -57,16 +57,17 @@ type SettingsFacts = NonNullable<Parameters<typeof renderSettingsPage>[3]>;
 
 /** Own the Settings draft, dirty-navigation prompt and overlaid Help. */
 export function createSettingsFlow(saved: HudSettings, place: PanelPlace['settings'] | undefined, effects: SettingsEffects,
-  findRole: (role: 'imp' | 'sonic') => Pick<Role, 'presets'> | undefined) {
-  const rolePresets = (name: 'imp' | 'sonic') => {
-    const role = findRole(name);
-    return role ? role.presets?.map(p => p.name) ?? [] : undefined;
-  };
-  const presets = () => ({ impPresets: rolePresets('imp'), sonicPresets: rolePresets('sonic') });
+  readRoles: () => ReadonlyMap<string, Pick<Role, 'presets'>>) {
   // Draft edits replace values rather than mutating the opening snapshot.
-  const openPage = (settings: HudSettings, position: NonNullable<PanelPlace['settings']>): SettingsPageState => ({
-    ...position, draft: settings, original: settings, decisionKeys: availableDecisionKeys(), ...presets(), message: '',
-  });
+  const openPage = (settings: HudSettings, position: NonNullable<PanelPlace['settings']>): SettingsPageState => {
+    const roles = readRoles();
+    const presets = (name: string) => {
+      const role = roles.get(name);
+      return role ? role.presets?.map(p => p.name) ?? [] : undefined;
+    };
+    return { ...position, draft: settings, original: settings, decisionKeys: availableDecisionKeys(),
+      impPresets: presets('imp'), sonicPresets: presets('sonic'), message: '' };
+  };
   let page = place ? openPage(saved, place) : null;
   let settingsFrame: SettingsFrame | undefined;
   let help: MonitorState | undefined;

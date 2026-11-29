@@ -23,7 +23,7 @@ import {
   piProviderSwitch,
   switchIds,
   placeReason,
-  roleRegistry,
+  readRoster,
   RefusedRoleEdit,
   type RefusedPlace,
   type PresetChange,
@@ -35,7 +35,7 @@ import {
 } from './resolved-place/index.js';
 export { placeSwitch } from './resolved-place/index.js';
 
-type Registry = ReturnType<typeof roleRegistry>;
+type Registry = ReturnType<typeof readRoster>['registry'];
 const BUNDLED = fileURLToPath(new URL('../../packages/hud-mcp/', import.meta.url));
 
 export type { PlaceState };
@@ -327,8 +327,8 @@ const editFailure = (error: unknown): EditOutcome => error instanceof RefusedRol
 export type PresetEdit = { role: string; revision?: string } & PresetChange;
 export function editPreset(hudHome: string, cwd: string, env: NodeJS.ProcessEnv, edit: PresetEdit, bundled = BUNDLED): EditOutcome {
   try {
-    const registry = roleRegistry(hudHome, cwd, env, undefined, undefined, bundled);
-    const role = registry.roles(true).get(edit.role);
+    const now = Date.now(), { registry, configured } = readRoster(hudHome, cwd, now, { env, bundled });
+    const role = configured.get(edit.role);
     if (!role) return { ok: false, message: 'role not found' };
     registry.assertEditable(role);
     if (role.optionalEnabled === false) return { ok: false, message: 'role not found' };
@@ -339,7 +339,7 @@ export function editPreset(hudHome: string, cwd: string, env: NodeJS.ProcessEnv,
       if (!validPresetName(edit.name)) return { ok: false, message: 'bad preset name' };
       if (role.presets?.some((p) => p.name === edit.name)) return { ok: false, message: 'preset name already exists' };
     }
-    registry.saveRoleEdit(role, edit.revision ?? registry.revision(role), edit);
+    registry.saveRoleEdit(role, edit.revision ?? registry.revision(role), edit, now);
     return { ok: true, preset: edit.op === 'run' || edit.op === 'model' ? undefined : edit.op === 'delete' ? null : edit.name };
   } catch (error) {
     return editFailure(error);
@@ -410,8 +410,8 @@ export function editPlaces(
 ): EditOutcome {
   const refuse = (message: string): EditOutcome => ({ ok: false, message });
   try {
-    const registry = roleRegistry(hudHome, cwd, env, undefined, undefined, bundled);
-    const role = registry.roles(true).get(edit.role);
+    const { registry, configured } = readRoster(hudHome, cwd, now, { env, bundled });
+    const role = configured.get(edit.role);
     if (!role) return refuse('role not found');
     registry.assertEditable(role);
     if (role.optionalEnabled === false) return refuse('role not found');

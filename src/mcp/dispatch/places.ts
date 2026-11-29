@@ -1,13 +1,13 @@
 /** Dispatch integration and the public roster projection. */
 import { HarnessSwitchError } from '../../roles/harness-switches.js';
-import { currentPreset, readExhausted, roleRegistry, plan, piSwitches, type Role } from '../../roles/roster.js';
+import { currentPreset, readExhausted, readRoster, plan, piSwitches, type Role } from '../../roles/roster.js';
 import { defaultImpRoute, pickEvenPreset } from '../imp-routing.js';
 import type { Job, JobRoute } from '../job-contracts.js';
 import { hudHome, bundled } from '../store/job-store.js';
 import type { Args } from './context.js';
 
 export function registry(cwd: string) {
-  return roleRegistry(hudHome, cwd, process.env, undefined, undefined, bundled);
+  return readRoster(hudHome, cwd, Date.now(), { bundled }).registry;
 }
 
 // An in-place land retry uses its original worktree but still belongs to the registered main project's roster.

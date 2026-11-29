@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import { readExhausted, roleRegistry } from '../roles/roster.js';
+import { readExhausted, readRoster } from '../roles/roster.js';
 import { loadSettings } from '../settings.js';
 
 export interface EvenQuotaNotice {
@@ -19,9 +19,9 @@ export function readEvenQuotaNotices(home: string, cwd: unknown, now: number, en
       ['sonic', settings.sonicPlacement, settings.sonicEvenPool],
     ] as const;
     if (!pools.some(([, placement, pool]) => placement === 'even' && pool.length)) return;
-    const found = roleRegistry(home, typeof cwd === 'string' && cwd.length <= 4096 && isAbsolute(cwd) ? cwd : process.cwd(), env);
+    const root = typeof cwd === 'string' && cwd.length <= 4096 && isAbsolute(cwd) ? cwd : process.cwd();
+    const { registry: found, context: routing } = readRoster(home, root, now, { env, exhausted });
     const roles = found.roles();
-    const routing = found.routing(now, exhausted);
     const notices: EvenQuotaNotice[] = [];
     for (const [role, placement, pool] of pools) {
       const chain = roles.get(role);

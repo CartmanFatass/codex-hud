@@ -26,7 +26,7 @@ function fixture(t, initial, row, extraEnv) {
     apply(saved) { current = saved; applied++; },
     setMouseTracking() {},
     repaint() {},
-  }, () => ({ presets: [{ name: 'first' }] }));
+  }, () => new Map(['imp', 'sonic'].map(name => [name, { presets: [{ name: 'first' }] }])));
   if (!position) flow.show(current);
   const input = (key) => {
     flow.paint(80, 40, () => ({}), () => []);

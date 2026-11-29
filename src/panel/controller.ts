@@ -26,7 +26,7 @@ import { renderMonitor, fit, initialMonitorState, handleMonitorInput, type Monit
 import { acceptsMonitorInput, blocksReload, filterBatchInputs } from '../render/monitor-state.js';
 import { projectListOpen } from '../render/project-view.js';
 import { projectList } from '../roles/projects.js';
-import { roleRegistry } from '../roles/roster.js';
+import { readRoster } from '../roles/roster.js';
 import { parseRosterRoot, formatRosterRoot } from '../roles/selection.js';
 import { defaultSettings, saveSettings, type HudSettings } from '../settings.js';
 import { runtimeSettings, applyDisplaySettings } from '../settings-runtime.js';
@@ -205,7 +205,7 @@ export async function runPanel(reload: PanelReload, installCleanup?: InstallClea
     },
     setMouseTracking: lifecycle.setMouseTracking,
     repaint: () => render(),
-  }, (role) => roleRegistry(jobPipeline.home, shownRoot()).roles().get(role));
+  }, () => readRoster(jobPipeline.home, shownRoot(), Date.now()).registry.roles());
   const projectControlShown = (state: MonitorState, modal = false) => controlShown(state, modal) && state.control.subTab !== 'resources';
   const syncModelListDiscovery = () => discovery.sync(projectControlShown(state, settingsFlow.open));
   const decisions = new ModelRuntimeStore(path.join(getHudDisplayHome(), 'model-cache', 'decision-api'));

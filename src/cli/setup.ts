@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { getHudHome } from '../hud-home.js';
 import { proposedDisposablePaths } from '../mcp/managed-worktree.js';
 import { projectRoot, registeredProject } from '../roles/projects.js';
-import { executable, projectReason, roleRegistry, type Role } from '../roles/roster.js';
+import { encodeProjectPlanPlaces, executable, readRoster, type Role } from '../roles/resolved-place/index.js';
 import { isPiProfile, piProfileError } from '../roles/pi-defaults.js';
 import type { HudIO } from './hud.js';
 import { CliError } from './private-home.js';
@@ -16,7 +16,7 @@ const DEFAULT_SKILL_ROOTS = ['~/.pi/agent/skills', '~/.claude/skills', '~/.agent
 const NAME = /^(?!\.\.?$)[A-Za-z0-9._-]+$/;
 const PLAN_FIELDS = new Set(['version', 'roles', 'pi_roles', 'runs', 'skills', 'agents', 'convention', 'disposable']);
 const ROLE_FIELDS = new Set(['from', 'pi_role', 'model', 'thinking', 'split', 'can_continue', 'skills']);
-type Registry = ReturnType<typeof roleRegistry>;
+type Registry = ReturnType<typeof readRoster>['registry'];
 type Kind = 'missing' | 'file' | 'link' | 'dir' | 'other';
 interface PlanRole {
   from?: string;
@@ -102,17 +102,10 @@ async function detect(cwd: string, env: NodeJS.ProcessEnv) {
   const projectJson = join(gate.root, '.hud', 'project.json');
   const projectRoles = join(gate.root, '.hud', 'roles');
   const skipJson = (file: string) => (file === projectJson ? unreadable() : readJson(file));
-  const full = roleRegistry(hudHome, cwd, env, undefined, undefined, bundled);
-  const reference = roleRegistry(
-    hudHome,
-    cwd,
-    env,
-    undefined,
-    (dir) => (dir === projectRoles ? [] : listDir(dir)),
-    bundled,
-    skipJson
-  );
-  const open = roleRegistry(hudHome, cwd, env, undefined, undefined, bundled, skipJson);
+  const now = Date.now();
+  const full = readRoster(hudHome, cwd, now, { env, bundled }).registry;
+  const reference = referenceRegistry(hudHome, gate.root, env, now);
+  const open = readRoster(hudHome, cwd, now, { env, bundled, readJson: skipJson }).registry;
   const pi = executable('pi', env);
   const projectFiles = [...open.roles(true).values()].filter((role) => role.source_file.startsWith(projectRoles + sep));
   const skilled = projectFiles.filter((role): role is Role & { skills: string[] } => Array.isArray(role.skills));
@@ -321,18 +314,13 @@ function refuseParent(path: string, label: string): void {
   if (kind === 'link') throw new CliError(`refusing: ${label} is a symlink`);
   if (kind !== 'dir') throw new CliError(`refusing: ${label} is not a directory`);
 }
-function referenceRegistry(hudHome: string, root: string, env: NodeJS.ProcessEnv): Registry {
+function referenceRegistry(hudHome: string, root: string, env: NodeJS.ProcessEnv, now = Date.now()): Registry {
   const projectRoles = join(root, '.hud', 'roles');
   const projectJson = join(root, '.hud', 'project.json');
-  return roleRegistry(
-    hudHome,
-    root,
-    env,
-    undefined,
-    (dir) => (dir === projectRoles ? [] : listDir(dir)),
-    bundledRoot(),
-    (file) => (file === projectJson ? unreadable() : readJson(file))
-  );
+  return readRoster(hudHome, root, now, { env, bundled: bundledRoot(),
+    list: dir => dir === projectRoles ? [] : listDir(dir),
+    readJson: file => file === projectJson ? unreadable() : readJson(file),
+  }).registry;
 }
 function names(value: unknown): Set<string> {
   return new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
@@ -358,18 +346,6 @@ function skillDir(path: string): boolean {
   } catch {
     return false;
   }
-}
-function stable(value: unknown): string {
-  const sort = (item: unknown): unknown => {
-    if (Array.isArray(item)) return item.map(sort);
-    if (!isRecord(item)) return item;
-    return Object.fromEntries(
-      Object.entries(item)
-        .sort(([a], [b]) => cmp(a, b))
-        .map(([key, child]) => [key, sort(child)])
-    );
-  };
-  return JSON.stringify(sort(value));
 }
 function loadPlan(path: string, hudHome: string, root: string, env: NodeJS.ProcessEnv): Plan {
   let text: string;
@@ -414,15 +390,10 @@ function loadRuns(value: unknown, known: Set<string>, piRoles: Record<string, Pl
   for (const [name, chain] of Object.entries(value)) {
     if (!NAME.test(name) || !known.has(name) || !Array.isArray(chain)) bad(`runs.${name}`);
     const entry = Object.hasOwn(piRoles, name) ? piRoles[name] : undefined;
-    const base = reference.roles(true).get(entry?.from ?? name);
-    const { role: _, can_continue, ...tuning } = entry
-      ? tunedPiRole(name, entry, reference)
-      : { can_continue: base?.can_continue ?? false };
-    const run = chain.map((place) => isRecord(place) && place.harness === 'pi' ? { ...tuning, ...place } : place);
-    const body = { role: name, instructions: base?.instructions, can_continue, run };
-    const reason = projectReason(body);
-    if (reason) bad(`runs.${name}: ${reason}`);
-    files.set(name, { text: JSON.stringify(body, null, 2) + '\n', differs: true });
+    const { from, ...tuning } = entry ?? {};
+    const body = encodeProjectPlanPlaces(name, reference.roles(true).get(from ?? name), entry && tuning, chain);
+    if ('reason' in body) bad(`runs.${name}: ${body.reason}`);
+    files.set(name, body);
   }
   return files;
 }
@@ -482,44 +453,11 @@ function loadAgents(value: unknown, piRoles: Record<string, PlanRole>, reference
   }
   return agents;
 }
-function piRoleShape(role: Role, name = role.role): Record<string, unknown> {
-  const pi = role.run.find((place) => place.harness === 'pi');
-  if (!pi) bad(`pi_roles.${name}.from`);
-  const shape: Record<string, unknown> = {
-    role: name,
-    harness: 'pi',
-    ...(pi.pi_role !== undefined ? { pi_role: pi.pi_role } : {}),
-    split: pi.split ?? false,
-    can_continue: role.can_continue ?? false,
-  };
-  for (const key of ['lens', 'mcp', 'tps', 'ui_ext'] as const) {
-    if (pi[key] !== undefined) shape[key] = pi[key];
-  }
-  if (pi.model !== undefined) shape.model = pi.model;
-  if (pi.thinking !== undefined) shape.thinking = pi.thinking;
-  if (pi.skills !== undefined) shape.skills = [...pi.skills];
-  if (pi.pi_args !== undefined) shape.pi_args = [...pi.pi_args];
-  return shape;
-}
-function tunedPiRole(name: string, entry: PlanRole, reference: Registry) {
-  const base = reference.roles(true).get(entry.from ?? name);
-  if (!base || base.harness !== 'pi') bad(`pi_roles.${name}.from`);
-  const next = piRoleShape(base, name);
-  if (entry.pi_role !== undefined) next.pi_role = entry.pi_role;
-  if (entry.model !== undefined) next.model = entry.model;
-  if (entry.thinking !== undefined) next.thinking = entry.thinking;
-  if (entry.split !== undefined) next.split = entry.split;
-  if (entry.can_continue !== undefined) next.can_continue = entry.can_continue;
-  if (entry.skills !== undefined) next.skills = [...entry.skills];
-  return next;
-}
-function roleBody(name: string, entry: PlanRole, reference: Registry): RoleBody {
-  const next = tunedPiRole(name, entry, reference);
-  const same = reference.roles(true).get(name);
-  return {
-    text: JSON.stringify(next, null, 2) + '\n',
-    differs: !same || same.harness !== 'pi' || stable(next) !== stable(piRoleShape(same)),
-  };
+function roleBody(name: string, { from, ...tuning }: PlanRole, reference: Registry): RoleBody {
+  const roles = reference.roles(true);
+  const body = encodeProjectPlanPlaces(name, roles.get(from ?? name), tuning, undefined, roles.get(name));
+  if ('reason' in body) bad(`pi_roles.${name}.${body.reason}`);
+  return body;
 }
 let tmpSeq = 0;
 function atomicWrite(file: string, text: string): void {

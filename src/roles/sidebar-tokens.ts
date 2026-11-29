@@ -3,7 +3,7 @@ import type { Job } from '../mcp/job-contracts.js';
 import { iconSet, type IconMode } from '../render/hud-config.js';
 import { ROLE_GLYPHS, roleIcon } from '../render/model-glyphs.js';
 import { monitorText } from '../render/monitor-text.js';
-import { roleRegistry, type Role } from './roster.js';
+import { readRoster, type Role } from './roster.js';
 
 export function sidebarText(raw: string, limit = 128): string {
   const clean = monitorText(raw.replace(/\s+/g, ' ')).replace(/\p{Cc}/gu, '').trim();
@@ -35,7 +35,7 @@ export function sidebarWorkerIcons(home: string, icons?: IconMode) {
     if (!root) return sidebarRoleIcon(role, icons);
     let projectRoles = roles.get(root);
     if (!projectRoles) {
-      try { projectRoles = roleRegistry(home, root).roles(true); }
+      try { projectRoles = readRoster(home, root, Date.now()).configured; }
       catch { projectRoles = new Map(); } // An unreadable role directory must not hide the worker or the run.
       roles.set(root, projectRoles);
     }

@@ -8,7 +8,7 @@ import { failedAttempt } from '../collectors/thin-jobs.js';
 import { readDone, readTurn, receiptForTurn } from '../roles/cli-turn.js';
 import { checkBinding, CHECK_TIMEOUT_MS, readCheckReceipt, sameChecks } from '../roles/job-checks.js';
 import { cachedReportSignature, readReportMeta } from '../roles/report-meta.js';
-import { roleRegistry } from '../roles/roster.js';
+import { readRoster } from '../roles/roster.js';
 import { readFileBounded, readJsonFile } from '../utils/atomic-fs.js';
 import { isProcAlive } from '../utils/proc.js';
 import { SAFE_GIT_ARGS, safeGitEnv } from '../utils/git-safety.js';
@@ -59,7 +59,7 @@ const isQuietNotice = (status: JobStatus | null | undefined, reason: string | nu
   !status?.blocked && status?.state === 'waiting_orchestrator' &&
   typeof reason === 'string' && reason.startsWith('quiet without a report');
 const leadEnabled = (root: string) =>
-  roleRegistry(hudHome, root, process.env, undefined, undefined, BUNDLED_ROOT).roles().has('lead');
+  readRoster(hudHome, root, Date.now(), { bundled: BUNDLED_ROOT }).registry.roles().has('lead');
 
 function permissionRecheckMs(job: Job, status: JobStatus | null, statusAt: number | null) {
   return workerPermissionRecheckMs(directory(job.job), job, status, statusAt, jobCache, LAUNCH_RECHECK_MS);

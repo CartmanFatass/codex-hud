@@ -19,7 +19,7 @@ import { allowCouncil } from '../roles/council-grant.js';
 import { openAdvisorPopup } from '../roles/select-send.js';
 import { HarnessSwitchError, setHarnessDisabled } from '../roles/harness-switches.js';
 import { editPlaces, editPreset, ROLE_READ_ONLY } from '../roles/role-control.js';
-import { RefusedRoleEdit, roleRegistry, type RefusedPlace } from '../roles/roster.js';
+import { RefusedRoleEdit, readRoster, type RefusedPlace } from '../roles/roster.js';
 import { getJobIndexCache } from '../roles/job-index-cache.js';
 import { resumePanelAnswer } from '../mcp/thin-main.js';
 import { copyToClipboard } from '../utils/clipboard.js';
@@ -210,7 +210,7 @@ export function createPanelActions(home: string, cwd: string, visits: ProjectVis
         case 'role-switch': {
           const root = host.shownRoot(), visit = visits.visit(root);
           try {
-            roleRegistry(home, root).setOptionalRoleEnabled(action.role, action.enabled);
+            readRoster(home, root, Date.now()).registry.setOptionalRoleEnabled(action.role, action.enabled);
             host.notice('');
           } catch (err) {
             if (err instanceof RefusedRoleEdit) refusalNotice(err.refused);

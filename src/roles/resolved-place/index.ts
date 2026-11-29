@@ -225,6 +225,7 @@ export function placeReason(
   return { reason: null, harness };
 }
 const localPlace = (harness?: RolePlace['harness']) => harness === 'pi' || harness === 'cli';
+const continuable = (run: RolePlace[], value: unknown) => Boolean(value) && (!run.length || run.some(p => localPlace(p.harness)));
 
 type CheckSlot = (item: unknown, instructions: unknown, single: boolean, index: number, preset?: string) => ReturnType<typeof placeReason>;
 function runReason(run: unknown, instructions: unknown, canContinue: unknown, project: boolean,
@@ -323,9 +324,6 @@ function roleReason(value: unknown, project = false, check: CheckSlot = placeRea
     return checked.harness === 'pi' ? 'bad pi fields' : 'bad cli fields';
   return null;
 }
-export function projectReason(value: unknown): string | null {
-  return projectFileReason(value);
-}
 function projectFileReason(value: unknown, check?: CheckSlot): string | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return 'unparseable JSON';
   const raw = value as Record<string, unknown>;
@@ -373,6 +371,27 @@ function normalizePlace(raw: Partial<RolePlace>, instructions: string | undefine
   }
   return place;
 }
+type ProjectPiTuning = Pick<RolePlace, 'pi_role' | 'model' | 'thinking' | 'split' | 'skills'> & { can_continue?: boolean };
+const setupPiFields = (role?: Role) => {
+  if (role?.harness !== 'pi') return;
+  const pi = role.run.find(place => place.harness === 'pi');
+  if (pi) return { ...pi, split: pi.split ?? false, can_continue: role.can_continue ?? false };
+};
+/** Setup owns the plan and the project file; this codec owns the role/place document. */
+export function encodeProjectPlanPlaces(name: string, base: Role | undefined, tuning?: ProjectPiTuning, run?: unknown[], prior?: Role) {
+  const pi = tuning && setupPiFields(base);
+  if (tuning && !pi) return { reason: 'from' } as const;
+  const { can_continue = base?.can_continue ?? false, ...fields } = { ...pi, ...tuning };
+  const body = run ? { role: name, instructions: base?.instructions, can_continue,
+    run: run.map(place => {
+      const record = asRecord(place);
+      return record.harness === 'pi' ? { ...fields, ...record } : place;
+    }) }
+    : { role: name, ...fields, can_continue };
+  const reason = projectFileReason(body);
+  return reason ? { reason } as const : { text: JSON.stringify(body, null, 2) + '\n',
+    differs: !!run || !isDeepStrictEqual({ ...fields, can_continue }, setupPiFields(prior)) };
+}
 export type RefusedPlace = InvalidRole & { index: number; preset?: string };
 export class RefusedRoleEdit extends Error {
   constructor(readonly refused: RefusedPlace[]) {
@@ -393,7 +412,7 @@ function normalizeRole(parsed: Record<string, unknown>, path: string, chain: (pr
   const instructions = rawInstructions ?? (!Array.isArray(parsed.run)
     ? piRole === 'architect' ? 'oracle' : piRole ?? (primary?.harness === 'cli' ? 'implementer' : undefined)
     : undefined);
-  const can_continue = run.length && run.every((place) => place.harness === 'bro') ? false : Boolean(parsed.can_continue);
+  const can_continue = continuable(run, parsed.can_continue);
   const idle_grace_s = typeof parsed.idle_grace_s === 'number' ? parsed.idle_grace_s : undefined;
   return {
     role: String(parsed.role),
@@ -636,6 +655,7 @@ function resolvePlace(role: Role, place: RolePlace, source: string, context: Rou
 type Readers = {
   env?: NodeJS.ProcessEnv; bundled?: string; read?: typeof slice; list?: typeof entries; readJson?: (file: string) => unknown;
   readBounded?: typeof readJsonBounded; slot?: (stage: 'parse' | 'resolve', origin: PlaceOrigin) => void;
+  exhausted?: ReturnType<typeof readExhausted>;
 };
 const bundledRoot = fileURLToPath(new URL('../../../packages/hud-mcp/', import.meta.url));
 const ROLE_FILE_LIMIT = 65536;
@@ -648,7 +668,7 @@ const readRoleJson = (file: string): unknown => {
 export function readRoster(hudHome: string, cwd: string, now: number, readers: Readers = {}) {
   const { env, read, list, bundled, readJson, readBounded, slot } = readers;
   const registry = roleRegistry(hudHome, cwd, env, read, list, bundled, readJson, readBounded, slot);
-  return { registry, ...registry.snapshot(now) };
+  return Object.assign(registry.snapshot(now, readers.exhausted), { registry });
 }
 
 export function roleRegistry(
@@ -804,7 +824,7 @@ export function roleRegistry(
       // Launch fields follow the effective chain; the winning file still owns the role metadata.
       const { role: name, instructions, mcp_servers, idle_grace_s, resume_s, source_file, routing, tab_visible } = file;
       role = { role: name, instructions, mcp_servers, idle_grace_s, resume_s, source_file, routing, tab_visible, presets, run: selected.run,
-        can_continue: (!selected.run.length || selected.run.some((p) => p.harness !== 'bro')) && Boolean(raw.can_continue),
+        can_continue: continuable(selected.run, raw.can_continue),
         ...primaryFields(selected.run[0]), ...(name === 'sonic' ? sonicLimits(file) : {}) };
     }
     const choices = stack.reduce<Role['thinking_choices']>((inherited, layer) => layer.file.thinking_choices ?? inherited, undefined);
@@ -854,8 +874,11 @@ export function roleRegistry(
   function revision(role: Role) {
     return createHash('sha256').update(JSON.stringify(sources.get(role)!.layers.map(({ file, raw }) => [file.source_file, raw]))).digest('hex');
   }
-  const routing = (now = Date.now(), exhausted?: ReturnType<typeof readExhausted>) =>
+  const readRouting = (now: number, exhausted?: ReturnType<typeof readExhausted>) =>
     routingContext(hudHome, env, now, bundled, readBounded, exhausted);
+  let snapshotRouting: (() => Routing) | undefined;
+  const routing = (now = Date.now(), exhausted?: ReturnType<typeof readExhausted>) =>
+    snapshotRouting ? snapshotRouting() : readRouting(now, exhausted);
   const resolved = new WeakMap<Routing, WeakMap<RolePlace, ResolvedPlace>>();
   function placeView(role: Role, place: RolePlace, context: Routing, source = chainSource(role)): ResolvedPlace {
     const origin = origins.get(place);
@@ -869,12 +892,13 @@ export function roleRegistry(
     }
     return view;
   }
-  function snapshot(now: number) {
-    // Only a snapshot pins the read; legacy registry queries can still observe edits.
-    const context = routing(now);
-    scanned = scan();
+  function snapshot(now: number, exhausted?: ReturnType<typeof readExhausted>) {
+    // Pin the stack; metadata-only readers don't need routing evidence or place projections.
+    const found = scanned ??= scan();
+    let evidence: Routing | undefined;
+    const getContext = snapshotRouting = () => evidence ??= readRouting(now, exhausted);
     const configured = roles(true);
-    const view = new Map([...configured].map(([name, role]) => {
+    const buildView = (context: Routing) => new Map([...configured].map(([name, role]) => {
       const stored = sources.get(role)!;
       const chain = (run: RolePlace[], file: string, preset: string | null) => {
         const slots = (definitions.get(run) ?? []).map(slot => {
@@ -895,7 +919,11 @@ export function roleRegistry(
         members: role.members?.map(name => namedChains.get(name)),
         synthesizer: role.synthesizer === 'main' ? 'main' as const : namedChains.get(role.synthesizer ?? '') }] as const;
     }));
-    return { configured, context, view, invalid: invalid(), catalog: context.catalog(loaded().ownerRuns) };
+    let view: ReturnType<typeof buildView> | undefined;
+    return { configured, invalid: invalid(), get context() { return getContext(); },
+      get view() { return view ??= buildView(getContext()); },
+      get catalog() { return getContext().catalog(found.ownerRuns); },
+      semanticView: (role: Role) => readSemantics(role, getContext()) };
   }
   function selection(role: Role, nowMs = Date.now(), overrideModel?: string, context = routing(nowMs), choice?: ChainChoice,
     inheritedModel = false) {
@@ -1030,8 +1058,12 @@ export function roleRegistry(
     return { selected: selected?.name ?? null, display, missing };
   }
   function editSemantics(role: Role, draft: ReturnType<typeof beginDraft>, context: Routing,
-    selection = draftSelection(role, draft)) {
+    selection = draftSelection(role, draft), canContinue?: boolean) {
     const { fileRun, named, selector } = draft;
+    const activeRun = selection.selected === null ? fileRun : named.get(selection.selected)!;
+    const { instructions, members, synthesizer, mcp_servers, idle_grace_s, resume_s, routing, tab_visible,
+      pool, prewalk, thinking_choices, optionalEnabled } = role;
+    canContinue ??= members ? role.can_continue : continuable(activeRun, sources.get(role)!.layers.at(-1)!.raw.can_continue);
     const project = (run: RolePlace[]) => {
       const entries = run.map(place => {
         const { origin: _origin, model, thinking, ...value } = placeView(role, place, context);
@@ -1041,9 +1073,15 @@ export function roleRegistry(
       const ordered = evaluatePlaces(entries, context.disabled);
       return { entries: ordered, next: ordered.findIndex(p => p.state === 'active'), refused: refusedPlaces(run) };
     };
-    return { selector, ...selection,
-      instructions: role.instructions, members: role.members, synthesizer: role.synthesizer,
+    return { selector, ...selection, instructions, members, synthesizer, mcp_servers, idle_grace_s, resume_s,
+      routing, tab_visible, pool, prewalk, thinking_choices, optionalEnabled, canContinue,
       file: project(fileRun), named: [...named].map(([name, run]) => [name, project(run)]) };
+  }
+  function readSemantics(role: Role, context: Routing) {
+    return editSemantics(role, beginDraft(role), context, {
+      selected: role.presets?.find(p => p.run === role.run)?.name ?? null,
+      display: currentPreset(role), missing: role.preset_missing,
+    }, role.can_continue);
   }
   function applyEdit(role: Role, change: PresetChange, owner: boolean, context: Routing) {
     const { layers, presets } = sources.get(role)!;
@@ -1119,7 +1157,11 @@ export function roleRegistry(
         Object.assign(next, authored[0]);
       } else {
         if (change.op !== 'model' && raw.active_preset !== undefined) select(null);
-        replaceFileRun(next, authored, file.instructions);
+        if (!Array.isArray(raw.run) && raw.harness !== undefined) {
+          next.instructions ??= file.instructions;
+          for (const key of LEGACY_PLACE_KEYS) delete next[key];
+        }
+        next.run = authored;
       }
     } else {
       if (patch && isDeepStrictEqual(definition?.raw.run, authored)) return;
@@ -1132,8 +1174,7 @@ export function roleRegistry(
       draft.named.set(name, expected);
       if (!patch || !role.members) select(name);
     }
-    if (!role.members && next.can_continue === undefined && authored.some(place => localPlace(normalizeHarness(place.harness) as RolePlace['harness'])))
-      next.can_continue = false;
+    if (!role.members && next.can_continue === undefined && expected.some(place => localPlace(place.harness))) next.can_continue = false;
     return { draft, next };
   }
   function saveRoleEdit(role: Role, expectedRevision: string, change: PresetChange, now = Date.now()) {
@@ -1156,7 +1197,7 @@ export function roleRegistry(
       if (!current || current.optionalEnabled !== role.optionalEnabled || latest.revision(current) !== expectedRevision)
         throw new Error('Role changed on disk; reopen the action');
     };
-    const context = routing(now);
+    const context = readRouting(now);
     const edit = applyEdit(role, change, owner, context);
     if (!edit) return recheck();
     const text = JSON.stringify(edit.next, null, 2) + '\n';
@@ -1166,13 +1207,11 @@ export function roleRegistry(
     const layer = decodeLayer(proposal, target, 'owner', lower.at(-1)?.file);
     if (typeof layer === 'string') throw new Error(`invalid role places: ${layer}`);
     const reread = foldRole([...lower, layer], role.optionalEnabled);
-    if (!reread || roleRefusals(reread).length ||
-        !isDeepStrictEqual(editSemantics(role, edit.draft, context), editSemantics(reread, beginDraft(reread), context, {
-          selected: reread.presets?.find(p => p.run === reread.run)?.name ?? null,
-          display: currentPreset(reread), missing: reread.preset_missing,
-        })))
+    const semanticView = editSemantics(role, edit.draft, context);
+    if (!reread || roleRefusals(reread).length || !isDeepStrictEqual(semanticView, readSemantics(reread, context)))
       throw new Error('Saved role would differ from the draft');
     writeRoleRecord(rolesDir, target, text, owner ? raw : null, recheck);
+    return { semanticView };
   }
   return { roles, invalid, invalidRole, assignment, selection, routing, snapshot, placeView, convention, project, projectConfigIgnored,
     revision, editableRun, roleRefusals, assertEditable, saveRoleEdit, setOptionalRoleEnabled };
@@ -1319,16 +1358,6 @@ function lstatKind(path: string, wantDir: boolean, label: string): boolean {
   if (st.isSymbolicLink()) throw new Error(`refusing symlink: ${label}`);
   if (wantDir ? !st.isDirectory() : !st.isFile()) throw new Error(`refusing non-${wantDir ? 'directory' : 'file'}: ${label}`);
   return true;
-}
-function replaceFileRun(next: Record<string, unknown>, run: readonly RolePlace[], instructions?: string) {
-  if (!Array.isArray(next.run) && next.harness !== undefined) {
-    // A single-place file becomes a run list; keep derived instructions and remove the old place keys.
-    if (next.instructions === undefined && instructions !== undefined) next.instructions = instructions;
-    for (const key of LEGACY_PLACE_KEYS) delete next[key];
-  }
-  next.run = run;
-  if (next.can_continue === undefined && run.some(p => localPlace(placeReason(p, next.instructions, false).harness)))
-    next.can_continue = false;
 }
 function writeRoleRecord(rolesDir: string, target: string, text: string,
   expected: Record<string, unknown> | null, recheck: () => void) {

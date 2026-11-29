@@ -622,13 +622,14 @@ export async function call(name: string, args: Args, scan: JobScan, by?: Request
     if (args.convention_version !== undefined && typeof args.convention_version !== 'string')
       throw new Error('invalid_arguments: convention_version');
     const now = Date.now();
-    let snapshot;
-    try { snapshot = readRoster(hudHome, jobCwd(args), now, { bundled }); }
+    const snapshot = readRoster(hudHome, jobCwd(args), now, { bundled });
+    const { registry: found, configured, invalid } = snapshot;
+    let routing;
+    try { routing = snapshot.context; }
     catch (error) {
       if (error instanceof HarnessSwitchError) return harnessSwitchFailure(error);
       throw error;
     }
-    const { registry: found, configured, context: routing, invalid } = snapshot;
     const { root, registered } = found.project();
     const project = { root, registered };
     const ignored = found.projectConfigIgnored();
