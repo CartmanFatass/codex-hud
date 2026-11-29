@@ -10,6 +10,7 @@ import { checkout, job as sourceJob, jobDir, repair } from '../helpers/thin-mcp-
 import { isProcAlive } from '../../dist/utils/proc.js';
 import { readContract } from '../../dist/harness/pi/worker/contract.js';
 import { readSelectionExcerpts } from '../../dist/roles/selection-excerpts.js';
+import { setHarnessDisabled } from '../../dist/roles/harness-switches.js';
 import { getJobIndexCache } from '../../dist/roles/job-index-cache.js';
 import { executionRows } from '../../dist/render/execution-view.js';
 import { initialMonitorState, renderMonitor, handleMonitorInput } from '../../dist/render/monitor.js';
@@ -43,10 +44,10 @@ const { default: extension } = await import(args[args.indexOf('-e') + 1]);
 assert.ok(!args.some(arg => /^--(?:hud-|role-bundle)/.test(arg)));
 const hooks = new Map(), tools = {}, notices = [];
 const option = name => args.includes(name) ? args[args.lastIndexOf(name) + 1] : undefined;
-const model = (option('--model') ?? 'synthetic/native').split('/');
+const model = option('--model') ?? 'synthetic/native', slash = model.indexOf('/');
 const replaceFile = join(process.env.HOME, 'replace-session');
 const mismatch = process.env.HUD_RESUME_SESSION_ID && fs.existsSync(replaceFile) && fs.readFileSync(replaceFile, 'utf8');
-const ctx = { model: { provider: model[0], id: model.at(-1) },
+const ctx = { model: { provider: slash < 0 ? undefined : model.slice(0, slash), id: model.slice(slash + 1) },
   sessionManager: { getSessionId: () => mismatch === 'id' ? 'replacement' : id,
     getSessionFile: () => mismatch === 'file' ? file + '.replacement' : file } };
 let active = [];
@@ -61,6 +62,7 @@ assert.deepEqual([...active].sort(), advisor ? ['hud_report'] : ['hud_ask', 'hud
 const opts = { sections: {}, skills: [] };
 const results = emit('before_agent_start', { systemPromptOptions: opts });
 if (advisor) {
+  fs.writeFileSync(join(dir, 'advisor-argv.json'), JSON.stringify(args));
   assert.match(results.find(result => result?.systemPrompt)?.systemPrompt, /^Discuss only the supplied selection\\./);
   assert.equal(opts.sections.role, undefined);
   assert.ok(args.includes('--no-context-files'));
@@ -186,8 +188,15 @@ test('selection advisor popup hides and reopens one native conversation, with in
   f.overrideBin('pi', fakePi);
   const home = f.env.HUD_HOME, roles = join(home, 'roles');
   fs.mkdirSync(roles, { recursive: true });
+  const direct = 'anthropic/claude-fixture', model = `openrouter/${direct}`;
+  fs.mkdirSync(join(home, 'display'), { recursive: true });
+  write(join(home, 'display/model-lists.json'), JSON.stringify({ version: 1, fetchedAt: Date.now(), pi: [direct, model] }));
   for (const role of ['oracle', 'second-advisor']) write(join(roles, `${role}.json`), JSON.stringify({ role,
-    instructions: role, run: [{ harness: 'pi', pi_role: 'architect' }], prewalk: 'on', can_continue: false }));
+    instructions: role, run: role === 'oracle' ? [
+      { harness: 'pi', pi_role: 'architect', pi_args: ['--provider', 'OpenRouter', '--model', direct, '--verbose'] },
+      { harness: 'pi', pi_role: 'architect', model: direct },
+    ] : [{ harness: 'pi', pi_role: 'architect' }], prewalk: 'on', can_continue: false }));
+  setHarnessDisabled(home, 'pi:anthropic', true);
   write(join(home, 'projects.json'), JSON.stringify({ version: 1, projects: [{ root: f.root }] }));
   fs.mkdirSync(join(f.root, '.hud', 'agents'), { recursive: true });
   write(join(f.root, '.hud', 'brief.md'), 'Standing brief must not travel.');
@@ -224,8 +233,22 @@ test('selection advisor popup hides and reopens one native conversation, with in
     return ui;
   };
 
+  setHarnessDisabled(home, 'pi:openrouter', true);
+  const off = popup({ context: { selected_text: 'Blocked selection', focused_pane_id: 'w4E:p1', focused_pane_cwd: f.root } });
+  await off.see('Blocked selection');
+  off.send('\t\x1b[F\rDoes this route?\r');
+  assert.match(await off.see('Could not start advisor. Draft kept.'), /pi \(openrouter\/anthropic\/claude-fixture\)/);
+  await off.hide();
+  assert.deepEqual(excerpts(), []);
+  setHarnessDisabled(home, 'pi:openrouter', false);
   const first = await select('- duplicate()');
   const [original] = excerpts(), dir = join(home, 'jobs', original.target);
+  const receipt = read(join(dir, 'job.json'));
+  assert.deepEqual([receipt.model, receipt.place_key], [model, `pi:${model}`]);
+  await until(() => fs.existsSync(join(dir, 'advisor-argv.json')), t.signal);
+  const argv = read(join(dir, 'advisor-argv.json'));
+  assert.deepEqual(argv.flatMap((arg, i) => arg === '--model' ? [argv[i + 1]] : []), [model]);
+  assert.ok(!argv.some(arg => ['--verbose', '--provider'].includes(arg)));
   assert.equal(original.role, 'oracle');
   assert.equal(original.source.projectRoot, f.root);
   assert.equal(original.question, 'Why is this needed?');

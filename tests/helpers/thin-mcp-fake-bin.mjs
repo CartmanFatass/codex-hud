@@ -18,7 +18,8 @@ if (command === 'pi' && args.includes('--print')) {
   const { default: extension } = await import(opt('-e'));
   const hooks = new Map(), tools = new Map();
   let active = [];
-  const model = (opt('--model') ?? 'synthetic/native-default').split('/');
+  const model = opt('--model') ?? 'synthetic/native-default';
+  const slash = model.indexOf('/');
   const file = opt('--session');
   if (!fs.existsSync(file) || !fs.statSync(file).size) fs.appendFileSync(file, JSON.stringify({ type: 'session', id: randomUUID(), cwd: process.cwd() }) + '\n');
   const id = JSON.parse(fs.readFileSync(file, 'utf8').split('\n')[0]).id;
@@ -26,11 +27,11 @@ if (command === 'pi' && args.includes('--print')) {
     registerTool(tool) { tools.set(tool.name, tool); }, getAllTools: () => [...tools.keys()].map(name => ({ name })),
     setActiveTools(names) { active = names; }, getActiveTools: () => active, getThinkingLevel: () => opt('--thinking') ?? 'off' });
   const emit = (key, event, ctx) => { for (const fn of hooks.get(key) ?? []) fn(event, ctx); };
-  emit('session_start', {}, { model: { provider: opt('--provider') ?? model[0], id: model.at(-1) },
+  emit('session_start', {}, { model: { provider: slash < 0 ? undefined : model.slice(0, slash), id: model.slice(slash + 1) },
     sessionManager: { getSessionId: () => id, getSessionFile: () => file } });
   const call = (name, input) => tools.get(name).execute('fake', input);
   const quota = join(process.env.HOME, 'quota-pi-model');
-  if (fs.existsSync(quota) && fs.readFileSync(quota, 'utf8').trim() === model.join('/')) {
+  if (fs.existsSync(quota) && fs.readFileSync(quota, 'utf8').trim() === model) {
     emit('message_end', { message: { role: 'assistant', stopReason: 'error', errorMessage: 'HTTP 429: quota exceeded' } });
     emit('agent_settled', {});
     process.exit(1);

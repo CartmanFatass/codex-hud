@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { SHIPPED_MODELS_CATALOG } from '../models/catalog.js';
 import { cliAgents } from './cli-kinds.js';
 import { isModelToken, modelSourceStatus, type ModelListCache } from './model-discovery.js';
-import { piModelId, placeKey } from './exhausted.js';
+import { placeKey } from './exhausted.js';
 import {
   attributePiModel,
   clearExhausted,
@@ -180,14 +180,10 @@ export function controlFacts(
       let piModel: PlaceFact['piModel'];
       if (place.harness === 'pi') {
         const fallback = place.model === undefined ? model : registry.placeDetails(role, { ...place, model: undefined }).model;
-        const { pi_provider } = place;
-        const { effective, provider: defaultProvider } = pi_provider
-          ? { effective: fallback.value, provider: pi_provider } : attributePiModel(fallback.value, context);
-        const defaultId = effective && piModelId(effective,
-          pi_provider ?? (!qualifiedPiProvider(effective) ? defaultProvider ?? undefined : undefined));
-        const defaultMark = context.exhausted.get(placeKey({ harness: 'pi', pi_provider }, fallback.value));
+        const { effective: defaultId, provider: defaultProvider } = attributePiModel(fallback.value, context);
+        const defaultMark = context.exhausted.get(placeKey({ harness: 'pi' }, fallback.value));
         piModel = {
-          current: place.model === undefined ? defaultId : piModelId(model.value, pi_provider),
+          current: place.model === undefined ? defaultId : model.value,
           isDefault: place.model === undefined,
           defaultId,
           ...(defaultId ? { defaultSource: fallback.value ? 'from pi role' : 'from pi settings' } : {}),
@@ -370,10 +366,11 @@ function harnessOptions(role: Role, table: Record<string, HarnessDefault>, catal
 /** The same routing order as a saved chain, using the Control snapshot rather than doing I/O during paint. */
 export function previewDraft(run: DraftPlace[], lists: ModelLists, now: number): PlaceFact[] {
   const { quota = {}, off = [] } = lists.editor ?? {};
-  return evaluatePlaces(run.map(({ raw, fact }) => {
-    const mark = quota[placeKey({ ...raw, model: fact.model ?? raw.model })];
+  return evaluatePlaces(run.map(({ raw, fact, defaultModel, defaultProvider }) => {
+    const mark = quota[placeKey(raw, defaultModel)];
+    const provider = raw.model === undefined ? defaultProvider : qualifiedPiProvider(raw.model);
     return { place: raw, fact, missing: fact.missing,
-      switch_ids: raw.harness === 'pi' ? ['pi', ...(fact.provider ? [`pi:${fact.provider}`] : [])] : [placeSwitch(raw)],
+      switch_ids: raw.harness === 'pi' ? ['pi', ...(provider ? [`pi:${provider}`] : [])] : [placeSwitch(raw)],
       until: mark !== undefined && mark > now ? new Date(mark).toISOString() : undefined };
   }), new Set(off)).map(({ fact, state, off_by, until }) => ({ ...fact, state, offBy: off_by, until: until ? Date.parse(until) : undefined }));
 }

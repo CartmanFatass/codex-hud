@@ -664,6 +664,70 @@
       ],
       "created_at": "2026-11-29T04:50:59.708Z",
       "updated_at": "2026-11-29T05:23:37.509Z"
+    },
+    {
+      "number": 15,
+      "title": "One canonical Pi place identity: provider folded into the model ID at read time",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets/14"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j1419eb1e15ec62d6, findings 1-4; fifth round of Pi place-identity gaps, escalated to main. Main's ruling, 2026-11-29, replaces the explicit-provider branch of role-presets/14: the cause is that several paths (dispatch, advisor, Roles picker, draft preview, switches, exhaustion) each derive provider and model on their own. Stop that: one canonical form, computed once at read time.\n\nCanonical Pi place model: `provider/local-id`, where the provider is the first `/` segment and the remainder is the provider-local ID, verbatim (it may itself contain `/`, e.g. `colab-dspine/Qwen/Qwen3.8-27B-FP8` in the owner's roles). This is what every owner role file already uses; none uses `--provider`.\n\n1. Normalize where role, preset and place config is read (one function): a place or one-job override with `--provider P` in `pi_args` becomes model `P/<model>` and the flag leaves `pi_args`. Installed Pi resolves `P/<model>` to the same account (verified by the reviewer with Pi 1.6.0's resolver, including a local ID that itself starts with another provider name). Provider spelling is mapped case-insensitively to the configured provider name, so `OpenRouter` becomes `openrouter`. A bare model with no `/` and no `--provider` keeps today's behaviour (no inferred provider).\n2. Every consumer reads the canonical model and splits only at the first `/`: argv, roster classification, `switch_ids`, exhaustion and quota key, receipt, pool admission, the selection advisor (whose suppression of arbitrary Pi extras no longer drops the account), the Roles model picker (a qualified catalog choice is already canonical, so pick -> save -> re-read -> dispatch round-trips; picking another provider's row changes the provider) and `previewDraft` (key from the canonical draft place; no separate quota-key reconstruction).\n3. Delete the explicit-provider branches and provider-prefix rules added by role-presets/12 and 14 that this makes redundant. The Roles editor writes the canonical form when it saves a place.\n4. docs/reference.md: one or two sentences stating the canonical form and that `--provider` is folded in.\n\nTests: the reviewer's two-provider catalog through dispatch, advisor admission and argv (no live model call), the case variant against a disabled and an exhausted `pi:openrouter`, picker pick -> save -> re-read -> dispatch on a formerly pinned place, and draft preview with a mark on `pi:openrouter/anthropic/claude-fixture`. The owner's real role shapes (`openai/gpt-6.2-sol`, `ds/qwen3.8-flash`, `colab-dspine/Qwen/Qwen3.8-27B-FP8`) resolve unchanged.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "`--provider` in a place or one-job override is folded into `provider/model` at read time; no other path inspects `--provider`",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "A case variant of a configured provider maps to its configured name for switches and exhaustion",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "Advisor admission and argv use the same canonical account as ordinary dispatch",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "Picker pick -> save -> re-read -> dispatch round-trips the advertised account and ID",
+          "done": true
+        },
+        {
+          "id": 5,
+          "text": "Draft preview keys quota from the canonical place; the independent reconstruction is gone",
+          "done": true
+        },
+        {
+          "id": 6,
+          "text": "The owner's existing role model strings resolve unchanged",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T05:57:14.105Z",
+        "job": "j50aba105a8429f97",
+        "flow": "f50aba105a8429f97",
+        "replay_base": "31f8366ebea372d4161d92b0f047d4acd1766b66",
+        "gates": 5
+      },
+      "comments": [
+        {
+          "at": "2026-11-29T05:33:48.890Z",
+          "author": "main",
+          "text": "Main 2026-11-29, clarifying: the first `/` segment is the provider whether or not Pi's discovery cache lists it. This drops role-presets/14 rule 2's \"only when Pi is configured with it\" check (which made `openai/gpt-6.2-sol` resolve to provider null without a cache, see project-page fixture 872260e7) and restores `pi:<prefix>` switch rows for preset prefixes. The configured list is used only to map a case variant to its configured spelling. Bare models without `/` still get no provider. Out of scope: whether default family pools should count non-native-provider models (lead todo on concurrency.ts:63)."
+        }
+      ],
+      "created_at": "2026-11-29T05:33:36.567Z",
+      "updated_at": "2026-11-29T05:57:14.105Z"
     }
   ]
 }

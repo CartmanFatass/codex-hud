@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import { cliKinds } from '../../roles/cli-kinds.js';
 import { HarnessSwitchError } from '../../roles/harness-switches.js';
-import { currentPreset, readExhausted, roleRegistry, piPlacement, piSwitches, type RolePlace, type Role } from '../../roles/roster.js';
+import { currentPreset, readExhausted, roleRegistry, piThinkingFlag, piSwitches, type RolePlace, type Role } from '../../roles/roster.js';
 import { defaultImpRoute, pickEvenPreset } from '../imp-routing.js';
 import type { PiOptions, Job, JobRoute } from '../job-contracts.js';
 import { hudHome, bundled, json } from '../store/job-store.js';
@@ -15,10 +15,10 @@ export function registry(cwd: string) {
 const supportsHeadless = (place: RolePlace) => place.harness === 'pi' ||
   (place.harness === 'cli' && !!cliKinds[place.agent!]?.headless);
 
-const validPiArgs = (args: unknown): args is string[] => Array.isArray(args) && args.length <= 128 &&
+export const validPiArgs = (args: unknown): args is string[] => Array.isArray(args) && args.length <= 128 &&
   args.every(value => typeof value === 'string' && value.length <= 4096);
 
-function placeOptions(args: Args, candidate: Assignment['places'][number]) {
+function placeOptions(args: Args, candidate: Assignment['places'][number], advisor: boolean) {
   const place = { ...candidate.place };
   const invalid = (error?: string) => ({ ok: false, code: 'invalid_arguments', error } as const);
   if (args.mode === 'headless') {
@@ -51,8 +51,7 @@ function placeOptions(args: Args, candidate: Assignment['places'][number]) {
     } else if (key !== 'skills' && place.harness === 'pi' && place[key] !== undefined) options[key] = place[key];
   }
   if (args.pi_args !== undefined && place.harness !== 'pi') return invalid();
-  const piArgs = args.pi_args === undefined ? options.pi_args : args.pi_args;
-  let modelFromArgs = false, thinkingFromArgs = false;
+  const piArgs = advisor ? undefined : args.pi_args === undefined ? options.pi_args : args.pi_args;
   if (piArgs !== undefined) {
     if (!validPiArgs(piArgs)) return invalid();
     if (piArgs.some((value) => /^--(?:orchestrator|notify)(?:=|$)/.test(value)))
@@ -61,19 +60,17 @@ function placeOptions(args: Args, candidate: Assignment['places'][number]) {
       return invalid('pi_args cannot override the one-shot sonic lifecycle');
     if (args.mode === 'headless' && piArgs.some(value => value === '--' || /^(-c|-r|--(?:no-session|continue|resume|fork|session(?:-id|-dir)?|mode|task-dir|dispatch-slot|role-output|qa-dir|qa-timeout))(?:=|$)/.test(value)))
       return invalid('pi_args cannot override the headless session lifecycle');
-    const placement = candidate[piPlacement]!;
-    if ('error' in placement) return invalid(placement.error);
-    ({ modelFromArgs, thinkingFromArgs } = placement);
-    options.pi_args = placement.pi_args;
+    options.pi_args = piArgs;
   }
-  return { place, options, modelFromArgs, thinkingFromArgs };
+  if (advisor && place.harness === 'pi') options.pi_args = [];
+  return { place, options, thinkingFromArgs: candidate[piThinkingFlag] };
 }
 
 // An in-place land retry uses its original worktree but still belongs to the registered main project's roster.
 export const roleCwd = (job: Job) => job.worktree?.main_root ?? (job.land_turn ? job.project_root : undefined) ?? job.cwd;
 export const piOptionKeys = [...piSwitches, 'pi_args'] as const;
 export const placementOverrides = ['preset', 'on', 'model', 'thinking'] as const;
-export const hasPiPlacement = (args: unknown) => Array.isArray(args) && args.some(arg => typeof arg === 'string' && /^--(?:models?|provider|thinking)(?:=|$)/.test(arg));
+export const hasPiPlacement = (args: unknown) => Array.isArray(args) && args.some(arg => typeof arg === 'string' && /^--(?:models?|thinking)(?:=|$)/.test(arg));
 export const replayOptions = ['mode', 'on', 'model', 'thinking', 'isolation', 'idle_grace_s', 'kind', 'context_files', 'prewalk', ...piOptionKeys] as const;
 
 const matchPlace = (p: RolePlace, target: RolePlace) =>
@@ -120,13 +117,12 @@ export function launchPlan(found: Registry, chain: Role, now: number, args: Args
     : useOverrides && preset !== undefined ? { preset }
     : pin !== undefined && pin !== chain.preset && !missingPin ? { preset: pin } : undefined;
   const explicit = args.mode !== undefined;
-  const piArgs = advisor ? null : args.pi_args === undefined ? undefined : validPiArgs(args.pi_args) ? args.pi_args : [];
   const standard = found.assignment(chain, now, useOverrides ? model : undefined, routing, choice,
-    !!retryInput && retryInput.model === undefined, piArgs);
+    !!retryInput && retryInput.model === undefined);
   const tierPreset = route && chain.routing?.[route.tier]?.preset;
   const tier = !route || route.tier === 'standard' ? standard
     : tierPreset && chain.presets?.some(p => p.name === tierPreset)
-      ? found.assignment(chain, now, undefined, routing, { preset: tierPreset }, false, piArgs) : undefined;
+      ? found.assignment(chain, now, undefined, routing, { preset: tierPreset }) : undefined;
   const entries = (effective: Assignment, route?: JobRoute) => effective.places.flatMap(candidate => {
     if ((!land && !effective.available) || (candidate.state !== 'active' && candidate.state !== 'standby') ||
       (land && candidate.place.harness === 'bro')) return [];
@@ -143,7 +139,7 @@ export function launchPlan(found: Registry, chain: Role, now: number, args: Args
       } : {}) };
       if (autoHeadless) launchArgs = { ...launchArgs, mode: 'headless' };
     }
-    return [{ candidate, effective, route: applied, prepared: placeOptions(launchArgs, candidate) }];
+    return [{ candidate, effective, route: applied, prepared: placeOptions(launchArgs, candidate, advisor) }];
   });
   if (missingPin) return { candidates: [], effective: { ...standard, reason: `Preset ${pin} is no longer configured` }, route, fallback: undefined, error: undefined };
   const preferred = tier ? entries(tier, route) : [];

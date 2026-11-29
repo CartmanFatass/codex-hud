@@ -32,8 +32,6 @@ export interface RolePlace {
   ui_ext?: boolean;
   skills?: string[];
   pi_args?: string[];
-  /** Resolved from an explicit Pi --provider, never read as a role-file field. */
-  pi_provider?: string;
   agent?: CliAgent;
   args?: string[];
   tool?: 'jev-ask' | 'jev-aistudio' | 'jev-flow';
@@ -86,23 +84,18 @@ export function parseQuotaResetMs(text: string, nowMs = Date.now()): number | nu
   return null;
 }
 
-/** HUD's account/model identity is separate from the verbatim model passed to Pi. */
-export function piModelId(model: string | null | undefined, provider?: string): string | null {
-  return provider === undefined ? model ?? null : `${provider}/${model ?? ''}`;
-}
-
 export function placeKey(
-  place: Pick<RolePlace, 'harness' | 'agent' | 'tool' | 'provider' | 'model' | 'pi_provider'>,
+  place: Pick<RolePlace, 'harness' | 'agent' | 'tool' | 'provider' | 'model'>,
   resolvedModel?: string | null
 ): string {
   const model = place.model ?? resolvedModel ?? '';
-  if (place.harness === 'pi') return `pi:${piModelId(model, place.pi_provider)}`;
+  if (place.harness === 'pi') return `pi:${model}`;
   if (place.harness === 'cli') return `cli:${place.agent ?? ''}:${model}`;
   return `bro:${place.tool ?? ''}:${place.provider ?? ''}:${model}`;
 }
 
 export function describePlace(
-  place: Pick<RolePlace, 'harness' | 'agent' | 'tool' | 'provider' | 'model' | 'pi_provider'>,
+  place: Pick<RolePlace, 'harness' | 'agent' | 'tool' | 'provider' | 'model'>,
   resolvedModel?: string | null
 ): string {
   const model = place.model ?? resolvedModel ?? null;
@@ -112,9 +105,7 @@ export function describePlace(
       : place.harness === 'cli'
         ? `cli/${place.agent ?? 'unknown'}`
         : `bro/${place.provider ?? place.tool ?? 'browser'}`;
-  if (place.harness === 'pi' && !model && place.pi_provider) return `pi/${place.pi_provider}`;
-  const id = place.harness === 'pi' ? piModelId(model, place.pi_provider) : model;
-  return id ? `${base} (${id})` : base;
+  return model ? `${base} (${model})` : base;
 }
 
 function readMap(file: string, nowMs: number): Map<string, ExhaustedMark> {

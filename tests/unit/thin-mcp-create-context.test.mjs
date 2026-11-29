@@ -150,7 +150,7 @@ test('Pi quota refusals mark the resolved provider and local model rather than t
     { harness: 'pi', model: fallback, pi_args: ['--provider', 'openrouter', `--model=${model}`] },
     { harness: 'pi', model: fallback },
   ]);
-  writeFixtureFile(join(f.env.HOME, 'quota-pi-model'), model);
+  writeFixtureFile(join(f.env.HOME, 'quota-pi-model'), `openrouter/${model}`);
   const create = task => f.call('hud_create', { role: 'quota-check', task });
   const job = await create('Synthetic quota fallback.');
   const { places } = JSON.parse(fs.readFileSync(join(f.env.HUD_HOME, 'exhausted.json')));
@@ -164,7 +164,7 @@ test('create refuses caller Pi placement flags and does not inherit placement ov
   const f = await fixture(t);
   const owner = { harness: 'pi', pi_role: 'implementer', model: 'synthetic/owner', thinking: 'high', pi_args: ['--thinking', 'high'] };
   fallbackRole(f, 'reviewer', [owner]);
-  for (const flag of ['--model', '--thinking=low', '--models', '--provider']) {
+  for (const flag of ['--model', '--thinking=low', '--models']) {
     const result = await f.call('hud_create', { role: 'reviewer', task: 'Read only.', pi_args: [flag, 'synthetic/caller'] });
     assert.equal(result.code, 'invalid_arguments', flag);
   }
@@ -174,7 +174,7 @@ test('create refuses caller Pi placement flags and does not inherit placement ov
   const receipt = JSON.parse(fs.readFileSync(join(next.task_dir, 'job.json')));
   assert.equal(receipt.model, owner.model);
   assert.equal(receipt.thinking, owner.thinking);
-  assert.deepEqual(receipt.place.pi_args, owner.pi_args);
+  assert.equal(receipt.place.pi_args, undefined);
 });
 
 test('one-job Pi model and thinking overrides beat configured Pi flags', async t => {

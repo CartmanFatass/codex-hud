@@ -158,7 +158,7 @@ test('a provider-pinned bare Pi model opens and ranks its provider; unpinned bar
     pi: ['openai/gpt-current', 'openai/gpt-next', 'arena/gpt-other', 'anthropic/shared', 'mistral/shared'] });
   const snapshot = await f.collector.collect('control', f.board, NOW);
   const role = snapshot.roles.find((r) => r.role === 'imp'), [pinned, , unique, ambiguous] = role.places;
-  assert.equal(pinned.model, 'gpt-current');
+  assert.equal(pinned.model, 'openai/gpt-current');
   assert.equal(pinned.piModel.current, 'openai/gpt-current');
   assert.equal(unique.piModel.current, 'gpt-next');
   assert.equal(unique.provider, null);

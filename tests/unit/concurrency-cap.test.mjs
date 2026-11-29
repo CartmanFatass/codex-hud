@@ -163,7 +163,7 @@ test('pinned Pi provider and local model control subscription admission and the 
   await publishPiGrace(t, first, null);
   await until(() => cliState(queued.task_dir)?.state === 'working', t.signal);
   const receipt = JSON.parse(fs.readFileSync(join(queued.task_dir, 'job.json')));
-  assert.deepEqual([receipt.model, receipt.place.pi_provider, receipt.place_key], [model, 'openrouter', `pi:openrouter/${model}`]);
+  assert.deepEqual([receipt.model, receipt.place.model, receipt.place_key], [`openrouter/${model}`, `openrouter/${model}`, `pi:openrouter/${model}`]);
   assert.match((await create('OpenRouter slot is occupied again.')).reason, /pool router is full/);
 });
 

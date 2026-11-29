@@ -273,7 +273,7 @@ MCP never auto-loads from ambient configs. Request it with `mcp: true` on the jo
 A `pi_role` must be one of `sonic`, `implementer`, `reviewer`, `architect` (oracle), or `general`. In both modes the HUD profile supplies omitted model and thinking; the `general` pi profile leaves those fields to pi and is not a HUD role.
 A true split reserves a right helper pane.
 `--orchestrator`/`--notify` pi-argument overrides refuse.
-Use `preset`, `on`, `model` or `thinking` instead of passing Pi placement flags in a `hud_create` request's `pi_args`.
+Use `preset`, `on`, `model` or `thinking` for placement instead of `--model`, `--models` or `--thinking` in a `hud_create` request's `pi_args`.
 In an owner-configured Pi place, `--model` and `--thinking` in `pi_args` take precedence over the place's model and thinking fields, but a one-job `model` or `thinking` override wins.
 Retrying as another role drops the old placement overrides.
 Browser (`bro`) places reject pi options.
@@ -998,8 +998,8 @@ Invalid or unreadable switch data is a configuration error, not an all-on defaul
 Roles, `hud_roster` and `hud_create` use the same next-place evaluation: off, live quota and missing executables are skipped in order.
 With `pi:xai` off, `imp [daily]` can go to `agy` without changing the preset or deleting the pi place.
 Restoring xai lets it return to its original position, but not until any real quota mark is cleared or expires.
-An explicit `--provider` in a Pi place makes the entire model ID local to that provider, including any `/`, and a one-job `model` override keeps that provider.
-Without `--provider`, HUD passes the model unchanged and only attributes a prefix to a provider listed in Pi's discovered catalog; otherwise the provider is unknown and does not block dispatch (an unset model can use Pi's settings).
+A Pi place uses `provider/local-id`: the first slash separates the provider from the verbatim local ID, and a bare model has no inferred provider.
+HUD folds `--provider` from place or one-job `pi_args` into that form at read time, matching known provider names case-insensitively.
 The same policy applies to per-job `preset`, `on` and `model` overrides; an explicit off target is refused, not silently rerouted.
 If no place can run, `hud_create` returns `no_available_place` before creating a job.
 

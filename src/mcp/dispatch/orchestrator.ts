@@ -27,8 +27,8 @@ import { excerptTargetEnded, excerptTargetSupported, jobProjectRoot, recordSelec
 import { readReportMeta, validPreviewPath } from '../../roles/report-meta.js';
 import { EXPERIMENT_TAG_MAX_LENGTH } from '../../roles/tool-definitions.js';
 import {
-  currentPreset, harnessDefaults, readExhausted, isQuotaFailure, markExhausted, describePlace, recordFailureExhaustion, resolvePiPlacement,
-  type piPlacement, type Role, type RolePlace,
+  currentPreset, harnessDefaults, readExhausted, isQuotaFailure, markExhausted, describePlace, placeKey, recordFailureExhaustion, normalizePiPlacement,
+  type piThinkingFlag, type Role, type RolePlace,
 } from '../../roles/roster.js';
 import { loadSettings, readRepairPreset } from '../../settings.js';
 import { writePrivateFile } from '../../utils/atomic-fs.js';
@@ -79,7 +79,7 @@ import { failCli, dispatchCli, supervisorPid, supervisorAlive, spawnCliSuperviso
 import { plainSkillName, dispatchPi } from './harness-pi.js';
 import {
   piOptionKeys, placementOverrides, hasPiPlacement, roleCwd, registry, launchPlan, evenPlanner, harnessSwitchFailure,
-  replayOptions, harnessesSourceFor, argsForPlace,
+  replayOptions, harnessesSourceFor, argsForPlace, validPiArgs,
 } from './places.js';
 import { ensureWatcher, launchError, launchFailure, canTryNext, rejectLaunch, resolveWorkspace, run, refusedBeforeInput, type DispatchResult } from './proc.js';
 import { SHELL_WORKER_UNSUPPORTED, herdrEndpoint, herdrWorkerPreflight, isShellLaunchedWorker } from '../../runtime/herdr-socket.js';
@@ -130,8 +130,8 @@ function created(job: Job, initialRow?: JobRow) {
 const workingJobs = (all = jobs()) => all.filter(job => isWorkingForCap(job, readCachedStatus(job.job).status));
 type LaunchPlan = ReturnType<typeof launchPlan>;
 function slotPlace({ candidate }: LaunchPlan['candidates'][number]): NonNullable<Job['reserved_place']> {
-  const { model, agent, provider, pi_provider } = candidate.place;
-  return { place: { model, agent, provider, pi_provider }, model: candidate.model.value };
+  const { model, agent, provider } = candidate.place;
+  return { place: { model, agent, provider }, model: candidate.model.value };
 }
 
 async function capacity(plan: LaunchPlan, role: string, even: ReturnType<typeof evenPlanner> | undefined,
@@ -705,7 +705,18 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
   if (role === 'sonic' && ((onEntry && onEntry.harness !== 'pi') || preset?.run.some(p => p.harness !== 'pi'))) {
     return { ok: false, code: 'invalid_arguments', error: 'sonic runs headless on pi only' };
   }
-  const modelOverride = args.model === undefined ? undefined : required(args, 'model');
+  let modelOverride = args.model === undefined ? undefined : required(args, 'model');
+  if (args.pi_args !== undefined) {
+    if (!validPiArgs(args.pi_args)) return { ok: false, code: 'invalid_arguments' };
+    const pi = onEntry?.harness === 'pi' ? { ...chain.run.find(p => p.harness === 'pi'), ...onEntry }
+      : (preset?.run ?? chain.run).find(p => p.harness === 'pi');
+    const placement = normalizePiPlacement({ model: modelOverride, pi_args: args.pi_args }, routing.providerNames,
+      pi ? found.placeDetails(chain, pi).model.value : undefined);
+    if ('error' in placement) return { ok: false, code: 'invalid_arguments', error: placement.error };
+    modelOverride = placement.model ?? undefined;
+    args = { ...args, model: modelOverride, ...(placement.thinking != null && args.thinking === undefined ? { thinking: placement.thinking } : {}),
+      pi_args: placement.pi_args };
+  }
   if (onEntry?.harness === 'bro' && modelOverride !== undefined) return { ok: false, code: 'invalid_arguments' };
   // Sonic is headless and can belong to a headless worker without a caller pane.
   if (!advisor && !workflow && !(seat && workspace) && !isTicketAdmission && !(parent?.headless && role === 'sonic') && !herdrId(pane))
@@ -1354,7 +1365,7 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
     const launchArgs = argsForPlace(args, candidate.place, retryInput);
     if ('code' in prepared) continue; // Explicit harness-only options still constrain this dispatch.
     if (base.workflow_cheap && prepared.place.harness === 'bro') { reason = 'Workflow role now has a browser place; re-plan'; break; }
-    const { place, options, modelFromArgs, thinkingFromArgs } = prepared;
+    const { place, options, thinkingFromArgs } = prepared;
     // A plan can outlive the quota snapshot it was built with (e.g. while scouting).
     const skipExhausted = async (until: string) => {
       skipped.set(candidate.key, until);
@@ -1384,8 +1395,7 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
       model: candidate.model.value, bro: place.harness === 'bro' ? place : undefined,
       ...(place.harness === 'bro' ? {} : {
         thinking: place.thinking ?? candidate.thinking.value,
-        model_source: modelFromArgs ? effective.chain_source_file ?? effective.source_file
-          : route && route.source !== 'caller' ? candidate.model.source : hooks.modelSource ?? candidate.model.source,
+        model_source: route && route.source !== 'caller' ? candidate.model.source : hooks.modelSource ?? candidate.model.source,
       }),
       ...(place.harness === 'cli' ? { cli: {
         agent: place.agent!, can_continue: (effective.harness === 'bro' ? chain.can_continue : effective.can_continue) === true,
@@ -1670,7 +1680,7 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
   if (!until || Date.now() >= until || !place || (place.harness !== 'cli' && place.harness !== 'pi') ||
       !fs.statSync(current.cwd, { throwIfNoEntry: false })?.isDirectory()) return;
   const identity = resumeIdentity(current, status);
-  const role = registry(roleCwd(current)).roles().get(current.role);
+  const found = registry(roleCwd(current)), role = found.roles().get(current.role);
   if (!identity || !role) return;
   const priorSession = current.headless ? null : slice(join(dir, jobFiles.session), 8192);
   if ((!current.headless && (!priorSession || priorSession.truncated)) || fs.existsSync(join(dir, jobFiles.stopRequested)) ||
@@ -1698,13 +1708,15 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
     batch_flow: automatic || answerRequest ? current.batch_flow : undefined,
     headless_task_fence: automatic ? taskFence(current) : undefined,
     send_outcomes: [...(current.send_outcomes ?? []), ...delivered, ...(automatic ? [] : [outcome])] };
-  // Older receipts kept placement flags in pi_args; resume what that worker actually used.
-  if (place.harness === 'pi' && !place.pi_provider && !next.selection_advisor && next.pi_args && hasPiPlacement(next.pi_args)) {
-    const placement = resolvePiPlacement(next.pi_args, next.model, next.thinking);
+  // Older receipts may still have placement flags in their saved argv.
+  if (place.harness === 'pi' && !next.selection_advisor && next.pi_args?.length) {
+    const placement = normalizePiPlacement(next, found.providerNames());
     if ('error' in placement) return;
-    const { model, thinking, pi_args, provider } = placement;
-    Object.assign(next, { model, thinking, pi_args });
-    if (provider) next.place = { ...place, pi_provider: provider };
+    const { model, thinking, pi_args } = placement;
+    if (pi_args?.length !== next.pi_args.length) {
+      next.place = { ...place, model: model ?? undefined, thinking: thinking ?? undefined, pi_args };
+      Object.assign(next, { model, thinking, pi_args, place_key: placeKey(next.place) });
+    }
   }
   const answerFile = answerRequest && join(dir, jobFiles.qa, `${answerRequest}.answer.md`);
   if (answerRequest && answerFile) {
@@ -1769,7 +1781,7 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
   } else reserve();
   promotion?.admitted();
   const taskEntry = session.taskClient && !next.batch_flow && !land && !carryTask ? beginTask(next, row.report_mtime, answerRequest) : undefined;
-  const result = await launchPlace(next, role, place, dir, message, undefined, undefined, { resume: { ...identity, message } });
+  const result = await launchPlace(next, role, next.place!, dir, message, undefined, undefined, { resume: { ...identity, message } });
   if (result.exit_code !== 0 && (result.preInput || result.launchUnknown)) {
     const failure = launchFailure(result);
     const diagnostic: ResumeFailure = {

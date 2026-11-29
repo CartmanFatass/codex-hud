@@ -9,9 +9,9 @@ import { setHarnessDisabled } from '../../dist/roles/harness-switches.js';
 import { ProjectCollector } from '../../dist/collectors/project-board.js';
 import { handleMonitorInput, renderMonitor } from '../../dist/render/monitor.js';
 import { finishChain } from '../../dist/render/chain-input.js';
-import { editPreset } from '../../dist/roles/role-control.js';
+import { editPreset, previewDraft } from '../../dist/roles/role-control.js';
 import { WorkbenchInputDecoder } from '../../dist/utils/workbench-input.js';
-import { plain, onControl, TREE } from '../fixtures/project-page.mjs';
+import { chainOverlay, plain, onControl, TREE } from '../fixtures/project-page.mjs';
 import { enableOptionalRoles, rolePlacesFixture as fixture, until } from '../helpers/thin-mcp-harness.mjs';
 const bundled = resolve('packages/hud-mcp');
 
@@ -160,55 +160,82 @@ test('machine switches: panel, roster and create use the same daily chain, witho
   assert.equal(fs.readFileSync(roleFile, 'utf8'), roleBytes);
 });
 
-test('Pi provider pins govern argv, roster, receipts and quota even for nested model IDs', async t => {
+test('canonical Pi models agree across dispatch, switches, quota, drafts and picker saves', async t => {
   const f = await fixture(t), home = f.env.HUD_HOME;
-  const model = 'anthropic/claude-fixture', key = `pi:openrouter/${model}`;
-  fs.mkdirSync(join(home, 'roles'));
-  fs.mkdirSync(join(home, 'display'), { recursive: true });
-  fs.writeFileSync(join(home, 'display', 'model-lists.json'), JSON.stringify({
-    version: 1, fetchedAt: Date.now(), pi: [`openrouter/${model}`, model],
-  }));
-  fs.writeFileSync(join(home, 'roles', 'imp.json'), JSON.stringify({
-    role: 'imp', instructions: 'implementer', can_continue: true, run: [
-      { harness: 'pi', model: 'openai/gpt-fixture', pi_args: ['--provider=openrouter', '--model', model] },
-      { harness: 'pi', model: 'anthropic/x' },
-      { harness: 'pi', model: 'foo/x' },
-    ],
-  }));
-  markExhausted(home, `pi:${model}`, 'Direct provider quota exceeded');
-  setHarnessDisabled(home, 'pi:anthropic', true);
-  const roster = async () => (await f.call('hud_roster', { detail: true })).roles.find(r => r.role === 'imp');
-  const { places } = await roster();
-  assert.equal(places[0].provider_source, 'pi_args');
+  const direct = 'anthropic/claude-fixture', model = `openrouter/${direct}`, key = `pi:${model}`;
+  const file = join(home, 'roles', 'imp.json');
+  const put = (path, value) => { fs.mkdirSync(join(path, '..'), { recursive: true }); fs.writeFileSync(path, JSON.stringify(value)); };
+  const now = Date.now();
+  put(join(home, 'display', 'model-lists.json'), { version: 1, fetchedAt: now, pi: [model, direct] });
+  put(file, { role: 'imp', instructions: 'implementer', can_continue: true, run: [
+    { harness: 'pi', model: 'openai/gpt-fixture', pi_args: ['--provider=OpenRouter', '--model', direct, '--verbose'] },
+    { harness: 'pi', model: 'unlisted/fallback' },
+  ] });
+  markExhausted(home, `pi:${direct}`, 'Direct provider quota exceeded', now);
+  const roster = async (name = 'imp') => (await f.call('hud_roster', { detail: true })).roles.find(r => r.role === name);
+  const { places, run } = await roster();
+  assert.equal(places[0].provider_source, 'model');
   assert.deepEqual(places.map(p => [p.state, p.provider, p.model.value, p.switch_ids, p.key]), [
     ['active', 'openrouter', model, ['pi', 'pi:openrouter'], key],
-    ['off', 'anthropic', 'anthropic/x', ['pi', 'pi:anthropic'], 'pi:anthropic/x'],
-    ['standby', null, 'foo/x', ['pi'], 'pi:foo/x'],
+    ['standby', 'unlisted', 'unlisted/fallback', ['pi', 'pi:unlisted'], 'pi:unlisted/fallback'],
   ]);
-  const create = async (task, expectedModel, expectedProvider, placeKey, options) => {
-    const job = await f.call('hud_create', { role: 'imp', task, ...options });
+  assert.deepEqual(run[0].pi_args, ['--verbose']);
+  const create = (task, options) => f.call('hud_create', { role: 'imp', task, ...options });
+  const launched = async (task, expected, options) => {
+    const job = await create(task, options);
     assert.ok(job.task_dir, JSON.stringify(job));
     const receipt = JSON.parse(fs.readFileSync(join(job.task_dir, 'job.json')));
-    assert.deepEqual([receipt.model, receipt.place.pi_provider, receipt.place_key], [expectedModel, expectedProvider, placeKey]);
-    assert.equal(job.used_place, `pi (${placeKey.slice(3)})`);
+    assert.deepEqual([receipt.model, receipt.place.model, receipt.place_key], [expected, expected, `pi:${expected}`]);
+    assert.equal(job.used_place, `pi (${expected})`);
     const { args } = f.commands().find(({ args }) => args[0] === 'agent' && args[1] === 'start' && args[2] === `${job.job}-primary`);
-    const values = flag => args.flatMap((arg, i) => arg === flag ? [args[i + 1]] : []);
-    assert.deepEqual(values('--model'), [expectedModel]);
-    assert.deepEqual(values('--provider'), expectedProvider ? [expectedProvider] : []);
+    assert.deepEqual(args.flatMap((arg, i) => arg === '--model' ? [args[i + 1]] : []), [expected]);
+    assert.ok(!args.some(arg => arg.startsWith('--provider')));
+    return receipt;
   };
-  await create('Run the OpenRouter place.', model, 'openrouter', key);
-  await create('Override only the OpenRouter model.', 'bare-override', 'openrouter', 'pi:openrouter/bare-override',
-    { model: 'bare-override', pi_args: ['--verbose'] });
-  markExhausted(home, key, 'OpenRouter provider quota exceeded');
-  assert.equal((await roster()).places[0].state, 'exhausted');
-  await create('Pass the unattributed slash ID unchanged.', 'foo/x', undefined, 'pi:foo/x');
-  clearExhausted(home, key);
+  await launched('Run the OpenRouter place.', model);
+  const override = { model: direct, pi_args: ['--verbose', '--provider', 'OpenRouter'] };
+  const receipt = await launched('Fold a one-job provider override.', model, override);
+  assert.deepEqual(receipt.pi_args, ['--verbose']);
+  assert.deepEqual([receipt.create_options.model, receipt.create_options.pi_args], [model, ['--verbose']]);
+  await launched('Use the canonical place’s local ID for a provider-only override.', model, { pi_args: ['--provider=OpenRouter'] });
+  await launched('A bare override has no inherited provider.', 'bare-override', { model: 'bare-override' });
   setHarnessDisabled(home, 'pi:openrouter', true);
-  setHarnessDisabled(home, 'pi:anthropic', false);
-  await create('Pass the attributed slash ID unchanged.', 'anthropic/x', undefined, 'pi:anthropic/x');
+  assert.equal((await roster()).places[0].off_by, 'pi:openrouter');
+  assert.equal((await create('Refuse the switched-off override.', override)).code, 'no_available_place');
+  setHarnessDisabled(home, 'pi:openrouter', false);
+  markExhausted(home, key, 'OpenRouter provider quota exceeded', now);
+  assert.equal((await roster()).places[0].state, 'exhausted');
+  assert.equal((await create('Refuse the exhausted override.', override)).code, 'no_available_place');
+  const data = await new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, now);
+  const role = data.roles.find(r => r.role === 'imp');
+  assert.equal(previewDraft(role.editor.places, data.models, now)[0].state, 'exhausted');
+  assert.equal(role.editor.places[0].raw.model, model);
+  clearExhausted(home, `pi:${direct}`);
+  const draw = state => renderMonitor({ state, tree: TREE, project: data, width: 90, height: 30, nowMs: now });
+  const send = (frame, input) => handleMonitorInput(frame.state, { type: 'key', ...input }, { frame, nowMs: now });
+  let frame = draw(onControl({ cursor: 'project:role:imp' }, { overlay: chainOverlay(role) }));
+  frame = draw(send(frame, { key: 'place-model' }).state);
+  frame = draw(send(frame, { key: 'none', text: direct }).state);
+  frame = draw(send(frame, { key: 'end' }).state);
+  const { action } = send(frame, { key: 'enter' });
+  assert.equal(action?.type, 'preset-edit');
+  assert.equal(action.modelIndex, 0);
+  assert.equal(action.run[0].model, direct);
+  assert.equal(editPreset(home, f.root, f.env, action).ok, true);
+  const saved = JSON.parse(fs.readFileSync(file));
+  assert.deepEqual([saved.run[0].model, saved.run[0].pi_args], [direct, ['--verbose']]);
+  assert.equal((await roster()).runs_on.model, direct);
+  await launched('Run the saved picker choice.', direct);
+
+  const ownerModels = ['openai/gpt-6.2-sol', 'ds/qwen3.8-flash', 'colab-dspine/Qwen/Qwen3.8-27B-FP8'];
+  put(join(home, 'roles', 'shapes.json'), { role: 'shapes', instructions: 'implementer', can_continue: true,
+    run: ownerModels.map(model => ({ harness: 'pi', model })),
+    presets: [{ name: 'nested', run: [{ harness: 'pi', model: ownerModels[2] }] }] });
+  assert.deepEqual((await roster('shapes')).places.map(p => p.model.value), ownerModels);
+  await launched('Pass the custom provider’s nested ID unchanged.', ownerModels[2], { role: 'shapes', preset: 'nested' });
 });
 
-test('provider attribution uses local settings or the unfiltered cache; unknown still dispatches', { timeout: 10000 }, async (t) => {
+test('Pi settings still attribute an unset model; bare models dispatch without an inferred provider', { timeout: 10000 }, async (t) => {
   const f = await fixture(t), home = f.env.HUD_HOME, settings = join(f.env.PI_CODING_AGENT_DIR, 'settings.json');
   const put = (path, value) => fs.writeFileSync(path, JSON.stringify(value));
   const roster = async (name) => (await f.call('hud_roster', { detail: true })).roles.find((r) => r.role === name).places[0];
