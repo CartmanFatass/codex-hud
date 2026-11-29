@@ -45,7 +45,7 @@
       "number": 2,
       "title": "One ticket observation join for Feature, Objective and Project",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -58,22 +58,29 @@
         {
           "id": 1,
           "text": "On every ticket row on every page, the badge, relative time, Enter target and file target come from one winning record; a done ticket never shows an orphaned pre-landing job's working state, and an unbound landing cannot donate its date",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Across combinations of cwd, symlinked worktree roots, project_root, STATUS state, output_written and timed-out questions, the collectors and the board agree on project membership, active versus settled, and open-question count",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Consecutive quiet ticks with unchanged directory stamps do no per-job lstat or readFile across 2,000+ retained jobs",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T18:05:19.856Z",
+        "job": "jd1ad2d2bb172aaba",
+        "flow": "fd1ad2d2bb172aaba-2",
+        "replay_base": "de3d8782db8ac5480bce59ea164c94cf1dcfda7d",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T15:32:14.331Z",
-      "updated_at": "2026-11-29T15:32:14.331Z"
+      "updated_at": "2026-11-29T18:05:19.856Z"
     },
     {
       "number": 3,

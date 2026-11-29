@@ -413,7 +413,7 @@ export class ProjectCollector {
     const root = canonical.legacy(this.cwd), parts: string[] = [];
     for (const { id } of jobs) {
       const jobRes = jobCache.readJob<JobReceipt>(id);
-      if (jobRes.status !== 'ok') { complete = false; continue; }
+      if (jobRes.status !== 'ok' || !jobProjectRoot(jobRes.value, canonical.legacy, canonical)) { complete = false; continue; }
       const job = jobRes.value;
       if (!worksWithin(root, job, canonical)) continue;
       const statusRes = jobCache.readStatus<JobStatus>(id);
@@ -689,7 +689,7 @@ export class ProjectCollector {
           },
         });
       }
-      const endedAt = jobIsActive(row) ? undefined : jobSettledAt(s ?? {}) ?? (statusRes.status === 'ok' ? statusRes.at : undefined);
+      const endedAt = jobIsActive(row) ? undefined : jobSettledAt(s ?? {});
       if (home) {
         const at = Math.max(epoch(s?.started_at) ?? epoch(job.started_at) ?? -Infinity, endedAt ?? -Infinity);
         if (at > (out.jobActivityAt ?? -Infinity)) out.jobActivityAt = at;
