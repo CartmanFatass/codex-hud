@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "feature": "dispatch-fixes",
+  "tickets": [
+    {
+      "number": 1,
+      "title": "Herdr preflight: a slow ping is not 'fork required'; queued jobs stay queued and retry",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Observed 2026-11-29: queued jobs jacfa0569d7c8d1a3 (14:57Z) and j7da30f71aafc68da (16:25Z) failed at admission with HERDR_FORK_REQUIRED. The running server is the HUD fork (`0.9.5-hud.5875f564`); both admissions happened while a land gate's full test suite loaded the machine, and the ping answers in 1-100 ms when the machine is idle. Two jobs were lost. One ticket queue failed twice, because `hud_tickets run` reused the failed job.\n\nCause: `pingHudHerdr` (`src/runtime/herdr-socket.ts` about 116-121) folds three cases into null: no endpoint, no reply within the request timeout (2 s default), and a reply without `-hud`. `herdrWorkerPreflight` then reports all three as \"requires the HUD herdr fork\". ARCHITECTURE §8 says unknown is not clear, but it also says to keep an indeterminate outcome pending rather than invent a cause.\n\nChange: the preflight returns a typed result, one of `ok | not_fork(version) | no_endpoint | no_answer | missing_capability`. On `no_answer`, retry with backoff for a bounded time (about 10 s in total). If herdr still does not answer, a queued admission leaves the job queued with a reason such as \"herdr did not answer; retrying\" and tries again at the next admission scan. A direct `hud_create` returns a retryable error naming \"herdr did not answer ping\", and the job is not recorded as failed. `not_fork` and `missing_capability` keep today's refusals and messages.\n\nAlso check that `hud_tickets run` creates a new attempt for an item whose previous job failed before launch, instead of re-adopting the failed job; fix it if it does not.\n\nSize: about 60 source lines, and 4-5 tests using a fake socket that answers late, never, with a non-hud version, and with a missing capability. Stop rule: stop and report if this needs changes to the herdr fork or its protocol.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A ping that answers only after the request timeout, or not at all, never produces the 'requires the HUD herdr fork' message; a queued job stays queued and is admitted once herdr answers",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "A reply without -hud, or without the needed capability, keeps today's refusal; no endpoint gives its own reason",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Running hud_tickets again after a pre-launch failure starts a new attempt for that ticket instead of re-adopting the failed job",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T16:28:00.627Z",
+      "updated_at": "2026-11-29T16:28:00.627Z"
+    }
+  ]
+}

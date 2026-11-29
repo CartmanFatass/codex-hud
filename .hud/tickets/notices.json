@@ -6,7 +6,7 @@
       "number": 1,
       "title": "A notice survives its source: repair-preset episodes and flake refusals outlive job retention",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -17,22 +17,29 @@
         {
           "id": 1,
           "text": "For a repair-preset or flake-block occurrence, archiving and deleting its job directory before delivery keeps routing and text; reconnecting delivers it exactly once, by pull or push, and a second drain is empty",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "A queued or ordinary dispatch on the selected, resolving repair preset ends the missing episode without dropping older pending occurrences; the next missing episode gives exactly one new notice",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "A failed claim is released, an indeterminate send is never replayed, a superseded flake sends no obsolete action, and a second quiet tick reopens no indexed job",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T16:31:16.895Z",
+        "job": "jd7d8879add7a82f3",
+        "flow": "fd7d8879add7a82f3",
+        "replay_base": "9ae8f66b5bd4f84c3d62bcf3432ddba51b9c2bac",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T15:31:23.503Z",
-      "updated_at": "2026-11-29T15:31:23.503Z"
+      "updated_at": "2026-11-29T16:31:16.895Z"
     },
     {
       "number": 2,

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -10,7 +11,9 @@ import {
   collectAndRecordLandFlakes, collectGateFlakes, flakeDispatchKey, hasPendingFlakeCollection, retryPendingFlakeCollections, settleAutoLandFlakeJob,
 } from '../../dist/mcp/land-flakes.js';
 import { runningListAdmission } from '../../dist/mcp/flake-admission.js';
-import { indexFlakeBlockJob, readFlakeBlockJobs } from '../../dist/mcp/flake-block-index.js';
+import { flakeBlockIndex } from '../../dist/mcp/flake-block-index.js';
+import { panelDelivery } from '../../dist/mcp/panel-delivery.js';
+import { archiveJobCold } from '../../dist/roles/cold-archive.js';
 import { procStat } from '../../dist/utils/proc.js';
 import { startSessionWatch } from '../../dist/cli/watch.js';
 import { jobChanges, readThinJobRows } from '../../dist/collectors/thin-jobs.js';
@@ -31,6 +34,7 @@ import { taskRpc, until } from '../helpers/thin-mcp-harness.mjs';
 import { checkout, job as sourceJob, repair, seedJsonTickets, settle } from '../helpers/thin-mcp-land.mjs';
 
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+const readFlakeBlockJobs = home => readJson(flakeBlockIndex(home)).map(e => e.subject);
 const execFileAsync = promisify(execFile);
 
 function setFlakesConfig(f, flakes) {
@@ -1773,11 +1777,12 @@ test('unreadable QA yields one auto-land handback to main without calling startL
 
   const mainNotices = [];
   const forFlake = lines => lines.filter(line => line.includes(seeded.id));
-  t.after(startSessionWatch(f.home, pane, f.main, lines => mainNotices.push(...forFlake(lines)), 50));
+  t.after(startSessionWatch(f.home, pane, f.main, lines => { mainNotices.push(...forFlake(lines)); return 'sent'; }, 50));
   await until(() => mainNotices.length > 0, t.signal);
-  assert.deepEqual(mainNotices, handback);
+  assert.equal(mainNotices.length, 1);
+  assert.match(mainNotices[0], /auto-land blocked: questions could not be read.*hud_read job=/);
 
-  assert.deepEqual(forFlake((await peek()).changes ?? []), handback);
+  assert.deepEqual(forFlake((await peek()).changes ?? []), []);
   assert.deepEqual(forFlake((await peek()).changes ?? []), []);
 
   // Following the handback notice succeeds with the digest/report and unknown question evidence;
@@ -1808,7 +1813,7 @@ test('unreadable QA yields one auto-land handback to main without calling startL
   assert.equal(f.git(f.main, 'rev-parse', 'origin/base'), base);
 });
 
-test('a listed main, not a pane-less Claude task client, receives a flake refusal behind 200 newer jobs once', { timeout: 10_000 }, async t => {
+test('a listed main, not a pane-less Claude task client, receives an archived flake refusal once', { timeout: 10_000 }, async t => {
   const f = await checkout(t, ['true'], { after: [], inHerdr: false });
   const rpc = taskRpc(f.rpc);
   await rpc('initialize', { clientInfo: { name: 'claude-code' } });
@@ -1825,7 +1830,8 @@ test('a listed main, not a pane-less Claude task client, receives a flake refusa
   assert.equal(refusal.action, 'blocked');
   assert.equal(readJson(seeded.jobFile).auto_land_blocked.reason, 'questions could not be read');
 
-  fs.utimesSync(seeded.dir, 1, 1);
+  archiveJobCold(f.home, seeded.dir, seeded.id, readJson(seeded.jobFile), { state: 'closed' }, Date.now());
+  fs.rmSync(seeded.dir, { recursive: true });
   for (let i = 0; i < 200; i++) {
     fs.mkdirSync(join(f.home, 'jobs', `j${(0x1000 + i).toString(16).padStart(16, '0')}`));
   }
@@ -1893,6 +1899,17 @@ test('an indexed flake refusal on a job.json larger than 64 KiB is delivered onc
   assert.deepEqual(await scan(), []);
   assert.deepEqual(readFlakeBlockJobs(f.home), []);
   assert.equal(fs.readdirSync(landed.dir).some(name => name.endsWith('.noticed')), false);
+
+  const changed = seedAutoFlakeJob(f, { id: 'j0000000000000a27', ticket: 'test-flakes/02' });
+  fs.writeFileSync(join(changed.dir, 'qa'), 'not a directory\n');
+  settleDispatchedFlakeJob(f, changed.id, 'First report.\n');
+  assert.equal((await settleAutoLandFlakeJob(f.home, changed.id, { startLandFn })).action, 'blocked');
+  const pane = f.env.HERDR_PANE_ID;
+  const [claimed] = await taskNoticeSource(f.home, pane, f.main)(async () => true);
+  assert.match(claimed.line, new RegExp(changed.id));
+  fs.writeFileSync(join(changed.dir, 'report.md'), 'Superseding report.\n');
+  assert.equal(beginNotice(claimed), false);
+  assert.deepEqual(await scan(), []);
 });
 
 test('a quiet task notice drain neither lists nor stats job directories, and prunes noticed and vanished entries', async t => {
@@ -1900,7 +1917,7 @@ test('a quiet task notice drain neither lists nor stats job directories, and pru
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const jobsRoot = join(home, 'jobs');
   const unindexedId = 'j0000000000000a24';
-  const vanishedId = 'j0000000000000a27';
+  const vanishedId = 'j0000000000000a27', acceptedId = 'j0000000000000a2b';
   const noticedId = 'j0000000000000a28';
   const foreignId = 'j0000000000000a29';
   fs.mkdirSync(join(jobsRoot, unindexedId), { recursive: true });
@@ -1933,9 +1950,14 @@ test('a quiet task notice drain neither lists nor stats job directories, and pru
     worktree: { main_root: home, root: join(home, 'wt-2'), branch: 'wt/2', base_head: 'abc' },
     auto_land_blocked: { reason: 'other pane refusal', at: now },
   }));
-  indexFlakeBlockJob(home, vanishedId);
-  indexFlakeBlockJob(home, noticedId);
-  indexFlakeBlockJob(home, foreignId);
+  const acceptedDir = join(jobsRoot, acceptedId);
+  fs.mkdirSync(acceptedDir);
+  const accepted = { ...readJson(join(jobsRoot, noticedId, 'job.json')), job: acceptedId };
+  fs.writeFileSync(join(acceptedDir, 'job.json'), JSON.stringify(accepted));
+  const { at, sig, reason } = accepted.auto_land_blocked;
+  const legacyEpoch = createHash('sha256').update(JSON.stringify([at, sig, reason])).digest('hex').slice(0, 16);
+  fs.writeFileSync(join(acceptedDir, `auto-land-blocked-${legacyEpoch}.noticed`), '');
+  fs.writeFileSync(flakeBlockIndex(home), JSON.stringify([foreignId, noticedId, vanishedId, acceptedId]));
 
   const drain = taskNoticeSource(home, 'w1:p1', home);
   // First drain claims noticedId (keeping it indexed until a subsequent tick confirms delivery),
@@ -1994,6 +2016,53 @@ test('a quiet task notice drain neither lists nor stats job directories, and pru
     for (const mock of mocks) mock.mock.restore();
     syncBuiltinESMExports();
   }
+});
+
+test('an archived flake push releases a failed begin and never replays an indeterminate send', { timeout: 10_000 }, async t => {
+  const f = await checkout(t, ['true'], { after: [], inHerdr: false });
+  const seeded = seedAutoFlakeJob(f, { id: 'j0000000000000a2a', ticket: 'test-flakes/01' });
+  fs.writeFileSync(join(seeded.dir, 'qa'), 'not a directory\n');
+  settleDispatchedFlakeJob(f, seeded.id, 'Synthetic report.\n');
+  assert.equal((await settleAutoLandFlakeJob(f.home, seeded.id)).action, 'blocked');
+  archiveJobCold(f.home, seeded.dir, seeded.id, readJson(seeded.jobFile), { state: 'closed' }, Date.now());
+  fs.rmSync(seeded.dir, { recursive: true });
+
+  const pane = 'w4E:p1', pull = noticeReader(f.home, pane, f.main, f.env, async () => ({
+    panes: [{ pane_id: pane, agent: 'claude', cwd: f.main }], workerPanes: new Set(),
+  }));
+  const source = taskNoticeSource(f.home, pane, f.main);
+  const [claim] = await source(pull);
+  const rename = fs.renameSync;
+  const failedBegin = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === claim.marker) throw Error('cannot publish sending receipt');
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try { assert.equal(beginNotice(claim), false); }
+  finally { failedBegin.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(readDeliveryRecord(claim.marker).state, 'pending');
+
+  const { promise: pushed, resolve: done } = Promise.withResolvers();
+  const delivery = panelDelivery(f.home, pane, f.main, () => false, async text => {
+    done(text);
+    throw Error('lost reply after submit');
+  }, () => source(pull));
+  t.after(() => delivery.stop());
+  assert.equal(await pushed, claim.line);
+  await delivery.stop();
+  assert.equal(readDeliveryRecord(claim.marker).state, 'unknown');
+  const reconnect = taskNoticeSource(f.home, pane, f.main);
+  const opens = [];
+  const mock = t.mock.method(fs, 'openSync', (original => (path, ...args) => {
+    if (typeof path === 'string' && path.startsWith(join(f.home, 'jobs') + '/')) opens.push(path);
+    return original(path, ...args);
+  })(fs.openSync));
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(await reconnect(pull), []);
+    assert.deepEqual(await reconnect(pull), []);
+    assert.deepEqual(opens, []);
+  } finally { mock.mock.restore(); syncBuiltinESMExports(); }
 });
 
 test('catch-up watcher skips a timed-out Pi question and still announces another unanswered question', { timeout: 10_000 }, async t => {

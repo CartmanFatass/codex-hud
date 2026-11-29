@@ -391,7 +391,7 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
     const missing = 'repair_preset_missing' in escalated ? escalated.repair_preset_missing : undefined;
     if (typeof missing === 'string') {
       const job = 'job' in ordinary ? ordinary.job : isTaskReply(ordinary) ? tasks.get(ordinary.taskId)?.job : undefined;
-      if (job) await recordRepairPresetState(hudHome, sharedRoot(cwd), { name: missing, job });
+      if (job) await recordRepairPresetState(hudHome, sharedRoot(cwd), missing, job);
     }
     return ordinary;
   });
@@ -1211,18 +1211,16 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
     const { even, repairFallback } = reservedPlacement(existing, reserved, found, chain, routing);
     const project = found.project();
     const contextFor = (targetArgs: Args, inline: boolean) => assembleContext(targetArgs, cwd, inline, project, existing.repair_of, existing.pool_files);
-    const pinnedRepairPreset = existing.route?.preset;
+    const pinnedRepairPreset = existing.route?.preset, preset = repairFallback && readRepairPreset();
     let plan = launchPlan(found, chain, now, args, routing, onEntry, retryInput, existing.route);
     const refusal = repairFallback && repairUnavailable(plan, args.isolation === 'worktree' ? sharedRoot(cwd) : cwd);
     if (repairFallback && refusal) {
       plan = await repairFallback(refusal);
       existing.route = plan.route;
       save(existing); // Freeze the ordinary placement decision if that pool is also full.
-      const preset = readRepairPreset();
-      if (pinnedRepairPreset === preset && missingRepairPreset(chain, preset)) {
-        await recordRepairPresetState(hudHome, existing.project_root ?? sharedRoot(cwd), { name: preset, job: id });
-      }
     }
+    if (preset && pinnedRepairPreset === preset)
+      await recordRepairPresetState(hudHome, existing.project_root ?? sharedRoot(cwd), missingRepairPreset(chain, preset), id);
     if (even && !repairFallback && !plan.candidates.length) {
       const exhausted = plan.effective.places.find(place => place.state === 'exhausted');
       if (exhausted) plan = await even(existing.route, exhausted.quota_reason) ?? plan;

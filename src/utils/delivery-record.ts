@@ -113,7 +113,9 @@ function transitionOwned(file: string, states: readonly DeliveryRecord['state'][
   } catch { return false; }
 }
 
-export function claimDelivery(file: string, epoch: string | number, { leaseMs = DEFAULT_CLAIM_LEASE_MS, now = Date.now() } = {}): DeliveryRecord | null {
+export function claimDelivery(file: string, epoch: string | number, { leaseMs = DEFAULT_CLAIM_LEASE_MS, now = Date.now(), current }: {
+  leaseMs?: number; now?: number; current?: () => boolean;
+} = {}): DeliveryRecord | null {
   if (!isDeliveryClaimable(file, now, epoch)) return null;
   const start = ownStart();
   if (!start) return null;
@@ -121,7 +123,7 @@ export function claimDelivery(file: string, epoch: string | number, { leaseMs = 
   try {
     return withDeliveryLock(file, () => {
       const existing = readDeliveryRecord(file, now);
-      if (!claimable(existing, epoch)) return null;
+      if (!claimable(existing, epoch) || (current && !current())) return null;
       writeJsonPrivate(file, record, { exclusive: existing.state === 'pending', mkdir: false });
       return record;
     });
@@ -147,7 +149,7 @@ export function beginNotice({ marker, epoch, current }: DeliveryNotice): boolean
     return sending ? { v: 1, state: 'sending', epoch, at, pid: cur.pid, start: cur.start }
       : { v: 1, state: 'abandoned', epoch, at, reason: 'source_changed' };
   });
-  if (unavailable) releaseDelivery({ marker, epoch });
+  if (unavailable || !transitioned) releaseDelivery({ marker, epoch });
   return transitioned && sending;
 }
 

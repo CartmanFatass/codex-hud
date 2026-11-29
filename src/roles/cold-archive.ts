@@ -3,6 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { Job, JobStatus } from '../mcp/job-contracts.js';
+import { sealFlakeBlock } from '../mcp/flake-block-index.js';
+import { preserveLegacyRepairNotice } from '../workflows/repair-preset-notices.js';
 import { jobFiles } from '../mcp/paths.js';
 import { readJsonBounded } from '../utils/atomic-fs.js';
 import {
@@ -482,6 +484,8 @@ export function archiveJobCold(
   const month = findExistingMonth(home, id) ?? monthFromMs(ts);
   const textRes = textEntries.length ? mergeColdMember(home, month, id, 'text', textEntries, ts, options) : { written: false };
   const rawRes = rawEntries.length ? mergeColdMember(home, month, id, 'raw', rawEntries, ts, options) : { written: false };
+  preserveLegacyRepairNotice(home, id);
+  sealFlakeBlock(home, id);
   return { wroteText: textRes.written, wroteRaw: rawRes.written, month };
 }
 

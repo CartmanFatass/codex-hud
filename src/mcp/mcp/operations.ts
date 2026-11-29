@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { watchJobChanges } from '../../collectors/job-changes.js';
 import type { AnswerResult } from '../../collectors/panel-actions.js';
-import { readJobProgress, jobRowReportMeta, jobChanges, failedAttempt, type JobRow } from '../../collectors/thin-jobs.js';
+import { readJobProgress, jobRowReportMeta, jobChanges, failedAttempt, withoutFlakeHandbacks, type JobRow } from '../../collectors/thin-jobs.js';
 import { MAX_META_BYTES, parseReportMeta, type ReportMetaFields } from '../../roles/report-meta.js';
 import { currentReportCitations } from '../../roles/sonic-citations.js';
 import { readColdJobText } from '../../roles/cold-archive.js';
@@ -1235,7 +1235,7 @@ export async function withChanges(value: unknown, markExhaustion: boolean, scan:
   }
   const cwd = process.cwd(), pull = sessionReader();
   const flows = await workflowEvents(hudHome, callerPane, false, cwd, false, pull);
-  const rows = sessionRows(markExhaustion, scan);
+  const rows = withoutFlakeHandbacks(sessionRows(markExhaustion, scan));
   await Promise.all(rows.map(row => screenNotices(row, pull)));
   const changes = [...jobChanges(session.cursor, rows), ...tries.changes(cwd), ...answers.changes(new Set(rows.map(row => row.job)), cwd)];
   session.cursor = new Map(rows.map(row => [row.job, row]));

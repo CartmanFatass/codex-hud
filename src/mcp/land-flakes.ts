@@ -808,7 +808,7 @@ export async function settleAutoLandFlakeJob(
         };
         // The job receipt is authoritative. Index first so an interrupted write
         // can't leave a persisted refusal undiscoverable by a task client.
-        indexFlakeBlockJob(home, id);
+        indexFlakeBlockJob(home, updated);
         if (options?.writeJob) options.writeJob(jobFile, updated);
         else writeJsonPrivate(jobFile, updated, { mkdir: false });
       });

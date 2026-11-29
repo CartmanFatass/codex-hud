@@ -498,6 +498,10 @@ export function formatJobChange(row: JobRow): string {
   ];
   return `${head}: ${parts.join(' | ')}`;
 }
+// Main's handback is delivered by the occurrence; row diffs still report other changes.
+export const withoutFlakeHandbacks = <T extends JobRow>(rows: T[]): T[] =>
+  rows.map(row => row.auto_land_blocked ? { ...row, auto_land_blocked: undefined } : row);
+
 /**
  * Format one concise line per job whose `(state, reason, report_present, open_questions)` changed since `prev`.
  */
@@ -635,7 +639,7 @@ export async function readSessionJobRows(home: string, pane: string, cwd: string
       rows.push({ ...jobRow(job, status.status === 'ok' ? status.value : null, { questionIds: ids }), questionsOnly: true, notice_mtime: receipt.receiptAt });
     }
   }
-  return { rows, panes };
+  return { rows: withoutFlakeHandbacks(rows), panes };
 }
 /**
  * What a running job is doing, by role (owner, 2026-11-11): only an implementer builds; read-only roles review,
