@@ -86,7 +86,7 @@
       "approved_removals": [],
       "blocked_by": [
         "projection/02",
-        "notices/02"
+        "notices/04"
       ],
       "what": "Design review, projection area. Merged from `projection/oracle.md` §5 ticket 1 and cut B, and `projection/carbon.md` ticket 3 and cut 4. Standard: ARCHITECTURE §8 (preview is the action; unknown is not clear).\n\nA confirmed action must be a subset of what was offered for that subject, scope and revision. Answering a job question fences on `(jobId, qid, question stamp)` through notices/02's `resolveRequest`. Stopping a job names the reviewed incarnation (queued item or turn and launch), never the next occupant of the directory. The batch confirmation checks the actual batch id and the reviewed effects under the lock. `Accept all` acts on exactly the slice ids counted on the painted row, respecting the `/` filter and the view shown during a switch. Tab focus on a receipt without verified direct-exec evidence returns unavailable instead of trying a bare public TAB id, since shell-launched tab workers were retired by D-2026-11-26-01. Inspection stays available. `openEditorPane` targets are confined to the displayed project root and `$HUD_HOME`. No proof, a stale frame or a pre-effect refusal means zero writes or signals; uncertainty after submit means no automatic repeat. The panel reload codec preserves the active subpage and its routing.\n\nSize: about +200 / -160 source lines in at most 8 files, and 5 fencing and reload round-trip property tests. Stop rule: stop and report if this needs an edit to the supervisor runtime scripts, or more than +300 added lines.",
       "acceptance": [
@@ -106,9 +106,15 @@
           "done": false
         }
       ],
-      "comments": [],
+      "comments": [
+        {
+          "at": "2026-11-29T17:35:23.168Z",
+          "author": "main",
+          "text": "resolveRequest now comes from notices/04 (notices/02 was split)."
+        }
+      ],
       "created_at": "2026-11-29T15:32:14.331Z",
-      "updated_at": "2026-11-29T15:32:14.331Z"
+      "updated_at": "2026-11-29T17:35:23.168Z"
     }
   ]
 }

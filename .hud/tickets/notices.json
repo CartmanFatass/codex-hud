@@ -45,7 +45,7 @@
       "number": 2,
       "title": "One actionable request from publication to answer: QA codec, rights and bounded queues",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "wontfix",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -76,10 +76,15 @@
           "at": "2026-11-29T16:58:12.385Z",
           "author": "main",
           "text": "Main decision on stop j1e06eb78499a0a13 (standalone hud-notify with an unpublished QUESTION qN): no cut without the owner. That lane keeps its current tested behaviour as one named compatibility exception. When resolveRequest returns unknown and the caller is the standalone hud-notify entry (src/runtime/notify.ts), the message is still forwarded with its old reply hint. The exception lives in one place with a comment that points to owner-cuts N8; every other consumer treats unknown as not actionable. The tests at hud-watch.test.mjs:1281-1307 and thin-mcp-read-wait-send.test.mjs:442-483 stay green unchanged. The owner decides later whether that lane becomes informational only (cut N8)."
+        },
+        {
+          "at": "2026-11-29T17:35:23.097Z",
+          "author": "main",
+          "text": "Split into notices/04-06 after stop j320f8a360f02a4f5: the complete scope was estimated at 515-585 changed lines, over the 450 cap."
         }
       ],
       "created_at": "2026-11-29T15:31:23.503Z",
-      "updated_at": "2026-11-29T16:58:12.385Z"
+      "updated_at": "2026-11-29T17:35:23.097Z"
     },
     {
       "number": 3,
@@ -114,6 +119,108 @@
       "comments": [],
       "created_at": "2026-11-29T15:31:23.503Z",
       "updated_at": "2026-11-29T15:31:23.503Z"
+    },
+    {
+      "number": 4,
+      "title": "QA request codec and one answer plan for owner, lead and MCP",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "notices/01"
+      ],
+      "what": "Slice A of notices/02, which is split up after stop j320f8a360f02a4f5 (its estimate table is in that report). Standard: ARCHITECTURE §8 (one codec per stored format; one decision, one function; readback law).\n\nMove the question filename grammar, the Markdown encoder and reader and the exclusive answer writer into one QA codec. Reuse `src/worker/qa.ts`; add no new file format. The codec decodes legacy question files losslessly. Delete the inline QA regexes in `src/cli/watch.ts`, `src/collectors/work-artifacts.ts` and `src/roles/job-archive.ts`. `resolveRequest(job, id)` returns open, alreadyAnswered, gone or unknown, together with its answer plan, the question generation and its timeout evidence. Every answer path uses it and the one exclusive writer: panel and `hud act`, the queue lead, single and batch MCP `hud_respond`, and the headless continuation in `src/mcp/dispatch/orchestrator.ts`. Their second writers are deleted. Stage the headless answer reopen under the existing lock. A refusal confirmed before input can be retried with the same `(job, request_id)`; an unknown launch never admits a second turn. Answers to timed-out questions are refused. Keep the standalone `hud-notify` exception from notices/02's comment local to `src/runtime/notify.ts`, and add a comment pointing to owner cut N8.\n\nOut of scope (notices/05 and 06): rights and handoff, view projections, bounded queues, the quiet path.\n\nSize: no more than 220 changed source lines plus moves, net negative across the removed writer branches, and 5-6 table-driven tests using producer-published QA. Stop rule: stop and report if this would exceed the budget or need a public protocol change.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Publishing and then parsing any valid question (multi-paragraph, multiline default, maximum length, legacy file) reproduces the authored fields",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Owner, lead and MCP answers (single and batch) and the headless continuation go through resolveRequest and one writer; repeated answers cannot start two turns; a failed headless reopen can be retried; a timed-out question refuses answers",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "The standalone hud-notify compatibility tests pass unchanged, and no inline QA regex remains outside the codec",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T17:35:21.544Z",
+      "updated_at": "2026-11-29T17:35:21.544Z"
+    },
+    {
+      "number": 5,
+      "title": "One rights decision and one request view across notice consumers and handoff",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "notices/04"
+      ],
+      "what": "Slice B of notices/02 (stop j320f8a360f02a4f5). Standard: ARCHITECTURE §8 (one decision, one function; evidence bound to subject and turn; unknown is not clear).\n\nAdd one rights function, `rights(item, actor, evidence)`, in `src/workflows/scope.ts`. It returns inspect, offerAnswer and consume, and pull, push, watch, panel delivery and `hud_respond` all use it. `noticeReader` stops bypassing handoff proof for connection-owned jobs, including after adoption. Watch and push, and the lead's exact grant, use the same decision. A verified `/handoff` successor takes over its predecessor's notices. Panel delivery and observer paths cannot claim main's notice. Watch, task results, `hud_read`/`hud_wait`, `changes`, the archive, the QA index and standalone notify project the notices/04 request record instead of re-reading files their own way.\n\nOut of scope: bounded queues and the quiet path (notices/06), any owner cut, the permission prover.\n\nSize: no more than 180 changed source lines plus moves, and 4-5 table-driven tests. Stop rule: stop and report if this exceeds the budget; list the consumers left uncovered.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "watch, MCP task results, hud_read and the archive show the same question for one published request",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "An observer cannot consume; a verified handoff successor can; an unproven connection-owned reader after adoption cannot",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Every listed consumer gets rights from the one function; no consumer keeps its own ownership check",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T17:35:21.544Z",
+      "updated_at": "2026-11-29T17:35:21.544Z"
+    },
+    {
+      "number": 6,
+      "title": "Bounded FIFO notice delivery, send-time fencing and an O(1) quiet tick",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "notices/05"
+      ],
+      "what": "Slice C of notices/02 (stop j320f8a360f02a4f5). Standard: ARCHITECTURE §8 (producer-shaped tests and O(1) idle).\n\nGive every in-memory task, question and backlog collection a count cap and a byte cap: the resident FIFO, watch's settlement, typed and AGY backlogs, Pi async tracking, the QA index, recovered task question cursors, and the kept batch task push queue. Keep FIFO for several deferred questions to one pane; the latest-wins expectation at `tests/unit/hud-watch.test.mjs:1528` becomes a producer-published FIFO assertion. Before every send, check the item against the notices/04 request and the notices/05 rights, so an item that was answered or transferred is dropped, not sent. A thrown notify is never replayed. `tasks/cancel` on a vanished job returns a valid task response without writing a receipt that recreates the job. An identical quiet tick, on both the task and panel timer and the CLI/Pi watch rescan, does no inventory, IPC or write with 1,000+ historical jobs.\n\nOut of scope: owner cuts (the batch queue stays unless N4 is approved), the workflow engine.\n\nSize: no more than 240 changed source lines plus moves, and 4-5 tests. Stop rule: stop and report if this exceeds the budget.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Every listed collection has a count and byte cap; several deferred questions to one pane arrive in FIFO order",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "An answered or transferred item is not sent; a thrown notify is not replayed; tasks/cancel on a vanished job returns a valid response and does not recreate it",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "An identical quiet tick does no inventory, IPC or write with 1,000+ historical jobs on both quiet paths",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T17:35:21.544Z",
+      "updated_at": "2026-11-29T17:35:21.544Z"
     }
   ]
 }

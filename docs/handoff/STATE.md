@@ -14,10 +14,11 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
   - ARCHITECTURE §8 has the new Domain modelling rules (ba206afe).
   - Deep reviews are done for queue-land, notices and projection (`tmp/tasks/DESIGN-REVIEW/deep/<area>/{oracle,carbon}.md`).
     Merged refactor runs, each with a bounded escalation rule (repair only on a named violated property):
-    - notices/01-03, run qa7cd61086c106006: 01 landed. 02 stopped over the standalone `hud-notify` lane (main kept the
-      current behaviour as one named exception; owner cut N8) and was sent again standalone as j320f8a360f02a4f5; land
-      it by hand and give it one review.
-    - projection/01-03, run q07eb350093bb13ac (03 waits on notices/02);
+    - notices, run qa7cd61086c106006: 01 landed, 03 running. 02 was too large (estimate 515-585 lines, cap 450) and is
+      split into 04 (QA codec and one answer plan), 05 (rights and request views) and 06 (bounded FIFO and quiet tick).
+      When 03 settles, run `notices` again; 02 is wontfix, so the stopped jobs j1e06eb78499a0a13 and j320f8a360f02a4f5
+      are not adopted. The `hud-notify` unpublished-question lane stays as one named exception (owner cut N8).
+    - projection/01-03, run q07eb350093bb13ac (03 waits on notices/04);
     - queue-land/01-03, run qa60b15a16a0935b8 (01 waits on review-process, 02 on notices/01).
   - Dispatch deep review: dispatch it once place-identity lands. Include scouts and helper Sonics having no cap, and
     the one-off agy preflight failure (jacfa0569d7c8d1a3).
