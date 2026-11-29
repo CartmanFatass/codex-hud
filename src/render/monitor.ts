@@ -234,7 +234,7 @@ export interface MonitorOutcome {
     | { type: 'model-picked'; value: string }
     | { type: 'harness-switch'; id: string; off: boolean }
     | { type: 'council-grant' }
-    | { type: 'role-switch'; role: string; enabled: boolean }
+    | { type: 'role-switch'; role: string; enabled: boolean; revision?: string }
     | { type: 'accept-all' }
     | { type: 'request-retry'; home: string; jobId: string }
     | { type: 'copy-advisor'; root: string; session: string; skill: string; path: string }

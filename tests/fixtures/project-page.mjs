@@ -7,6 +7,7 @@ import { deflateSync } from 'node:zlib';
 import { ProjectCollector } from '../../dist/collectors/project-board.js';
 import { readThinJobs } from '../../dist/collectors/thin-jobs.js';
 import { handleMonitorInput, initialMonitorState, renderMonitor } from '../../dist/render/monitor.js';
+import { placeKey, qualifiedPiProvider, switchIds } from '../../dist/roles/resolved-place/index.js';
 import { modelInput, rememberModel } from '../../dist/render/model-input.js';
 import { setDisplayConfig } from '../../dist/render/hud-config.js';
 import { setLanguage } from '../../dist/render/i18n.js';
@@ -134,9 +135,16 @@ export function richNotes(data) {
     next: ['A short bullet', long, 'Another short bullet that still fits in two rows at forty columns', 'Last: ' + long].map((value) => ({ label: '', value, path })) };
 }
 /** Control plane material the base fixture has too little of, all synthetic: fallbacks, every mark, a project role, a long model. */
-const mockEditor = (places) => ({ places: places.map((fact) => ({ fact, raw: { harness: fact.harness,
-  ...(fact.harness === 'pi' ? { pi_role: 'implementer' } : fact.harness === 'cli' ? { agent: fact.label } : {}),
-  ...(fact.model ? { model: fact.model } : {}), ...(fact.thinking ? { thinking: fact.thinking } : {}) } })), targets: [] });
+const mockEditor = places => ({ places: places.map((fact, index) => {
+  const target = { harness: fact.harness, agent: fact.label };
+  const project = fields => {
+    const model = fields?.model === undefined ? fact.model : fields.model;
+    const provider = fact.harness === 'pi' ? qualifiedPiProvider(model) ?? null : undefined;
+    return { fact: { ...fact, model, provider }, fields: { model: model ?? undefined, thinking: fact.thinking ?? undefined },
+      intent: { index, fields }, key: placeKey(target, model), switch_ids: switchIds(target, provider), project };
+  };
+  return project();
+}), targets: [] });
 export function richControl(data) {
   const place = (harness, label, model, thinking, state, extra = {}) => ({ harness, label, model, thinking, state,
     ...(harness === 'pi' ? { provider: model?.split('/')[0] ?? null } : {}), ...extra });

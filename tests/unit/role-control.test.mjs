@@ -12,10 +12,10 @@ import { chainOverlay, projectFixture, pickerFrames, flatPickerFrames, MAVERICK,
 import { handleMonitorInput, initialMonitorState } from '../../dist/render/monitor.js';
 import { visualLength, stripAnsi } from '../../dist/render/colors.js';
 import { WorkbenchInputDecoder } from '../../dist/utils/workbench-input.js';
-import { editPlaces, editPreset, placeItem } from '../../dist/roles/role-control.js';
+import { editPlaces, editPreset, placeItem, previewDraft } from '../../dist/roles/role-control.js';
 import { build as controlSample } from '../../docs/design/control-tab/gen/frames.mjs';
 import { finishChain } from '../../dist/render/chain-input.js';
-import { modelInput } from '../../dist/render/model-input.js';
+import { modelInput, pickView } from '../../dist/render/model-input.js';
 import { setHarnessDisabled } from '../../dist/roles/harness-switches.js';
 import { markExhausted, placeKey, roleRegistry } from '../../dist/roles/roster.js';
 import { createPanelActions } from '../../dist/panel/actions.js';
@@ -156,7 +156,7 @@ test('Control switches optional roles on with Space and off with the footer in b
     assert.equal(role().optionalEnabled, false);
     assert.equal(role().editor, undefined);
     const out = await s.press(' ');
-    assert.deepEqual(out.action, { type: 'role-switch', role: 'pro', enabled: true });
+    assert.deepEqual(out.action, { type: 'role-switch', role: 'pro', enabled: true, revision: role().revision });
     actions.execute(out.action, out.state);
     assert.equal(role().places[0].state, 'active');
     assert.equal(visit.control.roleCount, 6);
@@ -164,7 +164,7 @@ test('Control switches optional roles on with Space and off with the footer in b
     const target = frame.controls.find((c) => c.kind === 'role-toggle');
     assert.ok(target, panelLayout);
     const click = handleMonitorInput(frame.state, { type: 'mouse', button: 'left', x: target.x, y: target.y }, { tree: TREE, frame, standalone: true });
-    assert.deepEqual(click.action, { type: 'role-switch', role: 'pro', enabled: false });
+    assert.deepEqual(click.action, { type: 'role-switch', role: 'pro', enabled: false, revision: role().revision });
     actions.execute(click.action, click.state);
     assert.deepEqual(role().places, []);
     assert.equal(visit.control.roleCount, 5);
@@ -481,7 +481,7 @@ test('quick model on a role saves only the model in the active preset and target
   const draft = s.session.state.overlay;
   assert.equal(draft.at, 0);
   assert.equal(draft.mode.kind, 'places');
-  assert.equal(draft.draft.run[0].raw.model, 'openai/o1');
+  assert.equal(draft.draft.run[0].intent.fields.model, 'openai/o1');
   await s.press('s');
   assert.equal(stored(s, 'imp').presets[0].run[0].model, 'openai/o1');
 
@@ -604,7 +604,7 @@ test('CLI quick picker merges catalog and discovery; Edit place keeps inline Mod
   await s.keys(ENTER, DOWN, ENTER, 'flash', ENTER);
   assert.equal(s.session.state.overlay.mode.kind, 'sheet');
   assert.equal(s.session.state.overlay.mode.input, undefined);
-  assert.equal(s.session.state.overlay.mode.place.raw.model, 'gemini-3.8-flash-high');
+  assert.equal(s.session.state.overlay.mode.place.intent.fields.model, 'gemini-3.8-flash-high');
   assert.equal(stored(s, 'imp').run[0].model, 'gemini-synthetic-mid');
   await s.keys(DOWN, ENTER, 'xhigh', ENTER, END, ENTER, 's');
   assert.equal(stored(s, 'imp').run[0].thinking, 'xhigh');
@@ -777,6 +777,121 @@ test('an empty, stale or invalid run never writes half a chain, and a failed Sav
   assert.equal(fs.readFileSync(file, 'utf8'), changed);
   assert.equal(fs.statSync(file).ino, inode);
   assert.deepEqual(fs.readdirSync(join(s.hud, 'roles')).sort(), ['bad.json', 'imp.json']);
+});
+
+test('target offers save from an empty sheet and preserve the advertised fallback state', async t => {
+  const s = await setup(t, { shippedImp: false, browserRoles: true });
+  const refresh = () => s.collector.refreshRoles(s.session.snap, NOW);
+  const role = name => s.session.snap.roles.find(r => r.role === name);
+  const result = p => [p.harness, p.model, p.thinking, p.kind, p.state, p.offBy];
+  setHarnessDisabled(s.hud, 'pi:openai', true);
+  refresh();
+  const pi = role('imp').editor.targets.find(p => p.target === 'pi');
+  assert.equal(pi.fact.state, 'off', 'the profile model’s provider switch also blocks its template');
+  await s.keys(ESC, 'Itest', ENTER, 'i', ENTER, 'pi', ENTER);
+  assert.match(s.text(), /Off targets cannot be selected/);
+  assert.equal(s.session.state.overlay.mode.place, undefined);
+  assert.equal(stored(s, 'imp').presets, undefined);
+  setHarnessDisabled(s.hud, 'pi:OPENAI', false);
+  refresh();
+  for (const name of ['imp', 'pro', 'flow']) {
+    const targets = role(name).editor.targets;
+    assert.ok(targets.length);
+    for (const [i, target] of targets.entries()) {
+      const current = role(name);
+      const { revision, switches } = current;
+      const advertised = previewDraft([target], s.session.snap.models, NOW);
+      const done = editPreset(s.hud, s.cwd, s.env, { role: name, revision, switches,
+        op: 'draft', name: `copied-${i}`, slots: [target.intent] });
+      assert.equal(done.ok, true, JSON.stringify(done));
+      refresh();
+      assert.deepEqual(role(name).places.map(result), advertised.map(result));
+      assert.deepEqual(s.assignment(name).places.map(p =>
+        [p.place.harness, p.model.value, p.thinking.value, p.place.kind, p.state, p.off_by]), advertised.map(result));
+    }
+  }
+});
+
+test('CLI and AI Studio pins, previous, catalog and clear offers save with their advertised quota keys', async t => {
+  const s = await setup(t, { browserRoles: true });
+  for (const [name, target] of [['imp', { harness: 'cli', agent: 'agy' }], ['pro', { harness: 'bro', tool: 'jev-aistudio' }]]) {
+    const path = join(s.hud, `roles/${name}.json`);
+    const current = { ...target, model: 'synthetic-current' }, pin = { ...target, model: 'synthetic-pin' };
+    const original = { role: name, instructions: 'implementer', can_continue: true, run: [current],
+      presets: [{ name: 'pin', run: [pin] }] };
+    for (const model of [pin.model, undefined]) markExhausted(s.hud, placeKey({ ...target, model }), 'quota', NOW);
+    s.put(path, original);
+    s.collector.refreshRoles(s.session.snap, NOW);
+    const role = s.session.snap.roles.find(r => r.role === name), place = role.places[0], lists = s.session.snap.models;
+    const entries = pickView({ place, lists, presets: role.presets, previous: 'synthetic-previous' },
+      { role: name, index: 0, place, text: '' }).entries;
+    for (const id of ['default', 'pin:synthetic-pin', 'pin:synthetic-previous']) assert.ok(entries.some(row => row.id === id));
+    assert.ok(entries.some(row => row.id.startsWith('model:')));
+    for (const row of entries) {
+      assert.notEqual(row.value, undefined, row.id);
+      const [advertised] = previewDraft([role.editor.places[0].project({ model: row.value || null })], lists, NOW);
+      assert.equal(advertised.until, row.until, row.id);
+      for (const sheet of [false, true]) {
+        s.put(path, original);
+        const intent = sheet ? { op: 'draft', slots: [{ index: 0, fields: { model: row.value || null } }] }
+          : { op: 'model', index: 0, model: row.value || undefined };
+        const done = editPreset(s.hud, s.cwd, s.env, { role: name, revision: role.revision, switches: role.switches, ...intent });
+        assert.equal(done.ok, true, JSON.stringify(done));
+        const [placed] = s.assignment(name).places;
+        assert.deepEqual([placed.model.value, placed.state, placed.key], [row.value || null, advertised.state,
+          placeKey({ ...target, model: row.value || undefined })]);
+      }
+    }
+  }
+});
+
+test('switch changes reject both quick and sheet commits without writing even when the pick stays eligible', async t => {
+  const s = await setup(t, { shippedImp: false });
+  const file = join(s.hud, 'roles/imp.json');
+  discover(s, ['Lab/Family/Exact:High']);
+  await s.keys('m', 'lab/family/exact:high');
+  const before = fs.readFileSync(file), inode = fs.statSync(file).ino;
+  setHarnessDisabled(s.hud, 'pi:unrelated', true);
+  const quick = await s.press(ENTER);
+  assert.equal(quick.action.op, 'model');
+  assert.deepEqual(s.session.done, { ok: false, message: 'Harness switches changed; reopen the action' });
+  s.session.state = select(s.session.state, 'project:role:imp');
+  await s.keys('Nfrom-saved', ENTER);
+  setHarnessDisabled(s.hud, 'pi:unrelated', false);
+  const sheet = await s.press('s');
+  assert.equal(sheet.action.op, 'draft');
+  assert.deepEqual(sheet.action.slots, [{ index: 0, fields: undefined }]);
+  assert.match(s.text(), /Harness switches changed; reopen the action/);
+  assert.equal(s.session.state.overlay.draft.name, 'from-saved');
+  assert.deepEqual(fs.readFileSync(file), before);
+  assert.equal(fs.statSync(file).ino, inode);
+});
+
+test('an inactive refused preset locks even a disabled optional role and invalidates a stale toggle', async t => {
+  const s = await setup(t, { healthyOpen: false });
+  const file = join(s.hud, 'roles/pro.json'), switches = join(s.hud, 'role-switches.json');
+  s.put(switches, { pro: false });
+  s.collector.refreshRoles(s.session.snap, NOW);
+  s.session.state = select(s.session.state, 'project:role:pro');
+  const stale = await s.press(' ');
+  assert.equal(stale.action.type, 'role-switch');
+  const own = { role: 'pro', run: [{ harness: 'bro', tool: 'jev-ask', provider: 'chatgpt' }],
+    presets: [{ name: 'inactive', run: [{ harness: 'pi', pi_role: 'architect', pi_args: ['--provider'] }] }] };
+  s.put(file, own);
+  const notices = [];
+  const host = { state: stale.state, shownRoot: () => s.cwd, notice: text => notices.push(text) };
+  const actions = createPanelActions(s.hud, s.cwd, { visit: () => ({ collector: s.collector, control: s.session.snap }) }, host);
+  actions.execute(stale.action, stale.state);
+  assert.match(notices.at(-1), /inactive.*Place 1 refused: --provider/);
+  assert.ok(notices.at(-1).includes(file));
+  assert.ok(!s.frame().controls.some(control => control.kind === 'role-toggle'));
+  assert.equal((await s.press(' ')).action.type, 'role-edit-refused');
+  for (const op of ['select', 'draft', 'model']) {
+    const done = editPreset(s.hud, s.cwd, s.env, { role: 'pro', op, name: null, slots: [], index: 0, model: 'Lab/next' });
+    assert.deepEqual(done.refused.map(p => [p.preset, p.path]), [['inactive', file]]);
+  }
+  assert.deepEqual(stored(s, 'pro'), own);
+  assert.deepEqual(JSON.parse(fs.readFileSync(switches)), { pro: false });
 });
 
 test('a project role file in force is shown apart and never written past', async (t) => {

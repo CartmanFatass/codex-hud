@@ -1,6 +1,7 @@
 import type { WorkbenchInput } from '../utils/workbench-input.js';
 import { placeDestination, type RoleFact } from '../roles/role-control.js';
-import { validPresetName, type PresetChange } from '../roles/roster.js';
+import { refusalAction } from './chain-input.js';
+import { validPresetName, type PresetChange } from '../roles/resolved-place/index.js';
 import type { MonitorContext, MonitorOutcome, MonitorRow, MonitorState } from './monitor.js';
 import { glyph, placeRows, presetTag, withDestination } from './control-view.js';
 import { monitorRowAt } from './monitor-input.js';
@@ -33,15 +34,16 @@ export function presetInputKey(state: MonitorState, sheet: PresetInput, input: W
     state: { ...state, overlay: { kind: 'control-preset', sheet: value } }, close: false, action,
   });
   const cancel = (): MonitorOutcome => ({ state: { ...state, overlay: undefined }, close: false });
-  const commit = (change: Exclude<PresetChange, { op: 'run' }>) =>
-    out(sheet, { ...change, type: 'preset-edit', role: sheet.role.role, revision: sheet.role.revision });
+  const commit = (change: Extract<PresetChange, { op: 'select' | 'rename' | 'delete' }>) =>
+    out(sheet, { ...change, type: 'preset-edit', role: sheet.role.role, revision: sheet.role.revision, switches: sheet.role.switches });
   const entries = sheet.mode === 'list' ? matches(sheet) : [];
   const pick = (at: number) => sheet.mode === 'list' ? out({ ...sheet, at: Math.max(0, Math.min(entries.length - 1, at)), error: undefined }) : out();
   const choose = (at = sheet.mode === 'list' ? sheet.at : 0): MonitorOutcome => {
+    if (sheet.role.refused?.length) return out(sheet, refusalAction(sheet.role));
     if (sheet.mode === 'list') return entries[at] ? commit({ op: 'select', name: entries[at].name }) : out();
     if (sheet.mode === 'delete') return commit({ op: 'delete' });
     const { text } = sheet;
-    if (!validPresetName(text)) return out({ ...sheet, error: 'bad preset name' });
+    if (!validPresetName(text) || sheet.role.role === 'council' && text === 'main') return out({ ...sheet, error: 'bad preset name' });
     if (sheet.role.presets?.some((p) => p.name === text)) return out({ ...sheet, error: 'preset name already exists' });
     if (sheet.mode === 'rename') return commit({ op: 'rename', name: text });
     return { state: { ...state, overlay: { kind: 'control-chain', role: sheet.role, at: 0, mode: { kind: 'places' },

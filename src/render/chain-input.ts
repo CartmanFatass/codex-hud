@@ -2,11 +2,10 @@
 import { isDeepStrictEqual } from 'node:util';
 import { SHIPPED_MODELS_CATALOG } from '../models/catalog.js';
 import type { WorkbenchInput } from '../utils/workbench-input.js';
-import { placeDestination, placeItem, placeModels, placeSwitch, previewDraft, replaceableTarget, targetKey,
+import { placeDestination, placeItem, placeModels, previewDraft,
   type DraftPlace, type ModelLists, type RoleFact } from '../roles/role-control.js';
 import { MODEL_ID_MAX } from '../roles/model-discovery.js';
-import { qualifiedPiProvider, type RolePlace } from '../roles/roster.js';
-import { glyph, modelButton, modelFieldRows, placeRows, presetName, presetTag, sourceLabel, withDestination } from './control-view.js';
+import { glyph, modelButton, modelFieldRows, placeRows, presetName, presetTag, refusalRows, sourceLabel, withDestination } from './control-view.js';
 import { theme, visualLength } from './colors.js';
 import { t } from './i18n.js';
 import { fit, flowLines, monitorText, pair, squeeze } from './monitor-text.js';
@@ -20,10 +19,8 @@ type ChainInput = Extract<OverlayState, { kind: 'control-chain' }>;
 type QuickModelInput = Extract<OverlayState, { kind: 'control-quick-model' }>;
 const choiceOf = (sheet: Sheet | undefined) => sheet?.input?.kind === 'choice' ? sheet.input : undefined;
 const fields = (sheet: Sheet): Field[] => {
-  const p = sheet.place?.raw;
-  if (!p) return ['target', 'model', 'thinking', 'done'];
-  if (p.tool === 'jev-flow') return ['target', 'kind', 'done'];
-  if (p.tool === 'jev-ask') return ['target', 'effort', 'done'];
+  if (sheet.place?.tool === 'jev-flow') return ['target', 'kind', 'done'];
+  if (sheet.place?.tool === 'jev-ask') return ['target', 'effort', 'done'];
   return ['target', 'model', 'thinking', 'done'];
 };
 const fieldLabel: Record<Field, string> = { target: 'target', model: 'model', kind: 'Flow kind', thinking: 'thinking', effort: 'Effort', done: 'done' };
@@ -56,39 +53,26 @@ export function finishChain(state: MonitorState): MonitorState {
 }
 
 function fill(place: DraftPlace, field: 'model' | 'kind' | 'thinking' | 'effort', value?: string): DraftPlace {
-  if (place.raw[field] === value) return place;
-  const raw = { ...place.raw }, fact = { ...place.fact };
-  if (value === undefined) delete raw[field];
-  else Object.assign(raw, { [field]: value });
-  if (field === 'kind') fact.kind = raw.kind ?? 'image';
-  if (field === 'thinking') {
-    fact.thinking = raw.thinking ?? place.defaultThinking ?? null;
-    fact.inheritedThinking = value === undefined && !!fact.thinking;
-  }
-  if (field === 'effort') fact.thinking = raw.effort ?? null;
-  if (field === 'model') {
-    fact.model = raw.model ?? place.defaultModel ?? null;
-    if (fact.piModel) {
-      fact.provider = value === undefined ? place.defaultProvider : qualifiedPiProvider(value) ?? null;
-      fact.piModel = { ...fact.piModel, current: value ?? fact.piModel.defaultId, isDefault: value === undefined };
-    }
-  }
-  return { ...place, raw, fact };
+  return place.fields?.[field] === value ? place : place.project({ ...place.intent.fields, [field]: value ?? null });
 }
 
-type Option = { label: string; value?: string; target?: DraftPlace; off?: boolean; missing?: boolean };
+type Option = { label: string; value?: string; target?: DraftPlace; off?: boolean; missing?: boolean; until?: number; advanced?: boolean };
 function choices(role: RoleFact, sheet: Sheet, lists: ModelLists): Option[] {
-  const p = sheet.place?.raw, catalog = lists.editor;
-  if (sheet.field === 'target') return (role.editor?.targets ?? []).map((target) => ({
-    label: target.fact.label, target, off: catalog?.off.includes(placeSwitch(target.raw)), missing: !!target.fact.missing,
-  }));
-  if (!p || !sheet.place) return [];
+  const p = sheet.place, catalog = lists.editor;
+  if (sheet.field === 'target') return (role.editor?.targets ?? []).map(template => {
+    const target = p?.target === template.target ? p : template;
+    return { label: target.fact.label, target, off: target !== p && target.switch_ids.some(id => catalog?.off.includes(id)),
+      missing: !!target.fact.missing, until: catalog?.quota[target.key], advanced: !!p && target !== p && !p.replaceable };
+  });
+  if (!p) return [];
   const { field } = sheet;
-  const values = field === 'kind' ? catalog?.flowKinds : field === 'model' || field === 'effort' ? placeModels(sheet.place.fact, lists)
-    : p.harness === 'pi' ? catalog?.piThinking : p.harness === 'cli' ? catalog?.cliThinking
+  const values = field === 'kind' ? catalog?.flowKinds : field === 'model' || field === 'effort' ? placeModels(p.fact, lists)
+    : p.fact.harness === 'pi' ? catalog?.piThinking : p.fact.harness === 'cli' ? catalog?.cliThinking
     : (catalog?.broThinking ?? SHIPPED_MODELS_CATALOG.harnesses.bro.thinking);
-  const current = field === 'done' ? undefined : p[field];
-  return [{ label: t('clear') }, ...[...new Set([...(values ?? []), ...(current ? [current] : [])])].map((value) => ({ label: value, value }))];
+  const current = field === 'done' ? undefined : p.fields?.[field];
+  const choice = (label: string, value?: string) => ({ label, value, off: field === 'model' && value !== current &&
+    p.switch_ids.some(id => catalog?.off.includes(id)) });
+  return [choice(t('clear')), ...[...new Set([...(values ?? []), ...(current ? [current] : [])])].map(value => choice(value, value))];
 }
 function matching(role: RoleFact, sheet: Sheet, lists: ModelLists) {
   const needle = choiceOf(sheet)?.text.trim().toLowerCase() ?? '';
@@ -131,14 +115,14 @@ export function quickModelKey(state: MonitorState, overlay: QuickModelInput | Ch
     run[index] = fill(run[index]!, 'model', model);
     return out({ ...closed, draft: { ...closed.draft, run }, error: undefined });
   }
-  return out(closed, { type: 'preset-edit', op: 'model', role: role.role, revision: role.revision, index, model });
+  return out(closed, { type: 'preset-edit', op: 'model', role: role.role, revision: role.revision, switches: role.switches, index, model });
 }
 
 function optionRows(list: Option[], at: number, size: number, width: number): MonitorRow[] {
   const start = Math.max(0, Math.min(list.length - size, at - Math.floor(size / 2)));
   return list.slice(start, start + size).map((opt, i) => ({ item: optItem(start + i), text: pair(
-    `${start + i === at ? mark('›', '>') : ' '}     ` + (opt.off ? glyph('off') : opt.missing ? glyph('missing') : glyph('standby')) + ` ${textOf(opt.label)}`,
-    muted(opt.off ? t('Off') : opt.missing ? t('not installed') : ''), width) }));
+    `${start + i === at ? mark('›', '>') : ' '}     ` + glyph(opt.off ? 'off' : opt.until ? 'exhausted' : opt.missing ? 'missing' : 'standby') + ` ${textOf(opt.label)}`,
+    muted(opt.off ? t('Off') : opt.advanced ? t('o file') : opt.until ? t('exhausted') : opt.missing ? t('not installed') : ''), width) }));
 }
 
 export function chainInputKey(state: MonitorState, chain: ChainInput, input: WorkbenchInput, ctx: MonitorContext,
@@ -181,23 +165,23 @@ export function chainInputKey(state: MonitorState, chain: ChainInput, input: Wor
     const fieldState = { ...form, field, error: undefined };
     if (field === 'done') {
       if (!form.place) return out({ mode: { ...form, error: 'Choose a target first' } });
-      const existing = run[form.index]?.raw;
-      if (isDeepStrictEqual(existing, form.place.raw)) return out({ mode: { kind: 'places' } });
-      if ((!existing || targetKey(existing) !== targetKey(form.place.raw) || existing.model !== form.place.raw.model) &&
-        previewDraft([form.place], models, ctx.nowMs ?? ctx.frame?.controlNow ?? 0)[0]?.state === 'off')
+      const existing = run[form.index];
+      if (isDeepStrictEqual(existing?.intent, form.place.intent)) return out({ mode: { kind: 'places' } });
+      if ((!existing || existing.target !== form.place.target || existing.fields?.model !== form.place.fields?.model) &&
+        previewDraft([form.place], models, clock(ctx))[0]?.state === 'off')
         return out({ mode: { ...form, error: OFF } });
       const updated = [...run];
       updated[form.index] = form.place;
       return out({ draft: { ...draft, run: updated }, mode: { kind: 'places' }, at: form.index, error: undefined });
     }
     if (!form.place && field !== 'target') return out({ mode: { ...form, error: 'Choose a target first' } });
-    if (field === 'model' && form.place?.raw.harness === 'pi') {
+    if (field === 'model' && form.place?.fact.harness === 'pi') {
       const place = previewDraft([form.place], models, clock(ctx))[0]!;
       return out({ mode: { ...fieldState, input: { kind: 'pi-model-picker', picker: { text: '', place } } } });
     }
     const options = matching(role, fieldState, models);
-    const at = Math.max(0, field === 'target' ? options.findIndex((o) => form.place ? targetKey(o.target!.raw) === targetKey(form.place.raw) : !o.off)
-      : options.findIndex((o) => o.value === form.place?.raw[field]));
+    const at = Math.max(0, field === 'target' ? options.findIndex((o) => form.place ? o.target?.target === form.place.target : !o.off)
+      : options.findIndex((o) => o.value === form.place?.fields?.[field]));
     return out({ mode: { ...fieldState, input: { kind: 'choice', text: '', at } } });
   };
   if (key === 'help' && !choice)
@@ -229,12 +213,9 @@ export function chainInputKey(state: MonitorState, chain: ChainInput, input: Wor
       const value = list[selection.at];
       if (!value) return update('No matching choices');
       if (value.off) return update(OFF);
-      let place = sheet.place;
-      if (value.target) {
-        if (place && targetKey(place.raw) !== targetKey(value.target.raw) && !replaceableTarget(place.raw))
-          return out({ mode: { ...sheet, input: undefined, error: ADVANCED } });
-        if (!place || targetKey(place.raw) !== targetKey(value.target.raw)) place = value.target;
-      } else if (place && sheet.field !== 'target' && sheet.field !== 'done') place = fill(place, sheet.field, value.value);
+      if (value.advanced) return out({ mode: { ...sheet, input: undefined, error: ADVANCED } });
+      const place = value.target ?? (sheet.place && sheet.field !== 'target' && sheet.field !== 'done'
+        ? fill(sheet.place, sheet.field, value.value) : sheet.place);
       return out({ mode: { ...sheet, place, input: undefined, error: undefined } });
     }
     const all = fields(sheet), selected = all.find((field) => fieldItem(field) === item);
@@ -246,7 +227,7 @@ export function chainInputKey(state: MonitorState, chain: ChainInput, input: Wor
   if (key === 'reset') return out({}, { type: 'refresh-models' });
   if ((!draft || role.refused?.length) && (key === 'open-session' || hit?.kind === 'control-open-file')) return out({}, file(chain));
   if (!draft && key === 'place-clear' && role.places[chain.at]?.until !== undefined)
-    return out({}, { type: 'role-edit', role: role.role, index: chain.at, op: 'clear', revision: role.revision });
+    return out({}, { type: 'role-edit', role: role.role, index: chain.at, op: 'clear', revision: role.revision, switches: role.switches });
   const n = draft || role.editor ? run.length : role.places.length;
   const index = /^project:role:[^:]+:(\d+)$/.exec(hit?.item ?? item ?? '')?.[1];
   const at = index === undefined ? chain.at : Number(index);
@@ -262,8 +243,8 @@ export function chainInputKey(state: MonitorState, chain: ChainInput, input: Wor
     return out({ at, mode: { kind: 'sheet', index: at, place: run[at], field: 'target' } });
   if (draft && (key === 'settings-save' || hit?.kind === 'chain-save')) {
     if (!run.length) return out({ error: EMPTY });
-    const change = draft.name === undefined ? { op: 'run' as const } : { op: 'create' as const, name: draft.name };
-    return out({}, { type: 'preset-edit', ...change, role: role.role, revision: role.revision, run: run.map((p) => p.raw) });
+    return out({}, { type: 'preset-edit', op: 'draft', name: draft.name, role: role.role, revision: role.revision,
+      switches: role.switches, slots: run.map(p => p.intent) });
   }
   if (run[at] && (key === 'place-remove' || hit?.kind === 'chain-remove')) {
     const updated = run.filter((_, i) => i !== at);
@@ -297,13 +278,13 @@ export function chainSheet(chain: ChainInput, models: ModelLists, width: number,
     const caption = section(t(sheet.index < (draft?.run.length ?? role.places.length) ? 'Edit place' : 'Add place'), width, t('#{n}', { n: sheet.index + 1 }));
     const messages = error(sheet.error);
     const row = (field: Field): MonitorRow => {
-      const { place } = sheet, p = place?.raw, fact = place?.fact;
+      const { place } = sheet, fact = place?.fact;
       const val = field === 'target' ? fact?.label : field === 'done' ? '' : field === 'thinking' ? fact?.thinking ?? ''
-        : field === 'kind' ? fact?.kind ?? '' : p?.[field] ?? (p ? '' : undefined);
+        : field === 'kind' ? fact?.kind ?? '' : place?.fields?.[field] ?? (place ? '' : undefined);
       const lead = !choice && field === sheet.field ? `${mark('›', '>')} ` : '  ';
       const label = lead + fit(t(fieldLabel[field]), 10) + ' ', x = visualLength(label);
       const query = choice && field === sheet.field ? `/ ${textOf(choice.text)}${mark('▌', '_')}` : undefined;
-      const right = query !== undefined ? String(list.length) : field === 'done' && !p && !choice ? t('after target and model') : '';
+      const right = query !== undefined ? String(list.length) : field === 'done' && !place && !choice ? t('after target and model') : '';
       const item = fieldItem(field);
       if (query === undefined && field === 'model' && fact) {
         const button = modelButton(fact, width - x);
@@ -343,7 +324,7 @@ export function chainSheet(chain: ChainInput, models: ModelLists, width: number,
       ...(note ? [{ ...extra, text: fit('      ' + muted(note), width) }] : [])];
   });
   const messages = chain.error && chain.error !== EMPTY ? error(chain.error) : [];
-  const top = [...messages, ...header, ...(header.length ? [boardRow('')] : []), section(t('Chain'), width, String(places.length))];
+  const top = [...messages, ...refusalRows(role.refused, width), ...header, ...(header.length ? [boardRow('')] : []), section(t('Chain'), width, String(places.length))];
   const size = Math.max(1, room - top.length - source.length), at = rows.findIndex((row) => row.item === cursor);
   let end = at;
   while (rows[end + 1] && rows[end + 1]!.item === cursor) end++;

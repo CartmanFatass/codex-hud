@@ -1,7 +1,7 @@
 /** Pure picker input: Enter returns the chosen model to its caller. */
 import type { ProjectSnapshot } from '../collectors/project-board.js';
 import { MODEL_ID_MAX } from '../roles/model-discovery.js';
-import { piModelKey, piProviderKey, qualifiedPiProvider, splitPiModel } from '../roles/resolved-place/index.js';
+import { piModelKey, piProviderKey, placeKey, qualifiedPiProvider, splitPiModel, type RolePlace } from '../roles/resolved-place/index.js';
 import { placeItem, placeModels, type ModelLists, type PlaceFact, type RoleFact } from '../roles/role-control.js';
 import type { WorkbenchInput } from '../utils/workbench-input.js';
 import type { MonitorContext, MonitorOutcome, MonitorRow, MonitorState } from './monitor.js';
@@ -61,7 +61,7 @@ export function rememberModel(state: MonitorState, before: MonitorState, savedRo
 
 export function pickOf(data: ProjectSnapshot | undefined, input: ModelInput, previous?: ControlTabState['modelPrevious']): ModelPick | undefined {
   const role = data?.roles.find((r) => r.role === input.role), place = input.place;
-  if (!data || !role || !place || role.source === 'project' || (place.harness === 'bro' && place.label !== 'aistudio')) return;
+  if (!data || !role || !place || role.refused?.length || role.optionalEnabled === false || role.source === 'project' || (place.harness === 'bro' && place.label !== 'aistudio')) return;
   const common = { place, lists: data.models, presets: role.presets, preset: role.preset, previous: previous?.[previousKey(role, input.index)] };
   if (place.harness !== 'pi') return common;
   const inUse = new Map<string, number>();
@@ -112,16 +112,16 @@ export function pickView(pick: ModelPick, input: ModelInput) {
   const currentKey = currentId === null ? null : key(currentId);
   const providerOff = (provider?: string) => !!provider && (pick.off?.includes(piProviderKey(provider)) ?? false);
   const flatOff = flat && (lists.editor?.off.includes(place.harness === 'cli' ? `cli:${place.label}` : 'bro:jev-aistudio') ?? place.state === 'off');
-  const reference = (model: string, p: PlaceFact): PickEntry => {
-    if (flat) return { id: `pin:${model}`, label: model, model, until: p.until,
-      fact: flatOff ? 'off' : undefined, value: flatOff ? undefined : model };
-    const provider = qualifiedPiProvider(model);
-    const fact = p.state === 'off' || lists.piStatus?.runnerOff || providerOff(provider) ? 'off'
-      : !provider ? 'unknown' : undefined;
-    return { id: `pin:${key(model)}`, label: model, model, fact, until: p.until ?? lists.piExhausted?.[key(model)],
-      value: fact ? undefined : model };
+  const mark = (model: string | null) => flat ? lists.editor?.quota[placeKey({ harness: place.harness,
+    agent: place.label as RolePlace['agent'], tool: 'jev-aistudio' }, model)] : lists.piExhausted?.[key(model!)];
+  const reference = (model: string): PickEntry => {
+    const provider = flat ? undefined : qualifiedPiProvider(model);
+    const fact = flatOff || !flat && (lists.piStatus?.runnerOff || providerOff(provider)) ? 'off'
+      : !flat && !provider ? 'unknown' : undefined;
+    return { id: `pin:${key(model)}`, label: model, model, fact, until: mark(model), value: fact ? undefined : model };
   };
-  const current = currentId ? { ...reference(currentId, place), current: true } : undefined;
+  const current = currentId ? { ...reference(currentId), until: place.until,
+    ...(place.state === 'off' ? { fact: 'off' as const, value: undefined } : {}), current: true } : undefined;
   const defaultId = place.piModel?.defaultId ?? undefined;
   const provider = qualifiedPiProvider(defaultId);
   const canUnset = flat ? !flatOff : !place.piModel?.defaultOff && !lists.piStatus?.runnerOff && !providerOff(provider);
@@ -130,14 +130,14 @@ export function pickView(pick: ModelPick, input: ModelInput) {
   }) : t('clear');
   const unset: PickEntry = { id: 'default', label: unsetLabel, model: defaultId, value: flatOff ? undefined : '', current: isDefault,
     fact: flatOff ? 'off' : defaultId && !qualifiedPiProvider(defaultId) ? 'unknown' : undefined,
-    until: flat && isDefault ? place.until : place.piModel?.defaultUntil };
+    until: flat ? mark(null) ?? (isDefault ? place.until : undefined) : place.piModel?.defaultUntil };
   const pins = new Map<string, PickEntry>();
   if (!needle && current) pins.set(key(current.model!), isDefault && canUnset ? unset : current);
   if (!needle) for (const preset of presets ?? []) for (const p of preset.places ?? []) {
     if (preset.name === pick.preset || p.harness !== place.harness || p.label !== place.label) continue;
     const id = p.piModel?.current ?? p.model;
     if (!id) continue;
-    const pin = pins.get(key(id)) ?? reference(id, p);
+    const pin = pins.get(key(id)) ?? reference(id);
     if (pin.fact === 'off' && !pin.current) continue;
     if (preset.name !== 'default') {
       pin.tags ??= [];
@@ -147,7 +147,7 @@ export function pickView(pick: ModelPick, input: ModelInput) {
   }
   const top = [...pins.values()];
   if (!needle && previous && (key(previous) !== currentKey || isDefault)) {
-    const pinned = pins.get(key(previous)), pin = pinned?.value ? pinned : reference(previous, { ...place, state: 'standby', until: undefined });
+    const pinned = pins.get(key(previous)), pin = pinned?.value ? pinned : reference(previous);
     if (!pin.fact) {
       if (pin === pinned) pin.was = true;
       else top.push({ ...pin, was: true });
@@ -169,7 +169,7 @@ export function pickView(pick: ModelPick, input: ModelInput) {
     if (!flat && (!provider || providerOff(provider) || lists.piStatus?.runnerOff)) continue;
     const entry: PickEntry = { id: `model:${value}`, label: value, model: value, value: flatOff ? undefined : value,
       current: id === currentKey && (!!needle || !isDefault),
-      fact: flatOff ? 'off' : undefined, until: flat ? id === currentKey ? place.until : undefined : lists.piExhausted?.[id] };
+      fact: flatOff ? 'off' : undefined, until: mark(value) ?? (flat && id === currentKey ? place.until : undefined) };
     if (needle || flat) {
       const rank = matchRank(value.toLowerCase(), parts);
       if (rank >= 0) matches.push({ entry, rank, used: !!provider && isUsed(provider), current: providerKey(provider) === currentProvider });

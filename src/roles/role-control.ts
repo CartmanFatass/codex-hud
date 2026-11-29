@@ -10,7 +10,6 @@ import { fileURLToPath } from 'node:url';
 import { SHIPPED_MODELS_CATALOG } from '../models/catalog.js';
 import { cliAgents } from './cli-kinds.js';
 import { isModelToken, modelSourceStatus, type ModelListCache } from './model-discovery.js';
-import { placeKey } from './exhausted.js';
 import { implicitPiProfile } from './pi-defaults.js';
 import { missingRepairPreset } from './repair-preset.js';
 import {
@@ -21,11 +20,14 @@ import {
   evaluatePlaces,
   qualifiedPiProvider,
   piProviderSwitch,
-  switchIds,
+  switchRevision,
+  targetKey,
   placeReason,
   readRoster,
   RefusedRoleEdit,
   type RefusedPlace,
+  type ChainIntent,
+  type SlotIntent,
   type PresetChange,
   type HarnessDefault,
   type PlaceCatalog,
@@ -33,8 +35,6 @@ import {
   type Role,
   type RolePlace,
 } from './resolved-place/index.js';
-export { placeSwitch } from './resolved-place/index.js';
-
 type Registry = ReturnType<typeof readRoster>['registry'];
 const BUNDLED = fileURLToPath(new URL('../../packages/hud-mcp/', import.meta.url));
 
@@ -83,14 +83,19 @@ export interface RoleFact {
   missingPreset?: string;
   missingRepairPreset?: string;
   revision?: string;
+  switches?: string;
   editor?: { places: DraftPlace[]; targets: DraftPlace[] };
 }
 export interface DraftPlace {
-  raw: RolePlace;
   fact: PlaceFact;
-  defaultModel?: string | null;
-  defaultProvider?: string | null;
-  defaultThinking?: string | null;
+  intent: SlotIntent;
+  fields: SlotIntent['fields'];
+  tool?: RolePlace['tool'];
+  replaceable: boolean;
+  target: string;
+  switch_ids: string[];
+  key: string;
+  project: (fields: SlotIntent['fields']) => DraftPlace;
 }
 export interface HarnessFact {
   name: string;
@@ -178,14 +183,14 @@ export function controlFacts(
       ...(role.optionalEnabled === undefined ? {} : { optionalEnabled: role.optionalEnabled }),
     } satisfies Omit<RoleFact, 'places'>;
     if (role.optionalEnabled === false) {
-      roles.push({ ...identity, places: [] });
+      roles.push({ ...identity, places: [], revision: registry.revision(role) });
       continue;
     }
     const assigned = registry.assignment(role, now, undefined, context);
-    const toFact = (entry: (typeof assigned.places)[number], collect = true): PlaceFact => {
+    const toFact = (entry: Pick<(typeof assigned.places)[number], 'place' | 'model' | 'thinking' | 'provider' | 'state' | 'until' | 'missing' | 'off_by'>,
+      collect = true, clear = registry.placeView(role, entry.place, context).clearModel): PlaceFact => {
       const { place, model, thinking, provider, state, until, missing, off_by } = entry;
       if (collect && provider) referenced.add(piProviderSwitch(provider));
-      const clear = registry.placeView(role, place, context).clearModel;
       const piModel: PlaceFact['piModel'] = clear && {
         current: place.model === undefined ? clear.display : model.value,
         isDefault: place.model === undefined, defaultId: clear.display,
@@ -215,21 +220,19 @@ export function controlFacts(
         next, switchedNext: destination(switched) });
       uses.set(id, list);
     }
-    const editorPlace = (raw: RolePlace, fact: PlaceFact, configured: RolePlace): DraftPlace => {
-      const clear = registry.placeView(role, configured, context).clearModel;
-      return clear ? { raw, fact, defaultModel: clear.model.value, defaultThinking: clear.thinking.value, defaultProvider: clear.provider } : { raw, fact };
+    const editorPlace = (slot: ReturnType<Registry['draftPlace']>, base?: PlaceFact) => {
+      const project = (fields?: SlotIntent['fields']): DraftPlace => {
+        const { resolved, ...view } = slot(fields);
+        const { key, switch_ids, mark, clearModel } = resolved;
+        const fact = !fields && base ? base : toFact(evaluatePlaces([{ ...resolved, provider: resolved.provider, missing: resolved.missing, until: mark?.until }], disabled)[0]!, false, clearModel);
+        return { ...view, fact, key, switch_ids, project };
+      };
+      return project();
     };
-    const editable = !pinned && !refused.length;
-    const targets = new Map<string, DraftPlace>();
-    if (editable) for (const raw of harnessOptions(role, table, catalog, BUNDLED)) {
-      const key = targetKey(raw);
-      if (targets.has(key) || placeReason(raw, role.instructions, false).reason) continue;
-      const preview = registry.assignment(role, now, undefined, context, { run: [raw] }).places[0]!;
-      targets.set(key, editorPlace(raw, toFact(preview, false), preview.place));
-    }
-    const editor = !editable ? undefined : {
-      places: registry.editableRun(role).map((raw, i) => editorPlace(raw, places[i]!, assigned.places[i]!.place)),
-      targets: [...targets.values()],
+    const editor = pinned || refused.length ? undefined : {
+      places: registry.draftRun(role, context).map((slot, i) => editorPlace(slot, places[i])),
+      targets: harnessOptions(role, table, catalog, BUNDLED).map(record =>
+        editorPlace(registry.draftPlace(role, context, record, { target: targetKey(record) }))),
     };
     roles.push({
       ...identity,
@@ -237,9 +240,10 @@ export function controlFacts(
       places,
       preset: assigned.preset,
       missingPreset: assigned.preset_missing,
-      missingRepairPreset: missingRepairPreset(role, repairPreset),
+      missingRepairPreset: refused.length ? undefined : missingRepairPreset(role, repairPreset),
       chainPath: assigned.chain_source_file,
       revision: registry.revision(role),
+      switches: switchRevision(disabled),
       presets: (role.presets ?? []).map(({ name, run }) => {
         const reviewed = run === role.run ? assigned : registry.assignment(role, now, undefined, context, { preset: name });
         return { name, next: destination(reviewed.places.find((p) => p.state === 'active')),
@@ -302,14 +306,14 @@ export function placeModels(place: PlaceFact, lists: ModelLists): string[] | und
 export const placeItem = (role: string, index: number) => `project:role:${role}:${index}`;
 
 export type PlaceOp = 'preset' | 'clear';
-export interface PlaceEdit {
+type EditEvidence = { revision?: string; switches?: string };
+export interface PlaceEdit extends EditEvidence {
   role: string;
   /** The place under the cursor: 0 is the primary, the rest are fallbacks in order. */
   index: number;
   op: PlaceOp;
   /** Which way presets cycle; forward when absent. */
   step?: 1 | -1;
-  revision?: string;
 }
 /** `message` is a panel word (through `t()`); `reason` is the system's own text. `index` is where the cursor goes. */
 export interface EditOutcome {
@@ -323,9 +327,12 @@ export interface EditOutcome {
 export const ROLE_READ_ONLY = 'Role is read-only until its file is fixed';
 const editFailure = (error: unknown): EditOutcome => error instanceof RefusedRoleEdit
   ? { ok: false, message: ROLE_READ_ONLY, reason: error.message, refused: error.refused }
-  : { ok: false, message: 'could not save the change', reason: error instanceof Error ? error.message : String(error) };
-export type PresetEdit = { role: string; revision?: string } & PresetChange;
-export function editPreset(hudHome: string, cwd: string, env: NodeJS.ProcessEnv, edit: PresetEdit, bundled = BUNDLED): EditOutcome {
+  : error instanceof Error && error.message === 'Harness switches changed; reopen the action'
+    ? { ok: false, message: error.message }
+    : { ok: false, message: 'could not save the change', reason: error instanceof Error ? error.message : String(error) };
+export type PresetEdit = { role: string } & EditEvidence & (Exclude<PresetChange, { op: 'run' | 'create' }> | ChainIntent);
+export function editPreset(hudHome: string, cwd: string, env: NodeJS.ProcessEnv,
+  edit: PresetEdit | ({ role: string } & EditEvidence & PresetChange), bundled = BUNDLED): EditOutcome {
   try {
     const now = Date.now(), { registry, configured } = readRoster(hudHome, cwd, now, { env, bundled });
     const role = configured.get(edit.role);
@@ -333,24 +340,20 @@ export function editPreset(hudHome: string, cwd: string, env: NodeJS.ProcessEnv,
     registry.assertEditable(role);
     if (role.optionalEnabled === false) return { ok: false, message: 'role not found' };
     if (projectPinned(registry, role)) return { ok: false, message: 'the project file is in force: o opens it' };
-    if (edit.revision !== undefined && edit.revision !== registry.revision(role))
+    if ((edit.op === 'draft' || edit.revision !== undefined) && edit.revision !== registry.revision(role))
       return { ok: false, message: 'Role changed on disk; reopen the action' };
     if (edit.op === 'create' || edit.op === 'rename') {
       if (!validPresetName(edit.name)) return { ok: false, message: 'bad preset name' };
       if (role.presets?.some((p) => p.name === edit.name)) return { ok: false, message: 'preset name already exists' };
     }
-    registry.saveRoleEdit(role, edit.revision ?? registry.revision(role), edit, now);
+    registry.saveRoleEdit(role, edit.revision ?? registry.revision(role), edit, now, edit.switches,
+      (context, catalog) => harnessOptions(role, context.table, catalog, bundled));
     return { ok: true, preset: edit.op === 'run' || edit.op === 'model' ? undefined : edit.op === 'delete' ? null : edit.name };
   } catch (error) {
     return editFailure(error);
   }
 }
 
-export const targetKey = (p: RolePlace) =>
-  p.harness === 'cli' ? `cli:${p.agent}` : p.harness === 'bro' ? `bro:${p.tool}:${p.provider ?? ''}` : 'pi';
-/** What a harness switch can rebuild without losing anything the owner typed. */
-const PLAIN = new Set(['harness', 'pi_role', 'agent', 'tool', 'provider', 'model', 'thinking', 'effort', 'kind', 'split']);
-export const replaceableTarget = (p: RolePlace) => Object.keys(p).every((k) => PLAIN.has(k)) && p.split !== true;
 const instructionsFile = (role: Role, bundled: string) => {
   const name = role.instructions ?? role.role;
   return /^[A-Za-z0-9._-]+$/.test(name) ? join(bundled, 'instructions', `${name}.md`) : null;
@@ -363,6 +366,9 @@ function fromTable(entry: HarnessDefault | undefined, place: RolePlace): RolePla
 /** The places a role can run on, in the harness table's order for a usable chain. */
 const browserOnly = (run: RolePlace[]) => run.length > 0 && run.every((p) => p.harness === 'bro');
 function harnessOptions(role: Role, table: Record<string, HarnessDefault>, catalog: PlaceCatalog, bundled: string): RolePlace[] {
+  return targetOptions(role, table, catalog, bundled).filter(place => !placeReason(place, role.instructions, false).reason);
+}
+function targetOptions(role: Role, table: Record<string, HarnessDefault>, catalog: PlaceCatalog, bundled: string): RolePlace[] {
   if (browserOnly(role.run)) {
     const flow = role.run.every((p) => p.tool === 'jev-flow');
     return flow ? [fromTable(table.flow, { harness: 'bro', tool: 'jev-flow' })] : [
@@ -375,30 +381,18 @@ function harnessOptions(role: Role, table: Record<string, HarnessDefault>, catal
     role.presets?.flatMap((p) => p.run).find((p) => p.harness === 'pi')?.pi_role;
   if (piRole) options.push({ harness: 'pi', pi_role: implicitPiProfile(piRole), split: false });
   const file = instructionsFile(role, bundled);
-  if (file && fs.existsSync(file))
+  if (role.role !== 'sonic' && file && fs.existsSync(file))
     for (const agent of catalog.cli.agents) options.push(fromTable(table[agent], { harness: 'cli', agent }));
   return options;
 }
 /** The same routing order as a saved chain, using the Control snapshot rather than doing I/O during paint. */
 export function previewDraft(run: DraftPlace[], lists: ModelLists, now: number): PlaceFact[] {
   const { quota = {}, off = [] } = lists.editor ?? {};
-  return evaluatePlaces(run.map(({ raw, fact, defaultModel, defaultProvider, defaultThinking }) => {
-    let place = raw;
-    let provider;
-    if (raw.harness === 'pi') {
-      const model = raw.model;
-      const thinking = raw.thinking;
-      provider = model === undefined ? defaultProvider : qualifiedPiProvider(model);
-      place = { ...raw, model };
-      fact = { ...fact, model: model ?? defaultModel ?? fact.model, provider: provider ?? null,
-        thinking: thinking ?? defaultThinking ?? fact.thinking, inheritedThinking: thinking === undefined && fact.inheritedThinking,
-        ...(fact.piModel && { piModel: { ...fact.piModel, current: model ?? fact.piModel.defaultId, isDefault: model === undefined } }) };
-    }
-    const mark = quota[placeKey(place, defaultModel)];
-    return { place, fact, missing: fact.missing,
-      switch_ids: switchIds(place, provider),
+  return evaluatePlaces(run.map(({ key, fact, switch_ids }) => {
+    const mark = quota[key];
+    return { place: fact, missing: fact.missing, switch_ids,
       until: mark !== undefined && mark > now ? new Date(mark).toISOString() : undefined };
-  }), new Set(off)).map(({ fact, state, off_by, until }) => ({ ...fact, state, offBy: off_by, until: until ? Date.parse(until) : undefined }));
+  }), new Set(off)).map(({ place, state, off_by, until }) => ({ ...place, state, offBy: off_by, until: until ? Date.parse(until) : undefined }));
 }
 export function editPlaces(
   hudHome: string,
@@ -410,13 +404,14 @@ export function editPlaces(
 ): EditOutcome {
   const refuse = (message: string): EditOutcome => ({ ok: false, message });
   try {
-    const { registry, configured } = readRoster(hudHome, cwd, now, { env, bundled });
+    const { registry, configured, context } = readRoster(hudHome, cwd, now, { env, bundled });
     const role = configured.get(edit.role);
     if (!role) return refuse('role not found');
     registry.assertEditable(role);
     if (role.optionalEnabled === false) return refuse('role not found');
     const i = edit.index, step = edit.step ?? 1;
     if (edit.revision !== undefined && edit.revision !== registry.revision(role)) return refuse('Role changed on disk; reopen the action');
+    if (edit.switches !== undefined && edit.switches !== switchRevision(context.disabled)) return refuse('Harness switches changed; reopen the action');
     // A mark is not part of a role file, so the project's file in force does not stand in the way of clearing one.
     if (edit.op === 'clear') {
       const mark = registry.assignment(role, now).places[i];
@@ -430,7 +425,7 @@ export function editPlaces(
     const at = presets.findIndex((p) => p.name === currentPreset(role));
     const next = presets[at < 0 ? (step > 0 ? 0 : presets.length - 1) : (at + step + presets.length) % presets.length]!;
     if (next.name === currentPreset(role)) return { ok: true, index: i };
-    registry.saveRoleEdit(role, edit.revision ?? registry.revision(role), { op: 'select', name: next.name }, now);
+    registry.saveRoleEdit(role, edit.revision ?? registry.revision(role), { op: 'select', name: next.name }, now, edit.switches);
     return { ok: true, index: 0, preset: next.name };
   } catch (error) {
     return editFailure(error);

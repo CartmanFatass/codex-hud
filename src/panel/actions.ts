@@ -19,7 +19,7 @@ import { allowCouncil } from '../roles/council-grant.js';
 import { openAdvisorPopup } from '../roles/select-send.js';
 import { HarnessSwitchError, setHarnessDisabled } from '../roles/harness-switches.js';
 import { editPlaces, editPreset, ROLE_READ_ONLY } from '../roles/role-control.js';
-import { RefusedRoleEdit, readRoster, type RefusedPlace } from '../roles/roster.js';
+import { RefusedRoleEdit, roleRegistry, type RefusedPlace } from '../roles/roster.js';
 import { getJobIndexCache } from '../roles/job-index-cache.js';
 import { resumePanelAnswer } from '../mcp/thin-main.js';
 import { copyToClipboard } from '../utils/clipboard.js';
@@ -210,11 +210,12 @@ export function createPanelActions(home: string, cwd: string, visits: ProjectVis
         case 'role-switch': {
           const root = host.shownRoot(), visit = visits.visit(root);
           try {
-            readRoster(home, root, Date.now()).registry.setOptionalRoleEnabled(action.role, action.enabled);
+            roleRegistry(home, root).setOptionalRoleEnabled(action.role, action.enabled, action.revision);
             host.notice('');
           } catch (err) {
             if (err instanceof RefusedRoleEdit) refusalNotice(err.refused);
-            else host.notice(t('Could not save role switch'));
+            else host.notice(t(err instanceof Error && err.message === 'Role changed on disk; reopen the action'
+              ? err.message : 'Could not save role switch'));
           }
           if (visit.control) visit.collector.refreshRoles(visit.control, Date.now());
           break;

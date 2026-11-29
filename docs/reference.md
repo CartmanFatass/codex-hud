@@ -1070,7 +1070,7 @@ Replacing a target that has launch options (`skills`, `pi_args`, `args`, `split:
 
 `K`/`J` move a place earlier/later and `Del` removes it.
 The **Not saved** draft shows its next place separately from the saved chain.
-`s` saves the whole nonempty chain and selects it; if validation or the write fails, or if the role changed on disk, the draft stays open.
+`s` saves the whole nonempty chain and selects it. If the role or harness switches changed since the edit opened, nothing is written; reopen the edit against the new configuration. A failed save leaves the draft open.
 To leave a dirty draft, confirm **Discard edits?** with Enter or resume with Esc.
 Panel reload waits until the draft is closed.
 Outside a draft, `x` clears the selected place's quota mark and `o` opens the role file.

@@ -207,7 +207,7 @@ export function workboardInput(state: MonitorState, input: WorkbenchInput, ctx: 
       if (fact?.optionalEnabled !== undefined && (key === 'space' || tab === 'role-toggle')) {
         if (fact.refused?.length) return result(refusalAction(fact));
         nav.revealed = undefined;
-        return result({ type: 'role-switch', role: fact.role, enabled: !fact.optionalEnabled });
+        return result({ type: 'role-switch', role: fact.role, enabled: !fact.optionalEnabled, revision: fact.revision });
       }
       const op = tab?.startsWith('preset-') ? tab : key;
       if (fact && (key === 'enter' || key === 'activate')) return openChain(fact);
@@ -219,7 +219,7 @@ export function workboardInput(state: MonitorState, input: WorkbenchInput, ctx: 
         }
         if (op === 'role-preset' || op === 'role-preset-prev' || op === 'preset-next' || op === 'preset-prev')
           return result({ type: 'role-edit', role: fact.role, index: 0, op: 'preset',
-            step: op.endsWith('prev') ? -1 : 1, revision: fact.revision });
+            step: op.endsWith('prev') ? -1 : 1, revision: fact.revision, switches: fact.switches });
         if ((op === 'preset-list' && fact.presets?.length) || op === 'preset-copy' || op === 'preset-empty' || ((op === 'preset-rename' || op === 'preset-delete') && fact.preset)) {
           nav.cursor = controlRoleItem(fact.role);
           next.overlay = { kind: 'control-preset', sheet: op === 'preset-list' ? { mode: 'list', role: fact, text: '', at: 0 }

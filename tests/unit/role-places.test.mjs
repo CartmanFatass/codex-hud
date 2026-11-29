@@ -11,6 +11,7 @@ import { setHarnessDisabled } from '../../dist/roles/harness-switches.js';
 import { ProjectCollector } from '../../dist/collectors/project-board.js';
 import { handleMonitorInput, renderMonitor } from '../../dist/render/monitor.js';
 import { finishChain } from '../../dist/render/chain-input.js';
+import { pickView } from '../../dist/render/model-input.js';
 import { controlFacts, editPlaces, editPreset, previewDraft } from '../../dist/roles/role-control.js';
 import { createPanelActions } from '../../dist/panel/actions.js';
 import { WorkbenchInputDecoder } from '../../dist/utils/workbench-input.js';
@@ -39,6 +40,9 @@ test('empty draft cancel writes nothing; a reordered two-place draft is the chai
       const view = frame(), out = handleMonitorInput(view.state, input, { frame: view, tree: TREE, nowMs: now });
       state = out.state;
       if (out.action?.type === 'preset-edit') {
+        assert.equal(out.action.op, 'draft');
+        assert.equal('run' in out.action, false);
+        assert.ok(out.action.slots.every(slot => !('harness' in slot)));
         const done = editPreset(home, f.root, f.env, out.action);
         assert.equal(done.ok, true, JSON.stringify(done));
         state = finishChain(state);
@@ -62,7 +66,7 @@ test('empty draft cancel writes nothing; a reordered two-place draft is the chai
   keys('\x1b');
   keys(`\rpi\r${DOWN}\r${pi.model}\r${DOWN}\rhigh\r${END}\r`);
   keys(`i\ragy\r${DOWN}\rhydrogen\r${END}\r`);
-  assert.deepEqual(state.overlay.draft.run.map((p) => p.raw.harness), ['pi', 'cli']);
+  assert.deepEqual(state.overlay.draft.run.map((p) => p.fact.harness), ['pi', 'cli']);
   keys('K');
   assert.match(plain(frame()).join('\n'), /saved +\[daily\] → pi\/xai\ndraft +agy \(unsaved\)/);
   assert.deepEqual(fs.readFileSync(file), before, 'no write before the whole draft is saved');
@@ -456,6 +460,86 @@ test('a 136,626-byte model catalog gives Roles, draft and dispatch the same prov
   assert.equal(dispatch.code, 'no_available_place');
   const [entry] = dispatch.places;
   assert.deepEqual([entry.model.value, entry.state, entry.off_by], fact(role.places[0]));
+});
+
+test('every offered offline/live Pi row round-trips through quick and draft intents', async t => {
+  const f = await fixture(t), home = f.env.HUD_HOME, now = Date.now();
+  const path = join(home, 'roles/offer-check.json'), cache = join(home, 'display/model-lists.json');
+  const bin = join(f.root, 'offer-bin');
+  fs.mkdirSync(bin);
+  fs.symlinkSync(join(f.env.PATH, 'pi'), join(bin, 'pi'));
+  const env = { ...f.env, PATH: bin };
+  const put = (file, record) => { fs.mkdirSync(join(file, '..'), { recursive: true }); fs.writeFileSync(file, JSON.stringify(record)); };
+  const pi = model => ({ harness: 'pi', model });
+  const name = 'offer-check';
+  const original = { role: name, instructions: 'implementer', can_continue: true,
+    run: [pi('OFF/skip'), { harness: 'cli', agent: 'agy' }, pi('Lab/exhausted'), pi('Lab/current')],
+    presets: [{ name: 'pin', run: [pi('LAB/Family/Exact:High')] }] };
+  const snapshot = () => readRoster(home, f.root, now, { env });
+  const facts = () => {
+    const snap = snapshot(), data = controlFacts(snap.registry, home, now, snap);
+    return { role: data.roles.find(r => r.role === name), lists: data.models };
+  };
+  const tuple = p => [p.model, p.state, p.offBy, p.until];
+  const assertSaved = (advertised, expectedModel, expectedState) => {
+    const snap = snapshot(), role = snap.configured.get(name);
+    const dispatch = plan({ ...snap, role, now }, { args: {} });
+    const first = dispatch.candidates[0]?.prepared;
+    assert.deepEqual(facts().role.places.map(tuple), advertised.map(tuple));
+    assert.deepEqual(dispatch.effective.places.map(p => [p.model.value, p.state, p.off_by, p.until && Date.parse(p.until)]), advertised.map(tuple));
+    assert.deepEqual(advertised.map(p => p.state), ['off', 'missing', 'exhausted', expectedState]);
+    assert.equal(first?.place.model, expectedState === 'active' ? expectedModel : undefined);
+  };
+  setHarnessDisabled(home, 'pi:off', true);
+  markExhausted(home, 'pi:lab/exhausted', 'HTTP 429', now);
+  for (const live of [false, true]) {
+    if (live) put(cache, { version: 1, fetchedAt: now, pi: ['lab/Family/Exact:High', 'LAB/exhausted', 'Off/never'] });
+    put(path, original);
+    const { role, lists } = facts(), index = 3, place = role.places[index];
+    const entries = pickView({ place, lists, presets: role.presets, previous: 'lab/previous', off: ['off'] },
+      { role: name, index, place, text: '', otherOpen: true }).entries;
+    const offered = entries.filter(row => row.value !== undefined);
+    for (const id of ['default', 'pin:lab/Family/Exact:High', 'pin:lab/previous']) assert.ok(offered.some(row => row.id === id), id);
+    assert.ok(offered.some(row => row.id.startsWith('model:')));
+    assert.ok(!offered.some(row => row.value === 'Off/never'));
+    for (const row of offered) for (const sheet of [false, true]) {
+      put(path, original);
+      const expectedModel = row.value || place.piModel.defaultId;
+      const expectedState = row.value === 'LAB/exhausted' ? 'exhausted' : 'active';
+      const run = role.editor.places.map((slot, at) => at === index ? slot.project({ model: row.value || null }) : slot);
+      const advertised = previewDraft(run, lists, now);
+      assert.equal(advertised[index].model, expectedModel, row.id);
+      const edit = sheet ? { op: 'draft', name: 'copied', slots: run.map(slot => slot.intent) }
+        : { op: 'model', index, model: row.value || undefined };
+      const done = editPreset(home, f.root, env, { role: name, revision: role.revision, switches: role.switches, ...edit });
+      assert.equal(done.ok, true, `${row.id}: ${JSON.stringify(done)}`);
+      assert.equal(snapshot().configured.get(name).run[index].model, row.value || undefined);
+      assertSaved(advertised, expectedModel, expectedState);
+    }
+  }
+});
+
+test('clear to a settings-attributed model keeps the native argument and quota key unset', async t => {
+  const f = await fixture(t), home = f.env.HUD_HOME, now = Date.now(), name = 'native-clear';
+  const path = join(home, `roles/${name}.json`), model = 'Lab/Settings/Exact:High';
+  fs.mkdirSync(join(home, 'roles'), { recursive: true });
+  fs.writeFileSync(path, JSON.stringify({ role: name, instructions: 'general', can_continue: true,
+    run: [{ harness: 'pi', model: 'Lab/explicit' }] }));
+  fs.writeFileSync(join(f.env.PI_CODING_AGENT_DIR, 'settings.json'), JSON.stringify({ defaultProvider: 'Lab', defaultModel: 'Settings/Exact:High' }));
+  markExhausted(home, 'pi:lab/Settings/Exact:High', 'HTTP 429', now);
+  const read = () => readRoster(home, f.root, now, { env: f.env });
+  const snapshot = read(), facts = controlFacts(snapshot.registry, home, now, snapshot);
+  const role = facts.roles.find(r => r.role === name), [place] = role.places;
+  const row = pickView({ place, lists: facts.models }, { role: name, index: 0, place, text: '' }).entries.find(row => row.id === 'default');
+  assert.deepEqual([row.model, row.value, row.until], [model, '', undefined]);
+  const cleared = role.editor.places[0].project({ model: null });
+  const [advertised] = previewDraft([cleared], facts.models, now);
+  assert.deepEqual([advertised.model, advertised.provider, advertised.state], [null, 'Lab', 'active']);
+  const saved = editPreset(home, f.root, f.env, { role: name, op: 'draft', revision: role.revision, switches: role.switches, slots: [cleared.intent] });
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  const updated = read();
+  const [planned] = plan({ ...updated, role: updated.configured.get(name), now }, { args: {} }).candidates;
+  assert.deepEqual([planned.prepared.place.model, planned.prepared.key, planned.prepared.switch_ids], [undefined, 'pi:', ['pi', 'pi:lab']]);
 });
 
 test('provider spellings vary independently without changing quota, switches, pool or the local ID', async t => {

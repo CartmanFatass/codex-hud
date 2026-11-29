@@ -467,6 +467,23 @@ function mergePresets(layers: RoleLayer[]) {
   return presets;
 }
 type ChainChoice = { preset: string | null } | { run: RolePlace[]; source?: string };
+export type DraftField = 'model' | 'thinking' | 'kind' | 'effort';
+export type SlotIntent = ({ index: number } | { target: string }) & { fields?: Partial<Record<DraftField, string | null>> };
+export type ChainIntent = { op: 'draft'; name?: string; slots: SlotIntent[] };
+const draftFields = ['model', 'thinking', 'kind', 'effort'] as const;
+const patchSlot = (place: RolePlace, fields: SlotIntent['fields']) => {
+  const next = { ...place };
+  for (const key of draftFields) {
+    const value = fields?.[key];
+    if (value === null) delete next[key];
+    else if (value !== undefined) Object.assign(next, { [key]: value });
+  }
+  return next;
+};
+export const targetKey = (p: RolePlace) =>
+  p.harness === 'cli' ? `cli:${p.agent}` : p.harness === 'bro' ? `bro:${p.tool}:${p.provider ?? ''}` : 'pi';
+const PLAIN = new Set(['harness', 'pi_role', 'agent', 'tool', 'provider', 'model', 'thinking', 'effort', 'kind', 'split']);
+export const switchRevision = (disabled: ReadonlySet<string>) => JSON.stringify([...disabled].sort());
 export type PresetChange =
   | { op: 'select'; name: string | null }
   | { op: 'rename'; name: string }
@@ -555,7 +572,7 @@ function uniquePi(models: string[]): string[] {
 
 export type PlaceState = 'active' | 'standby' | 'off' | 'exhausted' | 'missing';
 /** The same ordered decision is used for a live chain and the Harnesses what-if preview. */
-export function evaluatePlaces<P extends { place: RolePlace; switch_ids: string[]; until?: string; missing?: string }>(
+export function evaluatePlaces<P extends { place: Pick<RolePlace, 'harness'>; switch_ids: string[]; until?: string; missing?: string }>(
   candidates: readonly P[], disabled: ReadonlySet<string>, explicitModel = false
 ) {
   let decided = false;
@@ -848,15 +865,24 @@ export function roleRegistry(
     if (!includeOff) for (const [name, role] of found) if (role.optionalEnabled === false) found.delete(name);
     return found;
   }
-  function setOptionalRoleEnabled(name: string, enabled: boolean): void {
-    const role = roles(true).get(name);
-    if (!role || role.optionalEnabled === undefined) throw new Error('not an optional role');
-    assertEditable(role);
+  function setOptionalRoleEnabled(name: string, enabled: boolean, expectedRevision?: string): void {
+    const check = (expected?: string) => {
+      const role = scan().roles.get(name);
+      if (!role || role.optionalEnabled === undefined) throw new Error('not an optional role');
+      assertEditable(role);
+      const actual = revision(role);
+      if (expected !== undefined && expected !== actual) throw new Error('Role changed on disk; reopen the action');
+      return actual;
+    };
+    const opened = check(expectedRevision);
     const switches = readRoleSwitches(switchesFile);
     if (switches[name] === enabled) return;
     const text = JSON.stringify({ ...switches, [name]: enabled }, null, 2) + '\n';
     if (Buffer.byteLength(text) > ROLE_SWITCH_LIMIT) throw new Error('Role switch file is too large');
-    writePrivateFile(switchesFile, text);
+    writePrivateFile(switchesFile, text, { beforeRename: () => {
+      check(opened);
+      if (!isDeepStrictEqual(readRoleSwitches(switchesFile), switches)) throw new Error('Role changed on disk; reopen the action');
+    } });
   }
   function invalid(): InvalidRole[] {
     return loaded().invalid.map(({ path, reason }) => ({ path, reason }));
@@ -872,7 +898,7 @@ export function roleRegistry(
       ? stored.presets.get(role.preset)!.path : role.source_file;
   }
   function revision(role: Role) {
-    return createHash('sha256').update(JSON.stringify(sources.get(role)!.layers.map(({ file, raw }) => [file.source_file, raw]))).digest('hex');
+    return createHash('sha256').update(JSON.stringify([role.optionalEnabled, ...sources.get(role)!.layers.map(({ file, raw }) => [file.source_file, raw])])).digest('hex');
   }
   const readRouting = (now: number, exhausted?: ReturnType<typeof readExhausted>) =>
     routingContext(hudHome, env, now, bundled, readBounded, exhausted);
@@ -1047,6 +1073,19 @@ export function roleRegistry(
         ...(configured.harness === 'pi' && p.pi_role === undefined && configured.pi_role !== profile ? { pi_role: configured.pi_role } : {}) };
     });
   }
+  /** The first projection warms PATH and Pi-default evidence; later field intents cannot change either lookup. */
+  function draftPlace(role: Role, context: Routing, record: RolePlace, ref: SlotIntent, base?: ResolvedPlace) {
+    const replaceable = Object.keys(record).every(k => PLAIN.has(k)) && record.split !== true;
+    return (fields?: SlotIntent['fields']) => {
+      const authored = fields ? patchSlot(record, fields) : record;
+      const resolved = !fields && base ? base : resolvePlace(role, normalizePlace(authored, role.instructions), role.source_file, context);
+      return { resolved, replaceable, target: targetKey(record), tool: record.tool, intent: { ...ref, fields },
+        fields: { model: authored.model, thinking: authored.thinking, kind: authored.kind, effort: authored.effort } };
+    };
+  }
+  function draftRun(role: Role, context: Routing) {
+    return editableRun(role).map((record, index) => draftPlace(role, context, record, { index }, placeView(role, role.run[index]!, context)));
+  }
   function beginDraft(role: Role) {
     const { layers, presets } = sources.get(role)!;
     const { file, raw } = layers.at(-1)!;
@@ -1177,7 +1216,8 @@ export function roleRegistry(
     if (!role.members && next.can_continue === undefined && expected.some(place => localPlace(place.harness))) next.can_continue = false;
     return { draft, next };
   }
-  function saveRoleEdit(role: Role, expectedRevision: string, change: PresetChange, now = Date.now()) {
+  function saveRoleEdit(role: Role, expectedRevision: string, change: PresetChange | ChainIntent, now = Date.now(),
+    expectedSwitches?: string, offerTargets?: (context: Routing, catalog: PlaceCatalog) => RolePlace[]) {
     assertEditable(role);
     if (role.optionalEnabled === false) throw new Error('role not found');
     if (revision(role) !== expectedRevision) throw new Error('Role changed on disk; reopen the action');
@@ -1191,13 +1231,36 @@ export function roleRegistry(
     lstatKind(rolesDir, true, rolesDir);
     if (!owner && lstatKind(target, false, target)) throw new Error('owner role path is occupied');
     if (!lstatKind(file.source_file, false, file.source_file)) throw new Error('role changed on disk; reopen the action');
+    const checkSwitches = (disabled: ReadonlySet<string>) => {
+      if (expectedSwitches !== undefined && switchRevision(disabled) !== expectedSwitches)
+        throw new Error('Harness switches changed; reopen the action');
+    };
     const recheck = () => {
       const latest = roleRegistry(hudHome, cwd, env, read, list, bundled, readJson, readBounded);
       const current = latest.roles(true).get(name);
-      if (!current || current.optionalEnabled !== role.optionalEnabled || latest.revision(current) !== expectedRevision)
-        throw new Error('Role changed on disk; reopen the action');
+      if (current) latest.assertEditable(current);
+      if (!current || latest.revision(current) !== expectedRevision) throw new Error('Role changed on disk; reopen the action');
+      if (expectedSwitches !== undefined) checkSwitches(readHarnessEvidence(hudHome, readBounded).disabled);
     };
     const context = readRouting(now);
+    checkSwitches(context.disabled);
+    if (change.op === 'draft') {
+      if (expectedSwitches === undefined) throw new Error('Draft needs switch evidence');
+      const { name, slots } = change, original = editableRun(role), used = new Set<number>();
+      const targets = offerTargets?.(context, context.catalog(loaded().ownerRuns)) ?? [];
+      const run = slots.map(slot => {
+        if ('index' in slot && used.has(slot.index)) throw new Error('Duplicate place handle');
+        const base = 'index' in slot ? original[slot.index] : targets.find(p => targetKey(p) === slot.target);
+        if (!base) throw new Error('place not found');
+        if ('index' in slot) used.add(slot.index);
+        const picked = patchSlot(base, slot.fields);
+        if ((!('index' in slot) || picked.model !== base.model) &&
+          resolvePlace(role, normalizePlace(picked, file.instructions), target, context).offBy)
+          throw new Error('Off targets cannot be selected');
+        return picked;
+      });
+      change = name === undefined ? { op: 'run', run } : { op: 'create', name, run };
+    }
     const edit = applyEdit(role, change, owner, context);
     if (!edit) return recheck();
     const text = JSON.stringify(edit.next, null, 2) + '\n';
@@ -1214,7 +1277,7 @@ export function roleRegistry(
     return { semanticView };
   }
   return { roles, invalid, invalidRole, assignment, selection, routing, snapshot, placeView, convention, project, projectConfigIgnored,
-    revision, editableRun, roleRefusals, assertEditable, saveRoleEdit, setOptionalRoleEnabled };
+    revision, editableRun, draftRun, draftPlace, roleRefusals, assertEditable, saveRoleEdit, setOptionalRoleEnabled };
 }
 
 const ROLE_SWITCH_LIMIT = 64 * 1024;
@@ -1363,9 +1426,9 @@ function writeRoleRecord(rolesDir: string, target: string, text: string,
   expected: Record<string, unknown> | null, recheck: () => void) {
   writePrivateFile(target, text, { dotPrefix: true, beforeRename: () => {
     lstatKind(rolesDir, true, rolesDir);
+    recheck();
     const exists = lstatKind(target, false, target);
     if (expected === null ? exists : !exists || !isDeepStrictEqual(json(target), expected))
       throw new Error('Role changed on disk; reopen the action');
-    recheck();
   } });
 }

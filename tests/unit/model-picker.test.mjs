@@ -245,7 +245,7 @@ test('draft reorder keeps clickable pi and CLI model fields in the in-memory cha
     const setCli = click(cliPicker, 3, rowY(cliPicker, /gemini-3\.8-flash-high$/));
     assert.equal(setCli.action, undefined, 'one click sets the CLI model in the draft only');
     assert.equal(setCli.state.overlay.mode.kind, 'places');
-    assert.equal(setCli.state.overlay.draft.run[0].raw.model, 'gemini-3.8-flash-high');
+    assert.equal(setCli.state.overlay.draft.run[0].intent.fields.model, 'gemini-3.8-flash-high');
     const pi = click(draft, piField.x, piField.y);
     assert.equal(pi.action, undefined);
     assert.equal(pi.state.overlay.mode.index, 1);
@@ -253,7 +253,7 @@ test('draft reorder keeps clickable pi and CLI model fields in the in-memory cha
     const updated = send(filtered, 'enter');
     assert.equal(updated.action, undefined, 'Enter updates only the draft');
     assert.equal(updated.state.overlay.mode.kind, 'places');
-    assert.equal(updated.state.overlay.draft.run[1].raw.model, 'xai/grok-4.7-fast');
+    assert.equal(updated.state.overlay.draft.run[1].intent.fields.model, 'xai/grok-4.7-fast');
     if (process.env.CONTROL_REVIEW_FRAMES && layout === 'classic') t.diagnostic(`${lang} draft:\n${plain(draft).join('\n')}`);
   }
 });
