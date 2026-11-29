@@ -1,6 +1,6 @@
 // Strict Bash cases ported from pi-roles.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { bashViolation, installGuard } from '../../dist/harness/pi/worker/guard.js';
@@ -150,13 +150,26 @@ test('strict Bash guard preserves legacy read, quote, heredoc and mutation rules
 for (const mode of ['strict', 'oracle']) test(`${mode} guard checks native file tools and Bash scratch paths`, t => {
   const root = mkdtempSync('/tmp/hud-guard-');
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const cwd = join(root, 'repo'), job = join(root, 'jobs', 'synthetic'), scratch = join(root, 'scratch');
+  const project = join(root, 'repo'), cwd = join(root, 'worktree');
+  const job = join(root, 'jobs', 'synthetic'), scratch = join(root, 'scratch');
   const source = join(cwd, 'src.ts'), listing = join(scratch, 'file list'), report = join(job, 'report.md');
-  for (const path of [cwd, job, scratch]) mkdirSync(path, { recursive: true });
+  const projectTmp = join(project, 'tmp'), worktreeTmp = join(cwd, 'tmp');
+  for (const path of [projectTmp, worktreeTmp, job, scratch]) mkdirSync(path, { recursive: true });
   writeFileSync(source, 'synthetic');
+  writeFileSync(join(project, 'src.ts'), 'synthetic');
   symlinkSync(cwd, join(scratch, 'repo-link'));
+  symlinkSync(project, join(projectTmp, 'repo-link'));
+  symlinkSync(scratch, join(worktreeTmp, 'scratch-link'));
+  symlinkSync(join(worktreeTmp, 'missing.md'), join(worktreeTmp, 'dangling.md'));
+  const repoLink = join(cwd, 'tmp-file-link');
+  const tmpFile = join(worktreeTmp, 'file.md');
+  writeFileSync(tmpFile, 'synthetic');
+  symlinkSync(tmpFile, repoLink);
+  const linkTarget = join(scratch, 'link-target.md');
+  writeFileSync(linkTarget, 'synthetic');
+  linkSync(linkTarget, join(worktreeTmp, 'hard-link.md'));
   let hook;
-  installGuard({ on(event, fn) { assert.equal(event, 'tool_call'); hook = fn; } }, mode, job, cwd);
+  installGuard({ on(event, fn) { assert.equal(event, 'tool_call'); hook = fn; } }, mode, job, project);
   const invoke = (toolName, input) => hook({ toolName, input }, { cwd });
   const bash = command => invoke('bash', { command });
   const write = path => invoke('write', { path });
@@ -174,11 +187,24 @@ for (const mode of ['strict', 'oracle']) test(`${mode} guard checks native file 
     `touch "${listing}" "${source}"`, `echo x > "${listing}"; rm src.ts`,
     `env rm "${source}" && touch "${listing}"`, `npm ci > "${listing}"`,
   ]) assert.ok(bash(command)?.block, command);
-  for (const path of [listing, '/dev/shm/hud-synthetic-scratch', join(job, 'notes.md')]) {
-    for (const result of [write(path), bash(`printf x > "${path}"`), bash(`touch -- "${path}"`)]) {
-      assert.equal(Boolean(result?.block), mode === 'strict', path);
-    }
+  const scratchWrites = path => [write(path), bash(`printf x > "${path}"`), bash(`touch -- "${path}"`)];
+  for (const path of [
+    listing, '/dev/shm/hud-synthetic-scratch', join(job, 'notes.md'),
+    join(projectTmp, 'tasks/X/file.md'), join(worktreeTmp, 'tasks/X/file.md'),
+  ]) {
+    for (const result of scratchWrites(path)) assert.equal(Boolean(result?.block), mode === 'strict', path);
   }
+  for (const path of [
+    join(project, 'src.ts'), projectTmp, worktreeTmp, join(projectTmp, 'repo-link/src.ts'),
+    join(worktreeTmp, 'scratch-link/file.md'), `${worktreeTmp}/tasks/../file.md`,
+    join(worktreeTmp, 'hard-link.md'), join(worktreeTmp, 'dangling.md'), repoLink,
+  ]) {
+    for (const result of scratchWrites(path)) assert.ok(result?.block, path);
+  }
+  assert.ok(bash(`rm "${repoLink}"`)?.block);
+  assert.equal(Boolean(write('tmp/tasks/X/file.md')?.block), mode === 'strict');
+  assert.ok(invoke('edit', { path: 'tmp/tasks/X/file.md' })?.block);
+  if (mode === 'oracle') assert.match(write(source).reason, /project or worktree tmp\//);
   assert.equal(Boolean(bash(`mkdir -p "${scratch}/nested" && cp "${source}" "${listing}"`)?.block), mode === 'strict');
   assert.equal(Boolean(bash(`echo x | tee -a "${listing}" >/dev/null`)?.block), mode === 'strict');
 });

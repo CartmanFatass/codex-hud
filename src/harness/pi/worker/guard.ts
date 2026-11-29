@@ -174,17 +174,30 @@ export function installGuard(pi: WorkerPi, mode: GuardMode, dir: string, project
         const stat = statSync(dest, { throwIfNoEntry: false });
         if (stat?.isFile() && stat.nlink > 1) return false;
         if (dest === report && abs === resolve(dir, 'report.md')) return true;
-        if (mode === 'strict' || [cwd, projectRoot].some(root => {
-          if (!root) return false;
-          const repo = physicalPath(root);
-          return within(repo, dest) || within(dest, repo);
-        })) return false;
+        if (mode === 'strict') return false;
+        let inRepo = false, inTmp = false, repoPath = false, tmpPath = false;
+        for (const root of [cwd, projectRoot]) {
+          if (!root) continue;
+          const repo = physicalPath(root), tmp = join(repo, 'tmp');
+          if (dest === tmp || within(dest, repo)) return false;
+          const scratch = within(tmp, dest);
+          const requestedTmp = within(tmp, abs) || within(join(root, 'tmp'), abs);
+          // A repo tmp path must not escape into other scratch space through a symlink.
+          if (requestedTmp && !scratch) return false;
+          inTmp ||= scratch;
+          inRepo ||= within(repo, dest);
+          tmpPath ||= requestedTmp;
+          repoPath ||= within(repo, abs) || within(root, abs);
+        }
+        // Don't exempt a repository symlink outside tmp: Bash could remove the link itself.
+        if (inTmp) return !repoPath || tmpPath;
+        if (inRepo) return false;
         return [dirname(report), '/tmp', '/dev/shm'].some(root => dest !== root && within(root, dest));
       } catch { return false; }
     };
     const reason = toolName === 'edit' ? 'in-place edits are not allowed'
       : toolName === 'write' && !allowed(String(input.path ?? '').replace(/^@/, '')) ? 'write is outside the allowed paths'
       : toolName === 'bash' ? bashViolation(String(input.command ?? ''), mode === 'oracle' ? allowed : undefined) : undefined;
-    if (reason) return { block: true, reason: `Read-only worker: ${reason}. Use hud_report to publish findings.${mode === 'oracle' ? ' Use literal scratch paths under /tmp, /dev/shm or the job directory.' : ''}` };
+    if (reason) return { block: true, reason: `Read-only worker: ${reason}. Use hud_report to publish findings.${mode === 'oracle' ? ' Use literal scratch paths under the project or worktree tmp/, /tmp, /dev/shm or the job directory.' : ''}` };
   });
 }

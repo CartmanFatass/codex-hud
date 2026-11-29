@@ -6,7 +6,7 @@
       "number": 1,
       "title": "Oracle guard allows writes under the project's git-ignored tmp/",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -17,22 +17,29 @@
         {
           "id": 1,
           "text": "In oracle mode, write and bash scratch writes to `<projectRoot>/tmp/tasks/X/file.md` are allowed, and so are the same writes from a worktree cwd to `<cwd>/tmp/...`",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Writes to tracked repository paths, to the `tmp` directory itself, through a symlink escaping `tmp/`, through `..`, or to a hard-linked file stay refused; strict mode refuses `tmp/` as before",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "EN and ZH references and the refusal hint name the project `tmp/` as an allowed oracle scratch location",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T14:33:43.389Z",
+        "job": "j0c5ac0e4b782fcfa",
+        "flow": "f0c5ac0e4b782fcfa",
+        "replay_base": "a11068b4dd1f2b7c6a2929c9d3fa76a00c299124",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T14:17:35.530Z",
-      "updated_at": "2026-11-29T14:17:35.530Z"
+      "updated_at": "2026-11-29T14:33:43.389Z"
     }
   ]
 }
