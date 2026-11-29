@@ -27,8 +27,9 @@ import { excerptTargetEnded, excerptTargetSupported, jobProjectRoot, recordSelec
 import { readReportMeta, validPreviewPath } from '../../roles/report-meta.js';
 import { EXPERIMENT_TAG_MAX_LENGTH } from '../../roles/tool-definitions.js';
 import {
-  currentPreset, harnessDefaults, readExhausted, isQuotaFailure, markExhausted, describePlace, placeKey, recordFailureExhaustion, normalizePiPlacement,
-  type piThinkingFlag, type Role, type RolePlace,
+  currentPreset, harnessDefaults, readExhausted, isQuotaFailure, markExhausted, describePlace, recordFailureExhaustion,
+  hasPiProviderFlag, piProviderRefusal,
+  type Role, type RolePlace,
 } from '../../roles/roster.js';
 import { loadSettings, readRepairPreset } from '../../settings.js';
 import { writePrivateFile } from '../../utils/atomic-fs.js';
@@ -276,6 +277,7 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
   const role = legacy?.role ?? askedRole;
   if (legacy) input = { ...input, role, ...(input.preset === undefined && input.on === undefined && { preset: legacy.preset }) };
   if (role === 'general') return { ok: false, code: 'role_unavailable', reason: GENERAL_REMOVED };
+  if (hasPiProviderFlag(input.pi_args)) return { ok: false, code: 'invalid_arguments', error: piProviderRefusal };
   if (!repair && hasPiPlacement(input.pi_args)) {
     return { ok: false, code: 'invalid_arguments', error: 'Use preset, on, model or thinking instead of Pi placement flags in pi_args.' };
   }
@@ -299,6 +301,7 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
     }
     if (input.on !== undefined) delete inherited.preset;
     args = { ...inherited, ...(input.task === undefined && input.brief_file === undefined ? { task: originalTask(source) } : {}), ...input, role };
+    if (hasPiProviderFlag(args.pi_args)) return { ok: false, code: 'invalid_arguments', error: piProviderRefusal };
     repairOf = input.from_jobs === undefined ? source.repair_of : undefined;
     if (input.cwd === undefined && input.isolation !== 'none') {
       worktreeSource = continuationWorktreeSource(source.repair_of, source);
@@ -705,18 +708,8 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
   if (role === 'sonic' && ((onEntry && onEntry.harness !== 'pi') || preset?.run.some(p => p.harness !== 'pi'))) {
     return { ok: false, code: 'invalid_arguments', error: 'sonic runs headless on pi only' };
   }
-  let modelOverride = args.model === undefined ? undefined : required(args, 'model');
-  if (args.pi_args !== undefined) {
-    if (!validPiArgs(args.pi_args)) return { ok: false, code: 'invalid_arguments' };
-    const pi = onEntry?.harness === 'pi' ? { ...chain.run.find(p => p.harness === 'pi'), ...onEntry }
-      : (preset?.run ?? chain.run).find(p => p.harness === 'pi');
-    const placement = normalizePiPlacement({ model: modelOverride, pi_args: args.pi_args }, routing.providerNames,
-      pi ? found.placeDetails(chain, pi).model.value : undefined);
-    if ('error' in placement) return { ok: false, code: 'invalid_arguments', error: placement.error };
-    modelOverride = placement.model ?? undefined;
-    args = { ...args, model: modelOverride, ...(placement.thinking != null && args.thinking === undefined ? { thinking: placement.thinking } : {}),
-      pi_args: placement.pi_args };
-  }
+  const modelOverride = args.model === undefined ? undefined : required(args, 'model');
+  if (args.pi_args !== undefined && !validPiArgs(args.pi_args)) return { ok: false, code: 'invalid_arguments' };
   if (onEntry?.harness === 'bro' && modelOverride !== undefined) return { ok: false, code: 'invalid_arguments' };
   // Sonic is headless and can belong to a headless worker without a caller pane.
   if (!advisor && !workflow && !(seat && workspace) && !isTicketAdmission && !(parent?.headless && role === 'sonic') && !herdrId(pane))
@@ -781,7 +774,8 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
   const imp = !advisor && role === 'imp';
   const sonic = role === 'sonic';
   const callerPlacement = placementOverrides.some(key => args[key] !== undefined);
-  const settings = !repairPreset && !callerPlacement && !member && (imp || sonic) && !retryInput ? impPlacementSettings(hudHome) : undefined;
+  const settings = chain.run.length && !repairPreset && !callerPlacement && !member && (imp || sonic) && !retryInput
+    ? impPlacementSettings(hudHome) : undefined;
   const even = imp && settings?.impPlacement === 'even' ? evenPlanner(found, chain, args, routing, 'imp', settings.impEvenPool)
     : sonic && settings?.sonicPlacement === 'even' ? evenPlanner(found, chain, args, routing, 'sonic', settings.sonicEvenPool) : undefined;
   let route: JobRoute | undefined;
@@ -1708,16 +1702,8 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
     batch_flow: automatic || answerRequest ? current.batch_flow : undefined,
     headless_task_fence: automatic ? taskFence(current) : undefined,
     send_outcomes: [...(current.send_outcomes ?? []), ...delivered, ...(automatic ? [] : [outcome])] };
-  // Older receipts may still have placement flags in their saved argv.
-  if (place.harness === 'pi' && !next.selection_advisor && next.pi_args?.length) {
-    const placement = normalizePiPlacement(next, found.providerNames());
-    if ('error' in placement) return;
-    const { model, thinking, pi_args } = placement;
-    if (pi_args?.length !== next.pi_args.length) {
-      next.place = { ...place, model: model ?? undefined, thinking: thinking ?? undefined, pi_args };
-      Object.assign(next, { model, thinking, pi_args, place_key: placeKey(next.place) });
-    }
-  }
+  if (place.harness === 'pi' && hasPiProviderFlag(next.pi_args))
+    return { ok: false, code: 'invalid_arguments', error: piProviderRefusal };
   const answerFile = answerRequest && join(dir, jobFiles.qa, `${answerRequest}.answer.md`);
   if (answerRequest && answerFile) {
     if (!jobCache.readQa(dir).openIds.includes(answerRequest)) return { ok: false, code: 'question_not_open' };

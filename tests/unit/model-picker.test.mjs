@@ -149,11 +149,11 @@ test('provider evidence comes only from Control places; match quality prefers st
   assert.deepEqual(rows(rank, 'foo').map((r) => r.label), ['xai/foo', 'xai/aafoo:foo', 'xai/ab-foo', 'xai/aafoo', 'foop/aa']);
 });
 
-test('a provider-pinned bare Pi model opens and ranks its provider; unpinned bare models do not', async (t) => {
+test('a qualified Pi model opens and ranks its provider; bare models do not', async (t) => {
   const f = await fixture(t);
   const pi = (model) => ({ harness: 'pi', pi_role: 'implementer', model });
   f.put(join(f.hud, 'roles/imp.json'), { role: 'imp', can_continue: true, hidden_presets: ['default', 'grok', 'hydrogen', 'astra'],
-    run: [{ ...pi('gpt-current'), pi_args: ['--provider', 'openai'] }, pi('arena/gpt-other'), pi('gpt-next'), pi('shared')] });
+    run: [pi('openai/gpt-current'), pi('arena/gpt-other'), pi('gpt-next'), pi('shared')] });
   f.put(join(f.hud, 'display/model-lists.json'), { version: 1, fetchedAt: NOW,
     pi: ['openai/gpt-current', 'openai/gpt-next', 'arena/gpt-other', 'anthropic/shared', 'mistral/shared'] });
   const snapshot = await f.collector.collect('control', f.board, NOW);

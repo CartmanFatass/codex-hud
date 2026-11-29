@@ -11,7 +11,7 @@ import { handleMonitorInput, renderMonitor } from '../../dist/render/monitor.js'
 import { finishChain } from '../../dist/render/chain-input.js';
 import { editPreset, previewDraft } from '../../dist/roles/role-control.js';
 import { WorkbenchInputDecoder } from '../../dist/utils/workbench-input.js';
-import { chainOverlay, plain, onControl, TREE } from '../fixtures/project-page.mjs';
+import { plain, onControl, TREE } from '../fixtures/project-page.mjs';
 import { enableOptionalRoles, rolePlacesFixture as fixture, until } from '../helpers/thin-mcp-harness.mjs';
 const bundled = resolve('packages/hud-mcp');
 
@@ -160,79 +160,71 @@ test('machine switches: panel, roster and create use the same daily chain, witho
   assert.equal(fs.readFileSync(roleFile, 'utf8'), roleBytes);
 });
 
-test('canonical Pi models agree across dispatch, switches, quota, drafts and picker saves', async t => {
-  const f = await fixture(t), home = f.env.HUD_HOME;
-  const direct = 'anthropic/claude-fixture', model = `openrouter/${direct}`, key = `pi:${model}`;
-  const file = join(home, 'roles', 'imp.json');
-  const put = (path, value) => { fs.mkdirSync(join(path, '..'), { recursive: true }); fs.writeFileSync(path, JSON.stringify(value)); };
-  const now = Date.now();
-  put(join(home, 'display', 'model-lists.json'), { version: 1, fetchedAt: now, pi: [model, direct] });
-  put(file, { role: 'imp', instructions: 'implementer', can_continue: true, run: [
-    { harness: 'pi', model: 'openai/gpt-fixture', pi_args: ['--provider=OpenRouter', '--model', direct, '--verbose'] },
-    { harness: 'pi', model: 'unlisted/fallback' },
-  ] });
-  markExhausted(home, `pi:${direct}`, 'Direct provider quota exceeded', now);
-  const roster = async (name = 'imp') => (await f.call('hud_roster', { detail: true })).roles.find(r => r.role === name);
-  const { places, run } = await roster();
-  assert.equal(places[0].provider_source, 'model');
-  assert.deepEqual(places.map(p => [p.state, p.provider, p.model.value, p.switch_ids, p.key]), [
-    ['active', 'openrouter', model, ['pi', 'pi:openrouter'], key],
-    ['standby', 'unlisted', 'unlisted/fallback', ['pi', 'pi:unlisted'], 'pi:unlisted/fallback'],
-  ]);
-  assert.deepEqual(run[0].pi_args, ['--verbose']);
-  const create = (task, options) => f.call('hud_create', { role: 'imp', task, ...options });
-  const launched = async (task, expected, options) => {
-    const job = await create(task, options);
-    assert.ok(job.task_dir, JSON.stringify(job));
-    const receipt = JSON.parse(fs.readFileSync(join(job.task_dir, 'job.json')));
-    assert.deepEqual([receipt.model, receipt.place.model, receipt.place_key], [expected, expected, `pi:${expected}`]);
-    assert.equal(job.used_place, `pi (${expected})`);
-    const { args } = f.commands().find(({ args }) => args[0] === 'agent' && args[1] === 'start' && args[2] === `${job.job}-primary`);
-    assert.deepEqual(args.flatMap((arg, i) => arg === '--model' ? [args[i + 1]] : []), [expected]);
-    assert.ok(!args.some(arg => arg.startsWith('--provider')));
-    return receipt;
-  };
-  await launched('Run the OpenRouter place.', model);
-  const override = { model: direct, pi_args: ['--verbose', '--provider', 'OpenRouter'] };
-  const receipt = await launched('Fold a one-job provider override.', model, override);
-  assert.deepEqual(receipt.pi_args, ['--verbose']);
-  assert.deepEqual([receipt.create_options.model, receipt.create_options.pi_args], [model, ['--verbose']]);
-  await launched('Use the canonical place’s local ID for a provider-only override.', model, { pi_args: ['--provider=OpenRouter'] });
-  await launched('A bare override has no inherited provider.', 'bare-override', { model: 'bare-override' });
-  setHarnessDisabled(home, 'pi:openrouter', true);
-  assert.equal((await roster()).places[0].off_by, 'pi:openrouter');
-  assert.equal((await create('Refuse the switched-off override.', override)).code, 'no_available_place');
-  setHarnessDisabled(home, 'pi:openrouter', false);
-  markExhausted(home, key, 'OpenRouter provider quota exceeded', now);
-  assert.equal((await roster()).places[0].state, 'exhausted');
-  assert.equal((await create('Refuse the exhausted override.', override)).code, 'no_available_place');
-  const data = await new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, now);
-  const role = data.roles.find(r => r.role === 'imp');
-  assert.equal(previewDraft(role.editor.places, data.models, now)[0].state, 'exhausted');
-  assert.equal(role.editor.places[0].raw.model, model);
-  clearExhausted(home, `pi:${direct}`);
-  const draw = state => renderMonitor({ state, tree: TREE, project: data, width: 90, height: 30, nowMs: now });
-  const send = (frame, input) => handleMonitorInput(frame.state, { type: 'key', ...input }, { frame, nowMs: now });
-  let frame = draw(onControl({ cursor: 'project:role:imp' }, { overlay: chainOverlay(role) }));
-  frame = draw(send(frame, { key: 'place-model' }).state);
-  frame = draw(send(frame, { key: 'none', text: direct }).state);
-  frame = draw(send(frame, { key: 'end' }).state);
-  const { action } = send(frame, { key: 'enter' });
-  assert.equal(action?.type, 'preset-edit');
-  assert.equal(action.modelIndex, 0);
-  assert.equal(action.run[0].model, direct);
-  assert.equal(editPreset(home, f.root, f.env, action).ok, true);
-  const saved = JSON.parse(fs.readFileSync(file));
-  assert.deepEqual([saved.run[0].model, saved.run[0].pi_args], [direct, ['--verbose']]);
-  assert.equal((await roster()).runs_on.model, direct);
-  await launched('Run the saved picker choice.', direct);
-
+test('provider flags refuse only their places, without falling through to bundled definitions', async t => {
+  const f = await fixture(t), home = f.env.HUD_HOME, file = join(home, 'roles', 'imp.json');
+  const pi = (model) => ({ harness: 'pi', model });
+  const refused = { harness: 'pi', pi_role: 'general', pi_args: ['--Provider=fixture'] };
+  const hint = '--provider is not supported; write model: "<provider>/<model>"';
   const ownerModels = ['openai/gpt-6.2-sol', 'ds/qwen3.8-flash', 'colab-dspine/Qwen/Qwen3.8-27B-FP8'];
-  put(join(home, 'roles', 'shapes.json'), { role: 'shapes', instructions: 'implementer', can_continue: true,
-    run: ownerModels.map(model => ({ harness: 'pi', model })),
-    presets: [{ name: 'nested', run: [{ harness: 'pi', model: ownerModels[2] }] }] });
-  assert.deepEqual((await roster('shapes')).places.map(p => p.model.value), ownerModels);
-  await launched('Pass the custom provider’s nested ID unchanged.', ownerModels[2], { role: 'shapes', preset: 'nested' });
+  const saved = { role: 'imp', instructions: 'implementer', can_continue: true, run: [refused, ...ownerModels.map(pi)],
+    presets: [{ name: 'default', run: [refused] }, { name: 'nested', run: [refused, pi(ownerModels[2])] }] };
+  fs.mkdirSync(join(home, 'roles'), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(saved));
+  const roster = () => f.call('hud_roster', { detail: true });
+  const imp = result => result.roles.find(r => r.role === 'imp');
+  const initial = await roster();
+  assert.deepEqual(initial.invalid, [{ path: file, reason: hint }]);
+  assert.deepEqual(imp(initial).places.map(p => p.model.value), ownerModels);
+  assert.equal(imp(initial).source_file, file);
+  const now = Date.now();
+  const data = await new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, now);
+  assert.ok(data.control.some(row => row.label === 'invalid' && row.path === file && row.value === hint));
+  assert.deepEqual(data.roles.find(r => r.role === 'imp').editor.places.map(p => p.raw.model), ownerModels);
+
+  const create = options => f.call('hud_create', { role: 'imp', task: 'Synthetic account routing.', ...options });
+  for (const [options, expected] of [[{}, ownerModels[0]], [{ preset: 'nested' }, ownerModels[2]]]) {
+    const launched = await create(options);
+    assert.ok(launched.task_dir, JSON.stringify(launched));
+    const receipt = JSON.parse(fs.readFileSync(join(launched.task_dir, 'job.json')));
+    assert.deepEqual([receipt.model, receipt.place.model, receipt.place_key], [expected, expected, `pi:${expected}`]);
+    const { args } = f.commands().find(({ args }) => args[0] === 'agent' && args[1] === 'start' && args[2] === `${launched.job}-primary`);
+    assert.deepEqual(args.flatMap((arg, i) => arg === '--model' ? [args[i + 1]] : []), [expected]);
+  }
+  for (const pi_args of [['--provider', 'fixture'], ['--PROVIDER=fixture']]) {
+    const rejected = await create({ pi_args }); // Same task and role as the already dispatched job.
+    assert.deepEqual([rejected.code, rejected.error, rejected.job], ['invalid_arguments', hint, undefined]);
+  }
+  const preset = await create({ preset: 'default' });
+  assert.deepEqual([preset.code, preset.reason, preset.places], ['no_available_place', hint, []]);
+  fs.writeFileSync(file, JSON.stringify({ ...saved, run: [refused] }));
+  fs.writeFileSync(f.env.HUD_SETTINGS_PATH, JSON.stringify({ autoPrewalk: false, impPlacement: 'even', impEvenPool: ['grok'] }));
+  assert.deepEqual(imp(await roster()).run, []);
+  const empty = await create({ task: 'Never dispatch the bundled role.' });
+  assert.deepEqual([empty.code, empty.reason, empty.job], ['no_available_place', hint, undefined]);
+  assert.equal((await create({ task: 'The sibling preset still works.', preset: 'nested' })).used_place, `pi (${ownerModels[2]})`);
+});
+
+test('a 136,626-byte model catalog gives Roles, draft and dispatch the same provider switch', async t => {
+  const f = await fixture(t), home = f.env.HUD_HOME, now = Date.now();
+  const put = (path, text) => { fs.mkdirSync(join(path, '..'), { recursive: true }); fs.writeFileSync(path, text); };
+  const model = 'SynthProv/Family/Model';
+  const padding = Array.from({ length: 1_250 }, (_, i) => `fixture/model-${String(i).padStart(4, '0')}-${'x'.repeat(87)}`);
+  const cache = JSON.stringify({ version: 1, fetchedAt: now, pi: [...padding, model] });
+  assert.ok(cache.length > 64 * 1024 && cache.length <= 136_626);
+  put(join(home, 'display', 'model-lists.json'), cache.padEnd(136_626));
+  const run = [{ harness: 'pi', model: 'synthprov/Family/Model' }];
+  put(join(home, 'roles', 'synth.json'), JSON.stringify({ role: 'synth', instructions: 'implementer', can_continue: true, run }));
+  setHarnessDisabled(home, 'pi:SynthProv', true);
+  const data = await new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, now);
+  const role = data.roles.find(r => r.role === 'synth');
+  const fact = p => [p.model, p.state, p.offBy];
+  assert.deepEqual(fact(role.places[0]), [model, 'off', 'pi:SynthProv']);
+  assert.deepEqual(fact(previewDraft(role.editor.places, data.models, now)[0]), fact(role.places[0]));
+  assert.deepEqual(data.harnessSwitches.filter(s => s.id.toLowerCase() === 'pi:synthprov').map(s => s.id), ['pi:SynthProv']);
+  const dispatch = await f.call('hud_create', { role: 'synth', task: 'Synthetic disabled account.' });
+  assert.equal(dispatch.code, 'no_available_place');
+  const [entry] = dispatch.places;
+  assert.deepEqual([entry.model.value, entry.state, entry.off_by], fact(role.places[0]));
 });
 
 test('Pi settings still attribute an unset model; bare models dispatch without an inferred provider', { timeout: 10000 }, async (t) => {

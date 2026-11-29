@@ -106,7 +106,7 @@ export const ROLE_TOOLS = [
         type: 'array',
         items: { ...text, maxLength: 4096 },
         maxItems: 128,
-        description: 'Pi argv. --provider folds into the model; no --model, --models or --thinking.',
+        description: 'Pi argv. Use model: "<provider>/<model>" to select a Pi account; no --provider, --model, --models or --thinking.',
       },
     }
   ),

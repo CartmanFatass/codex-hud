@@ -25,7 +25,7 @@ import {
 } from './exhausted.js';
 import { implicitPiProfile, isPiProfile, piProfileError, piRoleDefaults } from './pi-defaults.js';
 import { registeredProject } from './projects.js';
-import { readModelListCache, type ModelListCache } from './model-discovery.js';
+import { readModelListCache } from './model-discovery.js';
 import { HarnessSwitchError, piProviderId, readHarnessSwitches } from './harness-switches.js';
 
 export {
@@ -48,6 +48,7 @@ export interface RolePreset {
 /** Compare normalized places as data: object key order is irrelevant, place order is not. */
 export function currentPreset(role: Pick<Role, 'run' | 'presets' | 'preset'>): string | null {
   if (role.preset !== undefined) return role.preset;
+  if (!role.run.length) return null;
   return role.presets?.find((p) => isDeepStrictEqual(p.run, role.run))?.name ?? null;
 }
 export const validPresetName = (value: unknown): value is string =>
@@ -142,6 +143,14 @@ function normalizeHarness(value: unknown): unknown {
 function badStrings(value: unknown): boolean {
   return value !== undefined && (!Array.isArray(value) || value.some((item) => typeof item !== 'string'));
 }
+export const piProviderRefusal = '--provider is not supported; write model: "<provider>/<model>"';
+export const hasPiProviderFlag = (args: unknown) => Array.isArray(args) &&
+  args.some(arg => typeof arg === 'string' && /^--provider(?:=|$)/i.test(arg));
+const refusedPiPlace = (value: unknown) => {
+  const place = value as Partial<RolePlace> | null | undefined;
+  return place?.harness === 'pi' && hasPiProviderFlag(place.pi_args);
+};
+
 function badPi(place: Partial<RolePlace>, requireSplit: boolean): boolean {
   if (requireSplit ? typeof place.split !== 'boolean' : place.split !== undefined && typeof place.split !== 'boolean')
     return true;
@@ -194,6 +203,8 @@ function placeReason(
     if (profile === undefined || typeof profile !== 'string' || !profile.trim() || badPi(place, requireSplit) || badSkills(value))
       return { reason: 'bad pi fields' };
     if (!isPiProfile(profile)) return { reason: piProfileError };
+    const flags = piPlacementFlags(place.pi_args);
+    if ('error' in flags) return { reason: flags.error };
   }
   if (harness === 'cli' && (badCli(place) || skillsOf(value) !== undefined)) return { reason: 'bad cli fields' };
   if (harness === 'bro' && (badBro(place) || skillsOf(value) !== undefined)) return { reason: 'bad bro fields' };
@@ -209,6 +220,7 @@ function runReason(run: unknown, instructions: unknown, canContinue: unknown): s
   if (!Array.isArray(run) || run.length === 0) return 'bad run places';
   let needsContinue = false;
   for (const item of run) {
+    if (refusedPiPlace(item)) continue;
     const checked = placeReason(item, instructions, false);
     if (checked.reason) return checked.reason;
     if (checked.harness === 'pi' || checked.harness === 'cli') needsContinue = true;
@@ -290,6 +302,7 @@ function roleReason(value: unknown): string | null {
     return null;
   }
   if (raw.run !== undefined) return runReason(raw.run, raw.instructions, raw.can_continue);
+  if (refusedPiPlace(raw)) return null;
   const checked = placeReason(value, raw.instructions, true);
   if (checked.reason) return checked.reason;
   if ((checked.harness === 'pi' || checked.harness === 'cli') && typeof raw.can_continue !== 'boolean')
@@ -329,13 +342,8 @@ function normalizePlace(raw: Partial<RolePlace>, instructions: string | undefine
     for (const flag of ['lens', 'mcp', 'tps', 'ui_ext'] as const)
       if (raw[flag] !== undefined) place[flag] = raw[flag];
     if (raw.skills !== undefined) place.skills = [...raw.skills];
-    const placement = normalizePiPlacement(raw, providerNames, isPiProfile(place.pi_role) ? piRoleDefaults[place.pi_role].model : undefined);
-    if ('error' in placement) throw new Error(placement.error);
-    const { model, thinking, pi_args, thinkingFromArgs } = placement;
-    if (model != null) place.model = model;
-    if (thinking != null) place.thinking = thinking;
-    if (pi_args?.length || raw.pi_args?.length === 0) place.pi_args = pi_args;
-    if (thinkingFromArgs) Object.defineProperty(place, piThinkingFlag, { value: true });
+    if (raw.model !== undefined) place.model = canonicalPiModel(raw.model, providerNames);
+    if (raw.pi_args !== undefined) place.pi_args = [...raw.pi_args];
   } else if (harness === 'cli') {
     place.agent = raw.agent;
     if (raw.args !== undefined) place.args = [...raw.args];
@@ -353,18 +361,21 @@ function normalizeRole(parsed: Record<string, unknown>, path: string, providerNa
   // The primary place is used for roster display; dispatch resolves every seat by preset name.
   const places = council ? (parsed.presets as RolePreset[] | undefined)?.[0]?.run ?? parsed.run : parsed.run;
   const rawRun = Array.isArray(places) ? places as Partial<RolePlace>[] : [parsed as Partial<RolePlace>];
-  const run = rawRun.map((item) => normalizePlace(item, rawInstructions, providerNames));
-  const primary = run[0]!;
+  // Keep even an empty chain in its layer: a refusal must not uncover a lower-priority chain or preset.
+  const normalizeRun = (run: Partial<RolePlace>[]) => run.filter(item => !refusedPiPlace(item))
+    .map(item => normalizePlace(item, rawInstructions, providerNames));
+  const run = normalizeRun(rawRun);
+  const primary = run[0];
   const instructions =
     rawInstructions ??
     (!Array.isArray(parsed.run)
-      ? primary.harness === 'pi'
+      ? primary?.harness === 'pi'
         ? primary.pi_role === 'architect' ? 'oracle' : primary.pi_role
-        : primary.harness === 'cli'
+        : primary?.harness === 'cli'
           ? 'implementer'
           : undefined
       : undefined);
-  const can_continue = run.every((place) => place.harness === 'bro') ? false : Boolean(parsed.can_continue);
+  const can_continue = run.length && run.every((place) => place.harness === 'bro') ? false : Boolean(parsed.can_continue);
   const idle_grace_s = typeof parsed.idle_grace_s === 'number' ? parsed.idle_grace_s : undefined;
   return {
     role: String(parsed.role),
@@ -378,7 +389,7 @@ function normalizeRole(parsed: Record<string, unknown>, path: string, providerNa
     ...(validPool(parsed.pool) ? { pool: { dir: parsed.pool.dir, max: parsed.pool.max } } : {}),
     ...(parsed.prewalk === 'on' || parsed.prewalk === 'off' ? { prewalk: parsed.prewalk } : {}),
     presets: ((parsed.presets ?? []) as RolePreset[]).map((p) => ({
-      name: p.name, run: p.run.map((item) => normalizePlace(item, rawInstructions, providerNames)),
+      name: p.name, run: normalizeRun(p.run),
     })),
     can_continue,
     ...(typeof parsed.tab_visible === 'boolean' ? { tab_visible: parsed.tab_visible } : {}),
@@ -388,7 +399,7 @@ function normalizeRole(parsed: Record<string, unknown>, path: string, providerNa
     source_file: path,
   };
 }
-function primaryFields(primary: RolePlace) {
+function primaryFields(primary: RolePlace = { harness: 'pi' }) {
   return {
     harness: primary.harness,
     ...(primary.pi_role !== undefined ? { pi_role: primary.pi_role } : {}),
@@ -425,7 +436,7 @@ export type PresetChange =
   | { op: 'rename'; name: string }
   | { op: 'create'; name: string; run: RolePlace[] }
   | { op: 'delete' }
-  | { op: 'run'; run: RolePlace[] };
+  | { op: 'run'; run: RolePlace[]; modelIndex?: number };
 function namedRole(value: unknown): string | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
   const role = (value as { role?: unknown }).role;
@@ -463,19 +474,14 @@ export function harnessDefaults(
   const base = load(join(bundled, 'harnesses.json'));
   const override = load(join(hudHome, 'harnesses.json'));
   const result: Record<string, HarnessDefault> = {};
-  const names = piProviderNames(readModelListCache(hudHome, Date.now(), readJson, true)?.pi);
   for (const name of new Set([...Object.keys(base), ...Object.keys(override)])) {
     const merged = { ...(base[name] ?? {}), ...(override[name] ?? {}) };
     const harness = normalizeHarness(merged.harness);
     if (harness !== 'pi' && harness !== 'cli' && harness !== 'bro') continue;
-    if (harness === 'pi' && (badStrings(merged.pi_args) || (merged.model !== undefined && typeof merged.model !== 'string'))) continue;
-    const pi = harness === 'pi' ? normalizePiPlacement(merged, names) : undefined;
-    if (pi && 'error' in pi) continue;
+    if (harness === 'pi' && (badStrings(merged.pi_args) || hasPiProviderFlag(merged.pi_args) ||
+        'error' in piPlacementFlags(merged.pi_args) || (merged.model !== undefined && typeof merged.model !== 'string'))) continue;
     result[name] = {
       ...merged,
-      ...(pi?.model != null ? { model: pi.model } : {}),
-      ...(pi?.thinking != null ? { thinking: pi.thinking } : {}),
-      ...(pi?.pi_args !== undefined ? { pi_args: pi.pi_args } : {}),
       harness,
       ...(harness === 'cli' ? { state_trust: merged.state_trust === 'turn' ? 'turn' : 'advisory' } : {}),
     } as HarnessDefault;
@@ -530,42 +536,32 @@ function piSettings(env: NodeJS.ProcessEnv): PiSettings | undefined {
   } catch { /* No settings evidence. An unknown provider does not block dispatch. */ }
 }
 
-// Keep launch-only provenance out of serialized roster and refusal details.
-export const piThinkingFlag = Symbol('piThinkingFlag');
+/** Qualify by the first slash only; never change the local ID or infer a provider for a bare model. */
+export function canonicalPiModel(model: string, names?: ReadonlyMap<string, string>): string {
+  const { provider, local } = splitPiModel(model);
+  const spelling = provider && names?.get(provider.toLowerCase());
+  return spelling && spelling !== provider ? `${spelling}/${local}` : model;
+}
 
-/** Pi input boundary: legacy placement flags become fields; only the provider spelling can change. */
-export function normalizePiPlacement(input: { model?: string | null; thinking?: string | null; pi_args?: readonly string[] },
-  providerNames: ReadonlyMap<string, string>, fallbackModel?: string | null) {
-  const flags: Partial<Record<'model' | 'provider' | 'thinking', string>> = {};
-  const pi_args: string[] = [];
-  const args = input.pi_args ?? [];
+/** Read owner-authored model and thinking flags without changing the stored argv. */
+export function piPlacementFlags(args: readonly string[] = []): { model?: string; thinking?: string; extras: string[] } | { error: string } {
+  const flags: Partial<Record<'model' | 'thinking', string>> = {};
+  const extras: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    const match = /^--(model|provider|thinking)(?:=(.*))?$/.exec(arg);
-    if (!match) { pi_args.push(arg); continue; }
-    const flag = match[1] as keyof typeof flags;
+    const match = /^--(model|thinking)(?:=(.*))?$/.exec(arg);
+    if (!match) { extras.push(arg); continue; }
     const value = match[2] ?? args[i + 1];
-    if (!value || value.startsWith('-')) return { error: `--${flag} needs a value` } as const;
-    flags[flag] = value;
+    if (!value || value.startsWith('-')) return { error: `--${match[1]} needs a value` } as const;
+    flags[match[1] as keyof typeof flags] = value;
     if (match[2] === undefined) i++;
   }
-  let model = flags.model ?? input.model;
-  const spelling = (provider: string) => providerNames.get(provider.toLowerCase()) ?? provider;
-  if (flags.provider !== undefined) {
-    if (!piProviderId(flags.provider)) return { error: 'Invalid Pi provider' } as const;
-    // A supplied model is entirely local, even if it starts with another provider.
-    const local = model ?? splitPiModel(fallbackModel).local;
-    if (!local) return { error: 'A Pi provider needs a model' } as const;
-    model = `${spelling(flags.provider)}/${local}`;
-  } else {
-    const { provider, local } = splitPiModel(model);
-    if (provider) {
-      const canonical = spelling(provider);
-      if (canonical !== provider) model = `${canonical}/${local}`;
-    }
-  }
-  return { model, thinking: flags.thinking ?? input.thinking, pi_args: input.pi_args === undefined ? undefined : pi_args,
-    thinkingFromArgs: flags.thinking !== undefined };
+  return { ...flags, extras };
+}
+
+function readPlacementCatalog(hudHome: string, now = Date.now()) {
+  const modelLists = readModelListCache(hudHome, now, undefined, true);
+  return { modelLists, providerNames: piProviderNames(modelLists?.pi) };
 }
 
 export type PlaceState = 'active' | 'standby' | 'off' | 'exhausted' | 'missing';
@@ -587,7 +583,7 @@ export function evaluatePlaces<P extends { place: RolePlace; switch_ids: string[
 
 function routingContext(hudHome: string, env: NodeJS.ProcessEnv, now: number, exhausted = readExhausted(hudHome, now)) {
   const disabled = readHarnessSwitches(hudHome);
-  const modelLists = readModelListCache(hudHome, now, undefined, true);
+  const { modelLists, providerNames } = readPlacementCatalog(hudHome, now);
   const models = modelLists?.pi ?? [];
   const providers = new Map<string, number>();
   for (const id of models) {
@@ -601,7 +597,7 @@ function routingContext(hudHome: string, env: NodeJS.ProcessEnv, now: number, ex
     return commands.get(cmd)!;
   };
   let settings: { value: PiSettings | undefined } | undefined;
-  return { disabled, modelLists, providers, providerNames: piProviderNames(models), has, exhausted,
+  return { disabled, modelLists, providers, providerNames, has, exhausted,
     settings: () => (settings ??= { value: piSettings(env) }).value };
 }
 
@@ -650,9 +646,8 @@ export function roleRegistry(
   }
   const switchesFile = join(hudHome, 'role-switches.json');
   const sources = new WeakMap<Role, { layers: RoleLayer[]; presets: ReturnType<typeof mergePresets> }>();
-  const providerNames = () => piProviderNames(readModelListCache(hudHome, Date.now(), readJson, true)?.pi);
   function scan(): { roles: Map<string, Role>; invalid: (InvalidRole & { role?: string })[] } {
-    const names = providerNames();
+    const { providerNames } = readPlacementCatalog(hudHome);
     const layers = new Map<string, RoleLayer[]>();
     const invalid: (InvalidRole & { role?: string })[] = [];
     const take = (root: string, projectFile: boolean) => {
@@ -677,12 +672,10 @@ export function roleRegistry(
           continue;
         }
         const raw = parsed as RoleLayer['raw'];
-        let definition: Role;
-        try { definition = normalizeRole(effective as Record<string, unknown>, path, names); }
-        catch (error) {
-          invalid.push({ path, role: namedRole(parsed), reason: (error as Error).message });
-          continue;
-        }
+        const definition = normalizeRole(effective as Record<string, unknown>, path, providerNames);
+        const run = Array.isArray(raw.run) ? raw.run : [raw];
+        if (run.some(refusedPiPlace) || raw.presets?.some(preset => preset.run.some(refusedPiPlace)))
+          invalid.push({ path, role: definition.role, reason: piProviderRefusal });
         const stack = layers.get(definition.role) ?? [];
         stack.push({ file: definition, raw });
         layers.set(definition.role, stack);
@@ -720,7 +713,7 @@ export function roleRegistry(
         // Launch fields follow the effective chain; the winning file still owns the role metadata.
         const { role: name, instructions, mcp_servers, idle_grace_s, resume_s, source_file, routing } = file;
         role = { role: name, instructions, mcp_servers, idle_grace_s, resume_s, source_file, routing, presets, run: selected.run,
-          can_continue: selected.run.some((p) => p.harness !== 'bro') && Boolean(raw.can_continue),
+          can_continue: (!selected.run.length || selected.run.some((p) => p.harness !== 'bro')) && Boolean(raw.can_continue),
           ...primaryFields(selected.run[0]!), ...(name === 'sonic' ? sonicLimits(file) : {}) };
       }
       const choices = stack.reduce<Role['thinking_choices']>((inherited, layer) => layer.file.thinking_choices ?? inherited, undefined);
@@ -769,13 +762,14 @@ export function roleRegistry(
   function revision(role: Role) {
     return createHash('sha256').update(JSON.stringify(sources.get(role)!.layers.map(({ file, raw }) => [file.source_file, raw]))).digest('hex');
   }
-  function placeDetails(role: Role, place: RolePlace, source = chainSource(role)) {
+  function placeDetails(role: Role, place: RolePlace, providerNames: ReadonlyMap<string, string>, source = chainSource(role)) {
     const profile = place.pi_role ?? implicitPiProfile(role.instructions);
     const defaults = place.harness === 'pi' && isPiProfile(profile) ? piRoleDefaults[profile] : undefined;
     const effective = (key: 'model' | 'thinking') => {
       if (place[key] !== undefined) return { value: place[key]!, source };
       const value = defaults?.[key];
-      return { value: value ?? null, source: value ? `pi_role:${profile}` : null };
+      return { value: key === 'model' && value !== undefined ? canonicalPiModel(value, providerNames) : value ?? null,
+        source: value ? `pi_role:${profile}` : null };
     };
     const model = effective('model'),
       thinking = effective('thinking');
@@ -801,12 +795,19 @@ export function roleRegistry(
         canContinue = Boolean(layer?.raw.can_continue);
       }
     }
-    const piOverride = overrideModel === undefined ? undefined : normalizePiPlacement({ model: overrideModel }, context.providerNames);
     const evaluated = evaluatePlaces(run.map((configured, index) => {
       const overridden = overrideModel !== undefined && configured.harness !== 'bro';
-      const model = configured.harness === 'pi' && piOverride && !('error' in piOverride) ? piOverride.model ?? undefined : overrideModel;
-      const place = overridden ? { ...configured, model } : configured;
-      const details = placeDetails(role, place, source);
+      const place = { ...configured };
+      if (place.harness === 'pi') {
+        const flags = piPlacementFlags(place.pi_args);
+        if (!('error' in flags)) {
+          if (flags.model !== undefined) place.model = flags.model;
+          if (flags.thinking !== undefined) place.thinking = flags.thinking;
+        }
+      }
+      if (overridden) place.model = overrideModel;
+      if (place.harness === 'pi' && place.model !== undefined) place.model = canonicalPiModel(place.model, context.providerNames);
+      const details = placeDetails(role, place, context.providerNames, source);
       if (overridden) details.model.source = 'hud_create';
       const provider = place.harness === 'pi' ? attributePiModel(details.model.value, context).provider : undefined;
       const provider_source = !provider ? undefined : details.model.value === null ? 'pi_settings'
@@ -816,15 +817,15 @@ export function roleRegistry(
       const mark = context.exhausted.get(key);
       const switch_ids = place.harness === 'pi' ? provider ? ['pi', `pi:${provider}`] : ['pi']
         : place.harness === 'cli' ? [`cli:${place.agent}`] : [`bro:${place.tool}`];
-      return { index, place, ...details, [piThinkingFlag]: piThinkingFlag in configured,
+      return { index, place, ...details,
         key, until: mark?.until, quota_reason: mark?.reason,
         missing: role.role === 'sonic' && place.harness !== 'pi' ? 'headless pi place for sonic'
           : missingCommand(place, context.has), switch_ids, provider, provider_source };
     }), context.disabled, overrideModel !== undefined && !inheritedModel);
     const chosen = evaluated.find((entry) => entry.state === 'active') ?? null;
-    const activeEntry = chosen ?? evaluated[0]!;
-    const active = activeEntry.place;
-    const { model, thinking } = activeEntry;
+    const activeEntry = chosen ?? evaluated[0];
+    const active = activeEntry?.place ?? { harness: role.harness };
+    const { model, thinking } = activeEntry ?? { model: { value: null, source: null }, thinking: { value: null, source: null } };
     return {
       ...role,
       harness: active.harness,
@@ -842,7 +843,7 @@ export function roleRegistry(
       model_source: model.source,
       thinking_source: thinking.source,
       agent: active.harness === 'cli' ? active.agent : undefined,
-      ...(active.harness === 'cli' ? { state_trust: activeEntry.state_trust } : {}),
+      ...(active.harness === 'cli' ? { state_trust: activeEntry?.state_trust } : {}),
       accepts_options: [
         ...(role.members ? ['members', 'synthesizer'] : []),
         ...(role.role !== 'council' ? [
@@ -858,7 +859,7 @@ export function roleRegistry(
           state === 'exhausted' ? `${key}: exhausted (${quota_reason}; until ${until})`
             : `${describePlace(place, model.value)}: ${state === 'off' ? `off (${off_by})` : state === 'missing'
               ? `missing ${missing} on PATH` : 'not used for the explicit model override'}`
-        ).join('; '),
+        ).join('; ') || piProviderRefusal,
       }),
       run,
       presets: role.presets ?? [],
@@ -886,7 +887,12 @@ export function roleRegistry(
     }
     throw new Error('convention_not_found');
   }
-  /** Preserve authored fields and extras, but edit the same canonical Pi fields that dispatch reads. */
+  function fileRun(raw: RoleLayer['raw']): RolePlace[] {
+    return Array.isArray(raw.run) ? raw.run as RolePlace[] : [
+      Object.fromEntries(LEGACY_PLACE_KEYS.filter(key => key in raw).map(key => [key, raw[key]])) as unknown as RolePlace,
+    ];
+  }
+  /** Show only usable places in the editor, without migrating any authored launch fields. */
   function editableRun(role: Role, named?: string): RolePlace[] {
     const { layers, presets } = sources.get(role)!;
     const layer = layers.at(-1)!;
@@ -894,20 +900,17 @@ export function roleRegistry(
     const saved = name === null ? undefined : presets.get(name);
     // Legacy equality labels the file chain, but doesn't make the normalized preset its source.
     const selected = saved && (named !== undefined || saved.preset.run === role.run) ? saved : undefined;
-    const raw = selected?.raw.run ?? (Array.isArray(layer.raw.run) ? layer.raw.run as RolePlace[] : [
-      { harness: role.run[0]!.harness, ...Object.fromEntries(LEGACY_PLACE_KEYS.filter((key) => key in layer.raw).map((key) => [key, layer.raw[key]])) },
-    ]);
     const instructions = typeof layer.raw.instructions === 'string' ? layer.raw.instructions.trim() : undefined;
-    return raw.map((p, i) => {
+    return (selected?.raw.run ?? fileRun(layer.raw)).filter(p => !refusedPiPlace(p)).map((p, i) => {
       const configured = (selected?.preset.run ?? role.run)[i]!;
-      if (configured.harness !== 'pi') return { ...p, harness: configured.harness };
-      const { model: _model, thinking: _thinking, pi_args: _args, ...rest } = p;
-      return { ...rest, harness: configured.harness,
-        ...(p.pi_role === undefined && configured.pi_role !== instructions ? { pi_role: configured.pi_role } : {}),
-        ...(configured.model === undefined ? {} : { model: configured.model }),
-        ...(configured.thinking === undefined ? {} : { thinking: configured.thinking }),
-        ...(configured.pi_args === undefined ? {} : { pi_args: configured.pi_args }) };
+      return { ...p, harness: configured.harness,
+        ...(configured.harness === 'pi' && p.pi_role === undefined && configured.pi_role !== instructions ? { pi_role: configured.pi_role } : {}) };
     });
+  }
+  function retainRefused(run: RolePlace[], authored: RolePlace[]) {
+    const next = [...run];
+    authored.forEach((p, index) => { if (refusedPiPlace(p)) next.splice(index, 0, p); });
+    return next;
   }
   function savePreset(role: Role, change: PresetChange) {
     const { layers, presets } = sources.get(role)!;
@@ -924,27 +927,34 @@ export function roleRegistry(
     const next = { ...raw };
     if (!owner) { delete next.presets; delete next.hidden_presets; }
     const active = currentPreset(role);
-    const canonicalRun = (run: RolePlace[]) => {
-      const names = providerNames();
-      return run.map((place) => {
-        if (place.harness !== 'pi' || badPi(place, false)) return place;
-        const profile = place.pi_role ?? implicitPiProfile(file.instructions);
-        const pi = normalizePiPlacement(place, names, isPiProfile(profile) ? piRoleDefaults[profile].model : undefined);
-        if ('error' in pi) throw new Error(pi.error);
-        const { model: _model, thinking: _thinking, pi_args: _args, ...raw } = place;
-        return { ...raw,
-          ...(pi.model != null ? { model: pi.model } : {}),
-          ...(pi.thinking != null ? { thinking: pi.thinking } : {}),
-          ...(pi.pi_args?.length || place.pi_args?.length === 0 ? { pi_args: pi.pi_args } : {}) };
-      });
+    const patchModel = (place: RolePlace, model: string | undefined) => {
+      const next = { ...place };
+      if (model === undefined) delete next.model;
+      else next.model = model;
+      return next;
+    };
+    const editedRun = (edit: Extract<PresetChange, { op: 'run' }>, authored: RolePlace[]) => {
+      if (edit.modelIndex === undefined) return retainRefused(edit.run, authored);
+      let index = 0;
+      return authored.map(p => !refusedPiPlace(p) && index++ === edit.modelIndex
+        ? patchModel(p, edit.run[edit.modelIndex]?.model) : p);
     };
     if (change.op === 'select') {
       if (change.name !== null && !presets.has(change.name)) throw new Error('preset not found');
       if (raw.active_preset === change.name) return;
       next.active_preset = change.name;
     } else if (change.op === 'run' && (!raw.active_preset || active === null)) {
-      if (raw.active_preset !== undefined) next.active_preset = null;
-      replaceFileRun(next, canonicalRun(change.run), file.instructions);
+      if (change.modelIndex !== undefined) {
+        if (Array.isArray(raw.run)) next.run = editedRun(change, fileRun(raw));
+        else {
+          const model = change.run[change.modelIndex]?.model;
+          if (model === undefined) delete next.model;
+          else next.model = model;
+        }
+      } else {
+        if (raw.active_preset !== undefined) next.active_preset = null;
+        replaceFileRun(next, editedRun(change, fileRun(raw)), file.instructions);
+      }
     } else {
       const local = [...(next.presets ?? [])];
       const saved = active === null ? undefined : presets.get(active);
@@ -962,7 +972,8 @@ export function roleRegistry(
         if (!validPresetName(name)) throw new Error('bad preset name');
         if (change.op !== 'run' && presets.has(name)) throw new Error('preset name already exists');
         // Rename the saved definition, not a legacy file chain which only compares equal to it.
-        const run = change.op === 'rename' ? editableRun(role, active!) : canonicalRun(change.run);
+        const run = change.op === 'rename' ? retainRefused(editableRun(role, active!), saved!.raw.run)
+          : change.op === 'run' ? editedRun(change, saved!.raw.run) : change.run;
         const updated = { ...(change.op === 'run' || change.op === 'rename' ? saved?.raw : undefined), name, run };
         const at = local.findIndex((p) => p.name === name);
         if (at < 0) local.push(updated);
@@ -971,11 +982,11 @@ export function roleRegistry(
       }
       if (local.length || next.presets !== undefined) next.presets = local;
     }
-    if (next.can_continue === undefined && next.presets?.some((p) => p.run.some((place) => place.harness !== 'bro')))
+    if (next.can_continue === undefined && next.presets?.some(p => p.run.some(place => !refusedPiPlace(place) && place.harness !== 'bro')))
       next.can_continue = false;
     writeRoleRecord(rolesDir, target, next, owner ? raw : null);
   }
-  return { roles, invalid, invalidRole, assignment, routing, providerNames, placeDetails, convention, project, projectConfigIgnored,
+  return { roles, invalid, invalidRole, assignment, routing, placeDetails, convention, project, projectConfigIgnored,
     revision, editableRun, savePreset, setOptionalRoleEnabled };
 }
 
@@ -1106,9 +1117,12 @@ function typedRoleModels(
       const harness = normalizeHarness(place.harness);
       let model = typeof place.model === 'string' ? place.model : undefined;
       if (harness === 'pi') {
-        const pi_args = badStrings(place.pi_args) ? undefined : place.pi_args as string[] | undefined;
-        const resolved = normalizePiPlacement({ model, pi_args }, providerNames);
-        if (!('error' in resolved) && resolved.model) pi.push(resolved.model);
+        if (refusedPiPlace(place) || badStrings(place.pi_args)) continue;
+        const flags = piPlacementFlags(place.pi_args as string[] | undefined);
+        if (!('error' in flags)) {
+          const effective = flags.model ?? model;
+          if (effective) pi.push(canonicalPiModel(effective, providerNames));
+        }
         continue;
       }
       model = model?.trim();
@@ -1129,7 +1143,7 @@ export function placeCatalog(
   readJson: (file: string) => unknown = json,
   now = Date.now(),
   list: (directory: string) => string[] = entries,
-  discovered: ModelListCache | null = readModelListCache(hudHome, now, readJson, true)
+  { modelLists: discovered, providerNames } = readPlacementCatalog(hudHome, now)
 ): PlaceCatalog {
   const safe = (file: string) => {
     try {
@@ -1150,7 +1164,7 @@ export function placeCatalog(
         bro: SHIPPED_MODELS_CATALOG.harnesses.bro,
       };
   const extra = asRecord(safe(join(hudHome, 'harnesses.json')).catalog);
-  const typed = typedRoleModels(hudHome, safe, list, piProviderNames(discovered?.pi));
+  const typed = typedRoleModels(hudHome, safe, list, providerNames);
   const sPi = asRecord(shipped.pi),
     ePi = asRecord(extra.pi);
   const sCli = asRecord(shipped.cli),
@@ -1203,7 +1217,7 @@ function replaceFileRun(next: Record<string, unknown>, run: readonly RolePlace[]
     for (const key of LEGACY_PLACE_KEYS) delete next[key];
   }
   next.run = run;
-  if (next.can_continue === undefined && run.some((p) => p && (p.harness === 'pi' || p.harness === 'cli')))
+  if (next.can_continue === undefined && run.some(p => p && !refusedPiPlace(p) && (p.harness === 'pi' || p.harness === 'cli')))
     next.can_continue = false;
 }
 function writeRoleRecord(rolesDir: string, target: string, next: Record<string, unknown>, expected: Record<string, unknown> | null) {

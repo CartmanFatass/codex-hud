@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import { cliKinds } from '../../roles/cli-kinds.js';
 import { HarnessSwitchError } from '../../roles/harness-switches.js';
-import { currentPreset, readExhausted, roleRegistry, piThinkingFlag, piSwitches, type RolePlace, type Role } from '../../roles/roster.js';
+import { currentPreset, readExhausted, roleRegistry, hasPiProviderFlag, piPlacementFlags, piProviderRefusal, piSwitches, type RolePlace, type Role } from '../../roles/roster.js';
 import { defaultImpRoute, pickEvenPreset } from '../imp-routing.js';
 import type { PiOptions, Job, JobRoute } from '../job-contracts.js';
 import { hudHome, bundled, json } from '../store/job-store.js';
@@ -53,6 +53,7 @@ function placeOptions(args: Args, candidate: Assignment['places'][number], advis
   if (args.pi_args !== undefined && place.harness !== 'pi') return invalid();
   const piArgs = advisor ? undefined : args.pi_args === undefined ? options.pi_args : args.pi_args;
   if (piArgs !== undefined) {
+    if (hasPiProviderFlag(piArgs)) return invalid(piProviderRefusal);
     if (!validPiArgs(piArgs)) return invalid();
     if (piArgs.some((value) => /^--(?:orchestrator|notify)(?:=|$)/.test(value)))
       return invalid('pi_args cannot override --orchestrator or --notify caller binding');
@@ -63,7 +64,8 @@ function placeOptions(args: Args, candidate: Assignment['places'][number], advis
     options.pi_args = piArgs;
   }
   if (advisor && place.harness === 'pi') options.pi_args = [];
-  return { place, options, thinkingFromArgs: candidate[piThinkingFlag] };
+  const flags = piPlacementFlags(place.pi_args);
+  return { place, options, thinkingFromArgs: 'thinking' in flags && flags.thinking !== undefined };
 }
 
 // An in-place land retry uses its original worktree but still belongs to the registered main project's roster.

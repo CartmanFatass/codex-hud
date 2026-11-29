@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Job } from '../job-contracts.js';
 import { sonicSession } from '../sonic-session.js';
-import type { Role } from '../../roles/roster.js';
+import { hasPiProviderFlag, piPlacementFlags, piProviderRefusal, type Role } from '../../roles/roster.js';
 import { sessionProtocolTools, sonicProtocolTools, writeContract } from '../../harness/pi/worker/contract.js';
 import { isPiProfile, piProfileError, piRoleDefaults } from '../../roles/pi-defaults.js';
 
@@ -67,7 +67,12 @@ export function piWorkerArgv(
   }
   const advisor = Boolean(job.selection_advisor);
   if (advisor) args.push('--no-context-files', '--no-skills', '--tools', 'hud_report');
-  const extra = advisor ? [] : [...(job.pi_args ?? [])];
+  // The selected model/effort already account for these flags and any one-job overrides.
+  const configured = advisor ? undefined : job.pi_args;
+  if (hasPiProviderFlag(configured)) throw Error(piProviderRefusal);
+  const flags = piPlacementFlags(configured);
+  if ('error' in flags) throw Error(flags.error);
+  const extra = flags.extras;
   // R2: MCP never auto-loads from ambient MCP config files; only on explicit mcp: true, role mcp_servers, or --mcp-config.
   const mcp = job.mcp ?? (Boolean(role.mcp_servers?.length) || extra.some(arg => /^--mcp-config(?:=|$)/.test(arg)));
   for (const pkg of advisor ? [] : [...(mcp ? ['pi-mcp-adapter'] : []), ...(job.lens ? ['pi-lens'] : [])]) {

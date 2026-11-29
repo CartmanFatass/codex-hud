@@ -145,7 +145,7 @@ test('pinned Pi provider and local model control subscription admission and the 
   fs.mkdirSync(join(f.env.HUD_HOME, 'roles'), { recursive: true });
   const model = 'anthropic/claude-fixture';
   const pi = { harness: 'pi', pi_role: 'implementer' };
-  const run = [{ ...pi, model: 'openai/gpt-fixture', pi_args: ['--provider=openrouter', '--model', model] }];
+  const run = [{ ...pi, model: `openrouter/${model}` }];
   writeFixtureFile(join(f.env.HUD_HOME, 'roles', 'imp.json'), JSON.stringify({
     role: 'imp', can_continue: true, run, active_preset: 'configured', presets: [
       { name: 'configured', run }, { name: 'direct', run: [{ ...pi, model }] },

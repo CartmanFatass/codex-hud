@@ -147,7 +147,7 @@ test('Pi quota refusals mark the resolved provider and local model rather than t
   const f = await fixture(t);
   const model = 'anthropic/claude-fixture', fallback = 'openai/gpt-fixture';
   fallbackRole(f, 'quota-check', [
-    { harness: 'pi', model: fallback, pi_args: ['--provider', 'openrouter', `--model=${model}`] },
+    { harness: 'pi', model: fallback, pi_args: [`--model=openrouter/${model}`] },
     { harness: 'pi', model: fallback },
   ]);
   writeFixtureFile(join(f.env.HOME, 'quota-pi-model'), `openrouter/${model}`);
@@ -174,7 +174,7 @@ test('create refuses caller Pi placement flags and does not inherit placement ov
   const receipt = JSON.parse(fs.readFileSync(join(next.task_dir, 'job.json')));
   assert.equal(receipt.model, owner.model);
   assert.equal(receipt.thinking, owner.thinking);
-  assert.equal(receipt.place.pi_args, undefined);
+  assert.deepEqual(receipt.place.pi_args, owner.pi_args);
 });
 
 test('one-job Pi model and thinking overrides beat configured Pi flags', async t => {

@@ -13,12 +13,14 @@ import { isModelToken, modelSourceStatus, type ModelListCache } from './model-di
 import { placeKey } from './exhausted.js';
 import {
   attributePiModel,
+  canonicalPiModel,
   clearExhausted,
   currentPreset,
   validPresetName,
   harnessDefaults,
   BRO_TOOLS,
   evaluatePlaces,
+  piPlacementFlags,
   qualifiedPiProvider,
   placeCatalog,
   roleRegistry,
@@ -111,6 +113,7 @@ export interface ModelLists {
   editor?: {
     off: string[];
     quota: Record<string, number>;
+    providerNames?: ReadonlyMap<string, string>;
     piThinking: string[];
     cliThinking: string[];
     broThinking?: string[];
@@ -155,7 +158,7 @@ export function controlFacts(
   const roles: RoleFact[] = [];
   const context = registry.routing(now), { disabled, has, providers } = context;
   const { modelLists } = context;
-  const catalog = placeCatalog(hudHome, BUNDLED, readJson, now, list, modelLists);
+  const catalog = placeCatalog(hudHome, BUNDLED, readJson, now, list, context);
   const table = harnessDefaults(hudHome, BUNDLED, readJson);
   const referenced = new Set(providers.keys());
   const uses = new Map<string, HarnessSwitchFact['uses']>();
@@ -179,7 +182,7 @@ export function controlFacts(
       if (collect && provider) referenced.add(provider);
       let piModel: PlaceFact['piModel'];
       if (place.harness === 'pi') {
-        const fallback = place.model === undefined ? model : registry.placeDetails(role, { ...place, model: undefined }).model;
+        const fallback = place.model === undefined ? model : registry.placeDetails(role, { ...place, model: undefined }, context.providerNames).model;
         const { effective: defaultId, provider: defaultProvider } = attributePiModel(fallback.value, context);
         const defaultMark = context.exhausted.get(placeKey({ harness: 'pi' }, fallback.value));
         piModel = {
@@ -215,7 +218,7 @@ export function controlFacts(
     }
     const editorPlace = (raw: RolePlace, fact: PlaceFact): DraftPlace => {
       if (raw.harness !== 'pi') return { raw, fact };
-      const defaults = registry.placeDetails(role, { ...raw, model: undefined, thinking: undefined });
+      const defaults = registry.placeDetails(role, { ...raw, model: undefined, thinking: undefined }, context.providerNames);
       return { raw, fact, defaultModel: defaults.model.value, defaultThinking: defaults.thinking.value,
         defaultProvider: attributePiModel(defaults.model.value, context).provider };
     };
@@ -236,7 +239,7 @@ export function controlFacts(
         const reviewed = run === role.run ? assigned : registry.assignment(role, now, undefined, context, { preset: name });
         return { name, next: destination(reviewed.places.find((p) => p.state === 'active')),
           places: reviewed === assigned ? places : reviewed.places.map((entry) => toFact(entry)),
-          ...(reviewed.places.every((p) => p.state === 'off') ? { offBy: [...new Set(reviewed.places.map((p) => p.off_by))].join(' ') } : {}) };
+          ...(reviewed.places.length && reviewed.places.every((p) => p.state === 'off') ? { offBy: [...new Set(reviewed.places.map((p) => p.off_by))].join(' ') } : {}) };
       }),
       fileChain: role.presets?.some((p) => p.run === role.run)
         ? registry.assignment(role, now, undefined, context, { preset: null }).places.map((entry) => toFact(entry)) : places,
@@ -272,6 +275,7 @@ export function controlFacts(
       cliStatus: { agy: modelSourceStatus(modelLists, 'agy'), grok: modelSourceStatus(modelLists, 'grok') },
       cli: catalog.cli.models, bro: catalog.bro.models,
       editor: { off: [...disabled], quota: Object.fromEntries([...context.exhausted].map(([id, mark]) => [id, Date.parse(mark.until)])),
+        providerNames: context.providerNames,
         piThinking: catalog.pi.thinking, cliThinking: catalog.cli.thinking, broThinking: [...SHIPPED_MODELS_CATALOG.harnesses.bro.thinking], flowKinds: catalog.bro.kinds },
     },
     harnessSwitches,
@@ -365,12 +369,24 @@ function harnessOptions(role: Role, table: Record<string, HarnessDefault>, catal
 }
 /** The same routing order as a saved chain, using the Control snapshot rather than doing I/O during paint. */
 export function previewDraft(run: DraftPlace[], lists: ModelLists, now: number): PlaceFact[] {
-  const { quota = {}, off = [] } = lists.editor ?? {};
-  return evaluatePlaces(run.map(({ raw, fact, defaultModel, defaultProvider }) => {
-    const mark = quota[placeKey(raw, defaultModel)];
-    const provider = raw.model === undefined ? defaultProvider : qualifiedPiProvider(raw.model);
-    return { place: raw, fact, missing: fact.missing,
-      switch_ids: raw.harness === 'pi' ? ['pi', ...(provider ? [`pi:${provider}`] : [])] : [placeSwitch(raw)],
+  const { quota = {}, off = [], providerNames } = lists.editor ?? {};
+  return evaluatePlaces(run.map(({ raw, fact, defaultModel, defaultProvider, defaultThinking }) => {
+    let place = raw;
+    let provider;
+    if (raw.harness === 'pi') {
+      const flags = piPlacementFlags(raw.pi_args);
+      const authored = ('model' in flags ? flags.model : undefined) ?? raw.model;
+      const model = authored === undefined ? undefined : canonicalPiModel(authored, providerNames);
+      const thinking = ('thinking' in flags ? flags.thinking : undefined) ?? raw.thinking;
+      provider = model === undefined ? defaultProvider : qualifiedPiProvider(model);
+      place = { ...raw, model };
+      fact = { ...fact, model: model ?? defaultModel ?? fact.model, provider: provider ?? null,
+        thinking: thinking ?? defaultThinking ?? fact.thinking, inheritedThinking: thinking === undefined && fact.inheritedThinking,
+        ...(fact.piModel && { piModel: { ...fact.piModel, current: model ?? fact.piModel.defaultId, isDefault: model === undefined } }) };
+    }
+    const mark = quota[placeKey(place, defaultModel)];
+    return { place, fact, missing: fact.missing,
+      switch_ids: place.harness === 'pi' ? ['pi', ...(provider ? [`pi:${provider}`] : [])] : [placeSwitch(place)],
       until: mark !== undefined && mark > now ? new Date(mark).toISOString() : undefined };
   }), new Set(off)).map(({ fact, state, off_by, until }) => ({ ...fact, state, offBy: off_by, until: until ? Date.parse(until) : undefined }));
 }

@@ -226,7 +226,8 @@ export function createPanelActions(home: string, cwd: string, visits: ProjectVis
           break;
         }
         case 'preset-edit': {
-          const { type: _type, modelIndex, ...edit } = action;
+          const { type: _type, ...edit } = action;
+          const modelIndex = edit.op === 'run' ? edit.modelIndex : undefined;
           const done = editPreset(home, host.shownRoot(), process.env, edit);
           const chainSave = modelIndex === undefined && state.overlay?.kind === 'control-chain' ? state.overlay : undefined;
           if (modelIndex === undefined && done.ok) {

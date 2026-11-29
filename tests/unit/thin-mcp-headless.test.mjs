@@ -193,7 +193,7 @@ test('selection advisor popup hides and reopens one native conversation, with in
   write(join(home, 'display/model-lists.json'), JSON.stringify({ version: 1, fetchedAt: Date.now(), pi: [direct, model] }));
   for (const role of ['oracle', 'second-advisor']) write(join(roles, `${role}.json`), JSON.stringify({ role,
     instructions: role, run: role === 'oracle' ? [
-      { harness: 'pi', pi_role: 'architect', pi_args: ['--provider', 'OpenRouter', '--model', direct, '--verbose'] },
+      { harness: 'pi', pi_role: 'architect', model, pi_args: ['--verbose'] },
       { harness: 'pi', pi_role: 'architect', model: direct },
     ] : [{ harness: 'pi', pi_role: 'architect' }], prewalk: 'on', can_continue: false }));
   setHarnessDisabled(home, 'pi:anthropic', true);
