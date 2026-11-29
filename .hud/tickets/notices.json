@@ -71,9 +71,15 @@
           "done": false
         }
       ],
-      "comments": [],
+      "comments": [
+        {
+          "at": "2026-11-29T16:58:12.385Z",
+          "author": "main",
+          "text": "Main decision on stop j1e06eb78499a0a13 (standalone hud-notify with an unpublished QUESTION qN): no cut without the owner. That lane keeps its current tested behaviour as one named compatibility exception. When resolveRequest returns unknown and the caller is the standalone hud-notify entry (src/runtime/notify.ts), the message is still forwarded with its old reply hint. The exception lives in one place with a comment that points to owner-cuts N8; every other consumer treats unknown as not actionable. The tests at hud-watch.test.mjs:1281-1307 and thin-mcp-read-wait-send.test.mjs:442-483 stay green unchanged. The owner decides later whether that lane becomes informational only (cut N8)."
+        }
+      ],
       "created_at": "2026-11-29T15:31:23.503Z",
-      "updated_at": "2026-11-29T15:31:23.503Z"
+      "updated_at": "2026-11-29T16:58:12.385Z"
     },
     {
       "number": 3,

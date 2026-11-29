@@ -14,12 +14,14 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
   - ARCHITECTURE §8 has the new Domain modelling rules (ba206afe).
   - Deep reviews are done for queue-land, notices and projection (`tmp/tasks/DESIGN-REVIEW/deep/<area>/{oracle,carbon}.md`).
     Merged refactor runs, each with a bounded escalation rule (repair only on a named violated property):
-    - notices/01-03, run qa7cd61086c106006;
+    - notices/01-03, run qa7cd61086c106006: 01 landed. 02 stopped over the standalone `hud-notify` lane (main kept the
+      current behaviour as one named exception; owner cut N8) and was sent again standalone as j320f8a360f02a4f5; land
+      it by hand and give it one review.
     - projection/01-03, run q07eb350093bb13ac (03 waits on notices/02);
     - queue-land/01-03, run qa60b15a16a0935b8 (01 waits on review-process, 02 on notices/01).
   - Dispatch deep review: dispatch it once place-identity lands. Include scouts and helper Sonics having no cap, and
     the one-off agy preflight failure (jacfa0569d7c8d1a3).
-  - **Owner request:** choose the cuts in `tmp/tasks/DESIGN-REVIEW/owner-cuts.md` (17 rows, main's recommendation
+  - **Owner request:** choose the cuts in `tmp/tasks/DESIGN-REVIEW/owner-cuts.md` (18 rows, main's recommendation
     per row; N3 and Q6 need spec sentences approved).
   - place-identity/01-03 (design `tmp/tasks/PLACE-IDENTITY/design.md`, cut C only): run q3035dad6f0596931.
     role-presets/20-21 and repair-route/04 are wontfix as superseded.
