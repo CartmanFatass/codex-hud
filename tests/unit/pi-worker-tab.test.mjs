@@ -1,5 +1,6 @@
 // Ported tab-policy, tab-lifecycle, async-ask, clean-exit, tab UI, and piWorkerArgv tests on a fake Pi with fake timers.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -23,11 +24,13 @@ import {
 import { installWorkerUi } from '../../dist/harness/pi/worker/tab-ui.js';
 import { trackTps } from '../../dist/harness/pi/worker/tps.js';
 import { piWorkerArgv } from '../../dist/mcp/dispatch/pi-worker-argv.js';
+import { piReportSettlement } from '../../dist/mcp/pi-read-settlement.js';
 import { stripAnsi } from '../../dist/render/colors.js';
+import { reportSignature } from '../../dist/roles/cli-turn.js';
 import { getJobIndexCache } from '../../dist/roles/job-index-cache.js';
 import { readSelectionExcerpts, recordSelectionNote } from '../../dist/roles/selection-excerpts.js';
 import { nextQuestionNumber, publishQuestion, readQuestionAnswer } from '../../dist/worker/qa.js';
-import { waitSonic } from '../../dist/worker/tools.js';
+import { finishReport, waitSonic } from '../../dist/worker/tools.js';
 import { createFooterHost, piPackage } from '../fakes/pi.mjs';
 import { checkout, job as landJob } from '../helpers/thin-mcp-land.mjs';
 import { until } from '../helpers/thin-mcp-harness.mjs';
@@ -115,10 +118,11 @@ function makeLifecycleFixture(t, {
   const jobId = 'j1111111111111111';
   const dir = join(jobsDir, jobId);
   fs.mkdirSync(join(dir, 'qa'), { recursive: true });
-  fs.writeFileSync(join(dir, 'job.json'), JSON.stringify({
+  const job = {
     job: jobId, role, cwd: root, request_key: 'synthetic', created_at: new Date().toISOString(),
     dispatch_exit_code: 0, stderr_tail: '',
-  }));
+  };
+  fs.writeFileSync(join(dir, 'job.json'), JSON.stringify(job));
   fs.writeFileSync(join(dir, 'SESSION.txt'), `TASK=${jobId}\nTAB=w4E:t2\nLEFT=w4E:p2\nPRIMARY=${jobId}-primary\n`);
   const sessionFile = join(root, 'session.jsonl');
   fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', id: 'test-session', cwd: root }) + '\n');
@@ -180,6 +184,7 @@ function makeLifecycleFixture(t, {
   });
   return {
     root, dir, out, statusFile, ctx, pi, controller, emit, sentMessages, sentUsers,
+    worker: { dir, root: jobsDir, job },
     writeReport: (body) => fs.writeFileSync(out, body ?? `Synthetic report ${++reportSeq} ${'x'.repeat(reportSeq)}\n`),
     status: () => JSON.parse(fs.readFileSync(statusFile, 'utf8')),
     shutdowns: () => shutdowns,
@@ -421,6 +426,60 @@ test('tab-lifecycle: one-shot closes cleanly after settled and defers/rechecks q
   assert.equal(s.state, 'closed');
   assert.equal(s.output_written, true);
   assert.equal(s.idle_deadline_at, null, 'one-shots never advertise idle grace');
+});
+
+function statusReceipt(f) {
+  const receipt = getJobIndexCache(f.root).readStatus(f.worker.job.job);
+  assert.equal(receipt.status, 'ok');
+  return receipt.value;
+}
+
+test('tab-lifecycle: settles the signed report bytes and clears the signature on a new turn', async (t) => {
+  const f = makeLifecycleFixture(t, { role: 'imp', timing: makeFakeClock().timing });
+  await f.emit('session_start');
+  await f.emit('before_agent_start');
+  const text = '## Synthetic report\n\nRésumé complete.\n';
+  await finishReport(f.worker, undefined, text);
+  const expected = `${fs.statSync(f.out).mtimeMs}:${Buffer.byteLength(text)}:${createHash('sha256').update(text).digest('hex')}`;
+
+  await f.emit('agent_settled');
+  const settled = statusReceipt(f);
+  assert.equal(settled.state, 'idle_grace');
+  assert.equal(settled.output_written, true);
+  assert.ok(settled.settled_at);
+  assert.equal(settled.declared_report_sig, expected);
+
+  await f.emit('before_agent_start');
+  const working = statusReceipt(f);
+  assert.equal(working.settled_at, null);
+  assert.equal(Object.hasOwn(working, 'declared_report_sig'), false);
+});
+
+test('tab-lifecycle: replacement inside the turn window cannot change the recorded signature', async (t) => {
+  const f = makeLifecycleFixture(t, { role: 'imp', timing: makeFakeClock().timing });
+  const reportTime = Math.floor(Date.now() / 1000) - 1;
+  const job = { ...f.worker.job, resume_s: 60, created_at: new Date((reportTime - 1) * 1000).toISOString() };
+  await f.emit('session_start');
+  await f.emit('before_agent_start');
+  await finishReport({ ...f.worker, job }, undefined, 'Synthetic original.\n');
+  fs.utimesSync(f.out, reportTime, reportTime); // Give both versions the same mtime inside the turn.
+  await f.emit('agent_settled');
+  const original = statusReceipt(f);
+  assert.equal(original.declared_report_sig, reportSignature(f.dir));
+
+  const replacement = join(f.dir, 'replacement.md');
+  fs.writeFileSync(replacement, 'Synthetic replaced.\n');
+  fs.utimesSync(replacement, reportTime, reportTime);
+  fs.renameSync(replacement, f.out);
+  await f.emit('agent_settled');
+  await f.emit('session_shutdown');
+  const { declared_report_sig: recorded, ...legacy } = statusReceipt(f);
+  assert.equal(recorded, original.declared_report_sig);
+  assert.equal(legacy.settled_at, original.settled_at);
+  const current = reportSignature(f.dir);
+  assert.deepEqual(recorded.split(':', 2), current.split(':', 2));
+  assert.notEqual(recorded, current);
+  assert.deepEqual(JSON.parse(piReportSettlement(f.dir, job, legacy)), [job.created_at, legacy.settled_at, current]);
 });
 
 function makeSonicChild(f) {

@@ -60,7 +60,9 @@ export function readDirSafe(dir: string): string[] {
 }
 
 /** Read a regular file through one fd without following a leaf symlink or blocking on a FIFO. */
-export function readRegularNoFollow(file: string): { data: Buffer; stat: fs.Stats } | null {
+export function readRegularNoFollow(file: string): { data: Buffer; stat: fs.Stats } | null;
+export function readRegularNoFollow(file: string, bigint: true): { data: Buffer; stat: fs.BigIntStats } | null;
+export function readRegularNoFollow(file: string, bigint = false): { data: Buffer; stat: fs.Stats | fs.BigIntStats } | null {
   let fd: number;
   try {
     fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW);
@@ -70,7 +72,7 @@ export function readRegularNoFollow(file: string): { data: Buffer; stat: fs.Stat
     throw error;
   }
   try {
-    const stat = fs.fstatSync(fd);
+    const stat = bigint ? fs.fstatSync(fd, { bigint: true }) : fs.fstatSync(fd);
     return stat.isFile() ? { data: fs.readFileSync(fd), stat } : null;
   } finally {
     fs.closeSync(fd);

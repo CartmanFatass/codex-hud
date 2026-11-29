@@ -40,6 +40,46 @@
       "comments": [],
       "created_at": "2026-11-29T16:28:00.627Z",
       "updated_at": "2026-11-29T17:00:29.055Z"
+    },
+    {
+      "number": 2,
+      "title": "Herdr preflight repair: pre-launch evidence for ticket reruns; direct/queued policy through fallback; resume queues before probing",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "dispatch-fixes/01"
+      ],
+      "what": "Repairs dispatch-fixes/01 (landed 524f515e) after milestone review jeea52e39df4c34aa. Three verified gaps:\n\n1. `launchFailed` in `src/mcp/ticket-queue.ts` (about 101-106) re-adopts jobs that provably never launched when their exit_reason is not in its six-string allowlist. Example: Herdr rejects `agent.start` with `workspace_not_found`; `startDirectAgent` (`src/mcp/dispatch/direct-exec.ts` about 119-125) classifies it as pre-spawn (`preInput: true`), but `launchFailure` keeps the RPC code and `finishLaunch` (`src/mcp/dispatch/orchestrator.ts` about 1612-1640) writes `exit_reason: workspace_not_found`, so a fresh `hud_tickets run` carries the failed job forward. Same for other DIRECT_PRE_SPAWN_ERROR_CODES, `workflow_input_changed`, etc. Fix: have the producer record positive evidence that dispatch ended before input (for example a `pre_input: true` field on the failed STATUS when `result.preInput` and not launch-unknown), and make `launchFailed` read that instead of the error-code list. Unknown launches (`launch_unknown`, cleanupFailed without session) stay ineligible for automatic replay. Remove the consumer-side string list once the field is available (keep reading old `herdr_fork_required`/`dispatch_failed` statuses only if needed for jobs written before this change).\n\n2. The direct-vs-queued policy only applies to the first placement (`orchestrator.ts` about 910-916). In the placement loop (about 1453-1477), an unanswered probe at a fallback place (e.g. headless pre-input refusal then managed tab, see `tests/unit/thin-mcp-imp-routing.test.mjs` 'standard/headless falls back to the active tab...') writes a queued receipt and returns success to a direct `hud_create`. Carry the direct/ticket-admission policy into the loop: a direct create gets retryable `herdr_no_answer` and the job is not recorded as failed or queued; a queued admission keeps today's wait behavior.\n\n3. `reopenJob` probes Herdr (`orchestrator.ts` about 1755-1767) before the capacity check and `queued_resume` write (about 1802-1825). With the role cap full and no pong, `hud_send` to a resumable closed tab now returns `herdr_no_answer` and drops the message, contrary to `docs/reference.md` (native resume queues when no slot). The probe also runs before the answer-file path, so answering one of several open questions now needs a live socket. Fix: write answers and check capacity/persist a blocked queued resume first, without probing; probe (outside the concurrency lock) only when a slot may actually be reserved, matching the admission order of a new queued job.\n\nTests with the fake socket (`tests/helpers/thin-mcp-harness.mjs`): one per gap. No Herdr protocol change; stop and report if one is needed. Build and run touched tests only through `~/projects/MyHUD/tmp/env.sh`.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A fresh hud_tickets run after a Herdr pre-spawn rejection with a code outside the old allowlist (e.g. workspace_not_found) starts a new job; a launch-unknown failure is still not replayed automatically; ticket-queue no longer decides from a list of error-code strings",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "A direct hud_create whose Herdr probe first happens at a fallback place and gets no answer returns retryable herdr_no_answer, writes no queued receipt and records no failed job; a queued admission in the same situation stays queued",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "With the role cap full and the ping withheld, hud_send to a resumable closed job queues the continuation on the same job (queued: true) without probing; answering one of several open questions does not probe Herdr",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "npm test, npm run test:mjs and check:fixtures pass",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T17:08:25.821Z",
+      "updated_at": "2026-11-29T17:08:25.821Z"
     }
   ]
 }

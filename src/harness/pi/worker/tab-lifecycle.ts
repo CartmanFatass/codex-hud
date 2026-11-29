@@ -5,10 +5,11 @@ import { performance } from 'node:perf_hooks';
 import type { JobStatus } from '../../../mcp/job-contracts.js';
 import { jobFiles } from '../../../mcp/paths.js';
 import { recordQuestionTimeout } from '../../../roles/job-archive.js';
-import { getJobIndexCache } from '../../../roles/job-index-cache.js';
+import { reportSignatureOf } from '../../../roles/cli-turn.js';
+import { fileStampOf, getJobIndexCache, statsMtimeMs } from '../../../roles/job-index-cache.js';
 import { formatSelectionMessage } from '../../../roles/select-send.js';
 import { markSelectionNotesDelivered, pendingSelectionNotes } from '../../../roles/selection-excerpts.js';
-import { writeJsonPrivate } from '../../../utils/atomic-fs.js';
+import { readRegularNoFollow, writeJsonPrivate } from '../../../utils/atomic-fs.js';
 import { procStat } from '../../../utils/proc.js';
 import { readQuestionAnswer, watchQaDir, type PublishedQuestion } from '../../../worker/qa.js';
 import { sonicChildren, sonicCollectPrompt } from '../../../worker/sonic-jobs.js';
@@ -75,10 +76,15 @@ function signature(file?: string): string | null {
   if (!file) return null;
   try {
     const s = statSync(file, { bigint: true });
-    return s.isFile() && s.size > 0 ? `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}` : null;
+    return s.isFile() && s.size > 0 ? fileStampOf(s) : null;
   } catch {
     return null;
   }
+}
+
+function observeReport(file: string) {
+  try { return readRegularNoFollow(file, true); }
+  catch { return null; }
 }
 
 function canonical(file: string): string {
@@ -142,6 +148,7 @@ export function installTabLifecycle(pi: WorkerPi, options: TabLifecycleOptions):
   let started = '';
   let ended: string | null = null;
   let settledAt: string | null = null;
+  let settledReportSig: string | undefined;
   let lastSnapshot = '';
   let linkedSession: string | undefined;
   let stagedNotes: string[] = [];
@@ -202,6 +209,7 @@ export function installTabLifecycle(pi: WorkerPi, options: TabLifecycleOptions):
       output_written: outputWritten,
       effort_source: options.effortSource ?? 'role-default',
       settled_at: settledAt,
+      declared_report_sig: settledReportSig,
       warm: { admitted_count: admittedCount, admitted_usd: admitted, cap_usd: warmCapUsd, last_decision: lastDecision },
       started_at: started,
       idle_deadline_at: deadlineAt,
@@ -462,6 +470,7 @@ export function installTabLifecycle(pi: WorkerPi, options: TabLifecycleOptions):
 
   function settleTurn(ctx: WorkerContext, aborted: boolean): void {
     if (!active() || closing || !ownsPendingQuestions(ctx)) return;
+    if (settled) return deferredExit(ctx); // Keep the original observation until a new turn starts.
     const cancelledQuestions = asyncQuestions.size > 0;
     if (cancelledQuestions) {
       if (!aborted && !runError && !failed && !stopRequested()) {
@@ -504,8 +513,12 @@ export function installTabLifecycle(pi: WorkerPi, options: TabLifecycleOptions):
     settled = true;
     turnStarted = false;
     settledAt = new Date().toISOString();
-    const current = signature(outputPath);
-    outputWritten = !cancelledQuestions && current !== null && current !== baseline;
+    const report = cancelledQuestions ? null : observeReport(outputPath);
+    const current = report?.data.length ? fileStampOf(report.stat) : null;
+    outputWritten = current !== null && current !== baseline;
+    settledReportSig = outputWritten && report?.data.toString('utf8').trim()
+      ? reportSignatureOf(report.data, statsMtimeMs(report.stat.mtimeNs))
+      : undefined;
     failed ||= aborted || runError !== null || !outputWritten;
     if (failed) error ??= aborted ? 'agent aborted' : runError ?? 'output missing, empty or unchanged';
     const grace = policy === 'implementer' && !failed;
@@ -557,6 +570,7 @@ export function installTabLifecycle(pi: WorkerPi, options: TabLifecycleOptions):
     waitingToSettle = false;
     outputWritten = false;
     settledAt = null;
+    settledReportSig = undefined;
     state = 'working';
     publish(ctx);
     stagedNotes = [];

@@ -6,12 +6,16 @@ import { jobFiles } from '../mcp/paths.js';
 import type { Turn, DoneReceipt } from '../mcp/job-contracts.js';
 export type { Turn, DoneReceipt } from '../mcp/job-contracts.js';
 
+export function reportSignatureOf(body: Buffer, mtimeMs: number): string {
+  return `${mtimeMs}:${body.length}:${createHash('sha256').update(body).digest('hex')}`;
+}
+
 export function reportSignature(dir: string): string | null {
   try {
     const file = join(dir, jobFiles.report);
     const body = fs.readFileSync(file);
     if (!body.toString('utf8').trim()) return null;
-    return `${fs.statSync(file).mtimeMs}:${body.length}:${createHash('sha256').update(body).digest('hex')}`;
+    return reportSignatureOf(body, fs.statSync(file).mtimeMs);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;

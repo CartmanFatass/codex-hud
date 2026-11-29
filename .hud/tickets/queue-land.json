@@ -117,7 +117,7 @@
       "number": 4,
       "title": "Native Pi tab settlement persists the observed report signature",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -128,17 +128,24 @@
         {
           "id": 1,
           "text": "A native Pi tab that settles a declared report records in declared_report_sig the signature of exactly the bytes it observed",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Replacing report.md after settlement leaves the recorded signature unchanged, so a later verifier can detect the mismatch; receipts without the field read as before",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T17:25:07.675Z",
+        "job": "j0ff84b95901b6b96",
+        "flow": "f0ff84b95901b6b96",
+        "replay_base": "524f515e3003c682409142d4e018768675f5e5ed",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T16:37:53.162Z",
-      "updated_at": "2026-11-29T16:37:53.162Z"
+      "updated_at": "2026-11-29T17:25:07.675Z"
     }
   ]
 }
