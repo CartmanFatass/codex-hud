@@ -19,18 +19,18 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
       When 03 settles, run `notices` again; 02 is wontfix, so the stopped jobs j1e06eb78499a0a13 and j320f8a360f02a4f5
       are not adopted. The `hud-notify` unpublished-question lane stays as one named exception (owner cut N8).
     - projection/01-03, run q07eb350093bb13ac (03 waits on notices/04);
-    - queue-land/01-03, run qa60b15a16a0935b8 (01 waits on review-process, 02 on notices/01).
+    - queue-land/01-03, rerun qda94ec55e5a5fa75 (failed job j7da30f71aafc68da dropped as pre-launch).
   - Dispatch deep review: dispatch it once place-identity lands. Include scouts and helper Sonics having no cap, and
     the one-off agy preflight failure (jacfa0569d7c8d1a3).
   - **Owner request:** choose the cuts in `tmp/tasks/DESIGN-REVIEW/owner-cuts.md` (19 rows, main's recommendation
     per row; N3 and Q6 need spec sentences approved).
   - place-identity/01-03 (design `tmp/tasks/PLACE-IDENTITY/design.md`, cut C only): run q3035dad6f0596931.
     role-presets/20-21 and repair-route/04 are wontfix as superseded.
-  - review-process/01-02: run q1e846ab88c623a05.
+  - review-process/01-05 landed; milestone review j626739db901ae4ce accepted (run q1e846ab88c623a05).
   - worker-guard/01-05 landed; run stopped at the third bypass of the same kind (D-2026-11-29-09). Oracle writes
     `tmp/tasks` only with the native write tool. The guard's next step is the owner's choice (owner-cuts G1).
   - dispatch-fixes/01 (a herdr preflight timeout is retried, not reported as a wrong fork): run q67cc498ff1c3f7a4.
-    queue-land/04 landed (93ccacc7); queue-land/01-03 rerun after dispatch-fixes lands, without re-adopting j7da30f71aafc68da.
+    01 landed; repair 02 (pre-launch evidence field, fallback policy, resume order) running. queue-land/04 landed (93ccacc7).
   - Settings: repairs on plain `sol`, `frontier-imp` paused; Sonic even pool (deepseek, qwen); machine cap 4, sonic
     4, imp 2. Scouts and helper Sonics are not capped (input for the dispatch review).
 - 2026-11-28 (owner asked for advice on the mature project; decisions in this session): Objective `land-flow`:
