@@ -54,6 +54,8 @@ export function controlHeader(input: MonitorData, state: MonitorState, width: nu
 export function controlHints(data: ProjectSnapshot | undefined, item?: string): string[] {
   const role = data?.roles.find((r) => r.role === controlRoleOf(item));
   if (role) {
+    if (role.refused?.length) return [...(role.role === 'council' ? ['g grant once'] : []), 'o file',
+      ...(role.optionalEnabled === false ? [] : ['⏎ chain']), 'h harnesses'];
     const toggle = [...(role.role === 'council' ? ['g grant once'] : []), ...(role.optionalEnabled === undefined ? [] : ['Space on/off'])];
     if (role.optionalEnabled === false) return [...toggle, 'o file', 'h harnesses'];
     if (role.source === 'project') return [...toggle, 'o file', '⏎ chain', 'h harnesses'];
@@ -68,9 +70,9 @@ export function controlHints(data: ProjectSnapshot | undefined, item?: string): 
 
 export function roleRows(role: RoleFact, width: number, now: number): MonitorRow[] {
   const next = active(role), dead = role.places.find((p) => p.state === 'exhausted'), why = dead ?? (!next ? role.places[0] : undefined);
-  const extra = { item: controlRoleItem(role.role), files: [role.path], roleFact: role };
+  const extra = { item: controlRoleItem(role.role), files: role.refused?.length ? [...new Set(role.refused.map(p => p.path))] : [role.path], roleFact: role };
   if (role.optionalEnabled === false) return [{ ...extra,
-    text: pair(`  ${glyph('off')} ${roleName(role)}`, muted(t('Off')), width) }];
+    text: pair(`  ${glyph('off')} ${roleName(role)}`, muted(t('Off')), width) }, ...refusalRows(role.refused, width, extra)];
   const status = [role.source === 'project' ? t('project') : '', role.optionalEnabled ? t('on') : ''].filter(Boolean).join(' · ');
   const tag = status ? muted(status) : '';
   const room = width - (tag ? visualLength(tag) + 1 : 0);
@@ -133,7 +135,8 @@ function controlList(data: ProjectSnapshot, view: ControlViewState, width: numbe
     return { ...section(left, width, parts.join(' · ')), item: `project:fold:${id}` };
   };
   const entries = (role: RoleFact) => [...roleRows(role, width, now),
-    ...(role.source !== 'project' && role.optionalEnabled !== false && view.nav.cursor === controlRoleItem(role.role) ? roleActions(role, width) : [])];
+    ...(role.source !== 'project' && !role.refused?.length && role.optionalEnabled !== false && view.nav.cursor === controlRoleItem(role.role)
+      ? roleActions(role, width) : [])];
   const radar = radarFacts(data.radar), usage = radarSummary(radar, false);
   const jobs = data.jobStats?.total.jobs ?? radar.roles.reduce((n, [, s]) => n + s.total, 0);
   if (jobs) usage.push(t('{n} jobs', { n: jobs }));

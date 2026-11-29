@@ -607,6 +607,7 @@ const ZH: Record<string, string> = {
   '⏎ open file': '⏎ 打开文件', 'c C preset': 'c C 预设', 'r refresh': 'r 刷新',
   'unparseable JSON': 'JSON 无法解析', 'missing role': '缺少 role 字段', 'bad instructions': 'instructions 无效', 'bad cli fields': 'cli 字段无效',
   'Place {n} refused: {reason}': '位置 {n} 已拒绝：{reason}',
+  'Role is read-only until its file is fixed': '修复文件前，此角色为只读',
   'bad pi fields': 'pi 字段无效', 'bad bro fields': 'bro 字段无效', 'bad can_continue': 'can_continue 无效', 'bad presets': 'presets 无效', 'bad preset name': '预设名无效',
   'bad active_preset': 'active_preset 无效', 'bad hidden_presets': 'hidden_presets 无效',
   'preset name already exists': '预设名称已存在', 'Role changed on disk; reopen the action': '角色文件已更改，请重新打开此操作',

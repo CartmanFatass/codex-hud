@@ -526,6 +526,41 @@
       "comments": [],
       "created_at": "2026-11-29T12:57:23.570Z",
       "updated_at": "2026-11-29T13:10:24.581Z"
+    },
+    {
+      "number": 12,
+      "title": "Home-path privacy covers file:// links; lead packet keeps removal entry boundaries",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "ticket-store/11"
+      ],
+      "what": "Milestone review jbe5e0d05026c4f3d (second round of the home-path finding; main's ruling: a narrow fix of the shared helper, no new mechanism).\n\n1. `normalizeHomePaths` in `src/tickets/store.ts` (about 134-136) misses a home path preceded by `file://` (e.g. `file:///home/example/Chart`), because the slash before the path defeats the left-boundary test. Make the shared helper also recognize a `file://` URI whose path is under $HOME and replace the whole URI with `~/<rest>`. Do not touch paths outside $HOME or other attached forms the helper does not handle today. Every caller of the helper (ticket add/update for `approved_removals` and the other ticket fields it already covers) gets this for free. Test the stored bytes for add and update with the reviewer's synthetic `Legacy chart link (file:///home/example/Chart)` and an outside-home `file:///opt/x` left verbatim.\n2. Minor: `src/mcp/workflow-lead.ts` (about 375) renders approved removals with `approved.join('; ')`, so `[\"Menu; Toolbar\"]` and `[\"Menu\", \"Toolbar\"]` look identical in the removal-ambiguity lead packet. Use `JSON.stringify(approved)`. Matching is unchanged.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A `file://` URI under $HOME in a ticket field is stored as `~/...` on add and update",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "A `file://` URI outside $HOME is stored verbatim",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "The removal-ambiguity lead packet distinguishes `[\"Menu; Toolbar\"]` from `[\"Menu\", \"Toolbar\"]`",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T13:17:14.983Z",
+      "updated_at": "2026-11-29T13:17:14.983Z"
     }
   ]
 }

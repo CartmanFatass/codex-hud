@@ -171,10 +171,19 @@ export function renderWorkboardFrame(
   if (roles) {
     frame.controlModels = input.project?.models;
     frame.controlNow = now;
-    if (overlay?.kind === 'control-chain' && !overlay.draft && overlay.mode.kind === 'places') {
-      const role = overlay.role.role;
-      const latest = input.project?.roles.find((r) => r.role === role);
-      if (latest && latest !== overlay.role) overlay = { ...overlay, role: latest };
+    if (overlay?.kind === 'control-chain' || overlay?.kind === 'control-quick-model' || overlay?.kind === 'control-preset') {
+      const captured = overlay.kind === 'control-preset' ? overlay.sheet.role : overlay.role;
+      const latest = input.project?.roles.find((r) => r.role === captured.role);
+      if (latest && latest !== captured) {
+        if (latest.refused?.length) {
+          // Keep any unsaved work for discard confirmation, but stop showing its editor or preview.
+          overlay = overlay.kind === 'control-chain' ? { ...overlay, role: latest,
+            mode: overlay.mode.kind === 'confirm-leave' ? overlay.mode : { kind: 'places' } }
+            : { kind: 'control-chain', role: latest, at: 0, mode: { kind: 'places' } };
+        } else if (overlay.kind === 'control-chain' && !overlay.draft && overlay.mode.kind === 'places') {
+          overlay = { ...overlay, role: latest };
+        }
+      }
     }
   }
   // The picker is for a place that can take a model: with it gone it closes, returning to its parent view.

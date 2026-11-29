@@ -9,7 +9,8 @@ import { setHarnessDisabled } from '../../dist/roles/harness-switches.js';
 import { ProjectCollector } from '../../dist/collectors/project-board.js';
 import { handleMonitorInput, renderMonitor } from '../../dist/render/monitor.js';
 import { finishChain } from '../../dist/render/chain-input.js';
-import { editPreset, previewDraft } from '../../dist/roles/role-control.js';
+import { controlFacts, editPlaces, editPreset, previewDraft } from '../../dist/roles/role-control.js';
+import { createPanelActions } from '../../dist/panel/actions.js';
 import { WorkbenchInputDecoder } from '../../dist/utils/workbench-input.js';
 import { chainOverlay, plain, onControl, TREE } from '../fixtures/project-page.mjs';
 import { enableOptionalRoles, rolePlacesFixture as fixture, until } from '../helpers/thin-mcp-harness.mjs';
@@ -179,7 +180,10 @@ test('provider flags refuse only their places, without falling through to bundle
   const now = Date.now();
   const data = await new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, now);
   assert.ok(data.control.some(row => row.label === 'invalid' && row.path === file && row.value === hint));
-  assert.deepEqual(data.roles.find(r => r.role === 'imp').editor.places.map(p => p.raw.model), ownerModels);
+  const fact = data.roles.find(r => r.role === 'imp');
+  assert.equal(fact.editor, undefined);
+  assert.deepEqual(fact.refused.map(p => [p.preset, p.index, p.reason, p.path]),
+    [undefined, 'default', 'nested'].map(name => [name, 0, hint, file]));
 
   const create = options => f.call('hud_create', { role: 'imp', task: 'Synthetic account routing.', ...options });
   for (const [options, expected] of [[{}, ownerModels[0]], [{ preset: 'nested' }, ownerModels[2]]]) {
@@ -205,13 +209,8 @@ test('provider flags refuse only their places, without falling through to bundle
   const refreshed = await new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, now);
   const allRefused = refreshed.roles.find(r => r.role === 'imp');
   assert.equal(allRefused.group, 'roles');
-  assert.deepEqual(allRefused.editor.places, []);
-  const piTarget = allRefused.editor.targets.find(p => p.raw.harness === 'pi');
-  assert.equal(piTarget?.raw.pi_role, 'general', 'the authored profile wins over role instructions');
-  assert.ok(allRefused.editor.targets.every(p => p.raw.harness !== 'bro'));
-  assert.ok(editPreset(home, f.root, f.env, { role: 'imp', op: 'run', run: [piTarget.raw], revision: allRefused.revision }).ok);
-  assert.deepEqual(imp(await roster()).run, [piTarget.raw]);
-  assert.deepEqual(JSON.parse(fs.readFileSync(file)).run, [refused, piTarget.raw], 'adding a usable place leaves the bad place available for repair in the file');
+  assert.equal(allRefused.editor, undefined);
+  assert.deepEqual(allRefused.places, []);
 });
 
 test('scoped Pi places are refused individually and healthy siblings dispatch', async t => {
@@ -232,32 +231,71 @@ test('scoped Pi places are refused individually and healthy siblings dispatch', 
   assert.equal(result.used_place, `pi (${fallback})`);
 });
 
-test('all-refused reviewer and Flow chains offer saveable targets from the authored places', async t => {
-  const f = await fixture(t), home = f.env.HUD_HOME;
+test('a refused legacy single place cannot be converted on Save; a sibling role still saves and dispatches', async t => {
+  const f = await fixture(t), home = f.env.HUD_HOME, now = Date.now();
+  const file = join(home, 'roles/imp.json'), sibling = join(home, 'roles/reviewer.json');
+  const place = { harness: 'pi', pi_role: 'implementer', model: 'synthetic/refused' };
+  const legacy = { role: 'imp', can_continue: true, ...place };
+  const body = JSON.stringify(legacy); // No split field in legacy format.
+  const run = [{ harness: 'pi', model: 'synthetic/sibling', thinking: 'low' }];
   fs.mkdirSync(join(home, 'roles'), { recursive: true });
-  const reviewer = { harness: 'pi', pi_role: 'reviewer', pi_args: ['--model=synthetic/other'] };
-  const flow = { harness: 'bro', tool: 'jev-flow', kind: 'vidoe' };
-  fs.writeFileSync(join(home, 'roles/reviewer.json'), JSON.stringify({ role: 'reviewer', instructions: 'analyst', run: [reviewer] }));
-  fs.writeFileSync(join(home, 'roles/flow.json'), JSON.stringify({ role: 'flow', run: [flow] }));
-  const collect = () => new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, Date.now());
-  const data = await collect();
-  for (const [name, group, refused, expected] of [
-    ['reviewer', 'roles', reviewer, { harness: 'pi', pi_role: 'reviewer', split: false }],
-    ['flow', 'browser', flow, { harness: 'bro', tool: 'jev-flow', kind: 'image' }],
-  ]) {
-    const role = data.roles.find(r => r.role === name);
-    assert.equal(role.group, group);
-    assert.deepEqual(role.places, []);
-    assert.deepEqual(role.editor.targets.map(p => p.raw), [expected]);
-    const result = editPreset(home, f.root, f.env, { role: name, op: 'run', run: [role.editor.targets[0].raw], revision: role.revision });
-    assert.equal(result.ok, true, JSON.stringify(result));
-    assert.deepEqual(JSON.parse(fs.readFileSync(join(home, `roles/${name}.json`))).run, [refused, expected]);
+  fs.writeFileSync(file, JSON.stringify({ ...legacy, split: false }));
+  fs.writeFileSync(sibling, JSON.stringify({ role: 'reviewer', instructions: 'reviewer', can_continue: true, run }));
+  const collector = new ProjectCollector(f.root, home, f.env, f.env.HOME);
+  const project = await collector.collect('control', {}, now);
+  const valid = project.roles.find(r => r.role === 'imp');
+  let state = onControl({ cursor: 'project:role:imp' }, { overlay: { ...chainOverlay(valid), draft: { run: valid.editor.places } } });
+  const notices = [], draw = () => renderMonitor({ state, tree: TREE, project, width: 116, height: 40, nowMs: now });
+  const host = { get state() { return state; }, set state(value) { state = value; }, shownRoot: () => f.root, notice: text => notices.push(text) };
+  const actions = createPanelActions(home, f.root, { visit: () => ({ collector, control: project }) }, host);
+  const stale = draw();
+  assert.match(plain(stale).join('\n'), /Not saved/);
+  fs.writeFileSync(file, body);
+  const inode = fs.statSync(file).ino;
+  const attempted = handleMonitorInput(stale.state, { type: 'key', key: 'settings-save' }, { frame: stale, nowMs: now });
+  assert.equal(attempted.action.type, 'preset-edit', 'a stale frame can still request a save');
+  actions.execute(attempted.action, stale.state); // Reloads the refused facts; the writer must reject even a stale action.
+  assert.match(notices.at(-1), /Place 1 refused: bad pi fields/);
+  assert.ok(notices.at(-1).includes(file));
+  const locked = draw();
+  assert.doesNotMatch(plain(locked).join('\n'), /Not saved|\(unsaved\)/);
+  assert.ok(!locked.controls.some(c => c.kind === 'chain-save'));
+  const retry = handleMonitorInput(locked.state, { type: 'key', key: 'settings-save' }, { frame: locked, nowMs: now });
+  actions.execute(retry.action, locked.state);
+  assert.equal(notices.at(-1), notices.at(-2));
+  const role = project.roles.find(r => r.role === 'imp');
+  assert.equal(role.editor, undefined);
+  assert.deepEqual(role.refused.map(({ reason, path }) => [reason, path]), [['bad pi fields', file]]);
+  const reg = roleRegistry(home, f.root, f.env);
+  assert.throws(() => reg.savePreset(reg.roles().get('imp'), { op: 'run', run: [{ ...place, split: false }] }),
+    error => error.message.includes('bad pi fields') && error.message.includes(file));
+  const blocked = editPreset(home, f.root, f.env, { role: 'imp', op: 'run', run: [{ ...place, split: false }], revision: 'stale' });
+  assert.equal(blocked.ok, false);
+  assert.deepEqual(blocked.refused, role.refused);
+
+  const create = (role, task) => f.call('hud_create', { role, task });
+  assert.equal((await create('reviewer', 'Route before the save.')).used_place, 'pi (synthetic/sibling)');
+  state = onControl({ cursor: 'project:role:reviewer' });
+  const decoder = new WorkbenchInputDecoder('workboard');
+  for (const input of decoder.push(Buffer.from('Ndaily\rs'))) {
+    const frame = draw();
+    const out = handleMonitorInput(frame.state, input, { frame, nowMs: now });
+    state = out.state;
+    actions.execute(out.action, frame.state);
   }
-  const refreshed = await collect();
-  for (const name of ['reviewer', 'flow']) assert.equal(refreshed.roles.find(r => r.role === name).places.length, 1);
+  assert.equal(state.overlay, undefined);
+  assert.equal(notices.at(-1), '');
+  const saved = JSON.parse(fs.readFileSync(sibling, 'utf8'));
+  assert.equal(saved.active_preset, 'daily');
+  assert.deepEqual(saved.presets, [{ name: 'daily', run }]);
+  assert.equal((await create('reviewer', 'Route after the save.')).used_place, 'pi (synthetic/sibling)');
+  const rejected = await create('imp', 'Never dispatch a refused legacy place or its bundled counterpart.');
+  assert.deepEqual([rejected.code, rejected.reason, rejected.job], ['no_available_place', 'bad pi fields', undefined]);
+  assert.equal(fs.readFileSync(file, 'utf8'), body);
+  assert.equal(fs.statSync(file).ino, inode);
 });
 
-test('a valueless Pi flag stays in its owner chain and a quick model pick round-trips to dispatch', async t => {
+test('a valueless Pi flag locks even a usable fallback against quick model edits', async t => {
   const f = await fixture(t), home = f.env.HUD_HOME, now = Date.now();
   const put = (path, value) => { fs.mkdirSync(join(path, '..'), { recursive: true }); fs.writeFileSync(path, JSON.stringify(value)); };
   const file = join(home, 'roles/imp.json');
@@ -278,56 +316,70 @@ test('a valueless Pi flag stays in its owner chain and a quick model pick round-
 
   const project = await new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, now);
   const role = project.roles.find(r => r.role === 'imp');
-  assert.deepEqual(role.editor.places.map(p => p.raw.model), [fallback.model]);
+  assert.equal(role.editor, undefined);
   const draw = state => renderMonitor({ state, tree: TREE, project, width: 100, height: 30, nowMs: now });
-  const send = (frame, key, text) => handleMonitorInput(frame.state, { type: 'key', key, text }, { frame, nowMs: now });
-  let frame = draw(onControl({ cursor: 'project:role:imp' }, { overlay: chainOverlay(role) }));
-  frame = draw(send(frame, 'place-model').state);
-  frame = draw(send(frame, 'none', next).state);
-  frame = draw(send(frame, 'end').state);
-  const { action } = send(frame, 'enter');
-  assert.deepEqual([action.type, action.modelIndex, action.run[0].model], ['preset-edit', 0, next]);
-  assert.equal(editPreset(home, f.root, f.env, action).ok, true);
-  assert.deepEqual(JSON.parse(fs.readFileSync(file)), { ...own, run: [refused, { ...fallback, model: next }] });
-  assert.equal((await roster()).roles.find(r => r.role === 'imp').model, next);
-  const launched = await create('Use the picked field.');
-  const receipt = JSON.parse(fs.readFileSync(join(launched.task_dir, 'job.json')));
-  assert.deepEqual([receipt.model, receipt.place.model, receipt.place_key, receipt.thinking], [next, next, `pi:${next}`, 'low']);
-  const { args } = f.commands().find(({ args }) => args[0] === 'agent' && args[1] === 'start' && args[2] === `${launched.job}-primary`);
-  assert.deepEqual(args.flatMap((arg, i) => arg === '--model' ? [args[i + 1]] : []), [next]);
-  assert.ok(args.includes('--verbose'));
+  const state = onControl({ cursor: 'project:role:imp' }, { overlay: chainOverlay(role) });
+  const frame = draw(state);
+  assert.ok(!frame.controls.some(({ kind }) => kind === 'control-model'));
+  const { action } = handleMonitorInput(frame.state, { type: 'key', key: 'place-model' }, { frame, nowMs: now });
+  assert.deepEqual(action, { type: 'role-edit-refused', refused: role.refused });
+  const pane = frame.panes.find(p => p.id === 'agents');
+  const selected = pane.rows.findIndex(row => row.item === 'project:role:imp:0');
+  const click = { type: 'mouse', button: 'left', x: pane.x, y: pane.y + selected - pane.offset };
+  assert.deepEqual(handleMonitorInput(frame.state, click, { frame, nowMs: now }).action, action);
+  const blocked = editPreset(home, f.root, f.env, { role: 'imp', op: 'run', modelIndex: 0, run: [{ ...fallback, model: next }] });
+  assert.deepEqual(blocked.refused, role.refused);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), own);
 });
 
-test('Roles renders the council preset of a refused first seat and keeps its valid sibling', async t => {
+test('Roles renders a council override with a refused inherited first seat as read-only', async t => {
   const f = await fixture(t), home = f.env.HUD_HOME, now = Date.now();
   const file = join(home, 'roles/council.json');
   const refused = { harness: 'pi', model: 'synthetic/refused', pi_args: ['--MODEL=synthetic/other'] };
   const sibling = { harness: 'pi', model: 'synthetic/sibling' };
   fs.mkdirSync(join(home, 'roles'), { recursive: true });
-  const own = { role: 'council', members: ['fable', 'sibling'], presets: [
-    { name: 'fable', run: [refused] }, { name: 'sibling', run: [sibling] },
+  const own = { role: 'council', presets: [
+    { name: 'fable', run: [refused, null] }, { name: 'sibling', run: [sibling] },
   ] };
-  fs.writeFileSync(file, JSON.stringify(own));
-  const collect = () => new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, now);
-  const project = await collect();
-  const council = project.roles.find(r => r.role === 'council');
-  assert.deepEqual([council.preset, council.places, council.editor.places], ['fable', [], []]);
-  assert.match(council.presets.find(p => p.name === 'fable').refused[0].reason, /--model.*write model/);
+  const body = JSON.stringify(own);
+  fs.writeFileSync(file, body);
+  const reg = roleRegistry(home, f.root, f.env);
+  assert.deepEqual(reg.roles().get('council').members, ['fable', 'astra', 'carbon']);
+  const { roles } = controlFacts(reg, home, now);
+  const council = roles.find(r => r.role === 'council');
+  assert.deepEqual([council.preset, council.places, council.editor], ['fable', [], undefined]);
+  assert.deepEqual(council.refused.map(p => [p.preset, p.index, p.path]), [['fable', 0, file], ['fable', 1, file]]);
   assert.equal(council.presets.find(p => p.name === 'sibling').next, 'pi/synthetic');
+  const project = await new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, now);
   const state = onControl({ cursor: 'project:role:council' });
-  const view = renderMonitor({ state, tree: TREE, project, width: 116, height: 34, nowMs: now });
-  assert.match(plain(view).join('\n'), /council \[fable\] → none[\s\S]*Place 1 refused: --model/);
-
-  // A usable fallback under the refused candidate is still indexed against the real fable preset.
-  const backup = { ...sibling, model: 'synthetic/backup' };
-  own.presets[0].run.push(backup);
-  fs.writeFileSync(file, JSON.stringify(own));
-  const updated = (await collect()).roles.find(r => r.role === 'council');
-  assert.deepEqual(updated.editor.places.map(p => [p.raw.model, p.fact.model]), [[backup.model, backup.model]]);
-  assert.ok(editPreset(home, f.root, f.env, { role: 'council', op: 'select', name: 'sibling', revision: updated.revision }).ok);
-  const selected = (await collect()).roles.find(r => r.role === 'council');
-  assert.deepEqual(selected.editor.places.map(p => [p.raw.model, p.fact.model]), [[sibling.model, sibling.model]]);
-  assert.deepEqual(JSON.parse(fs.readFileSync(file)).members, own.members, 'selecting an editor preset never changes council members');
+  const draw = state => renderMonitor({ state, tree: TREE, project, width: 116, height: 34, nowMs: now });
+  const send = (frame, key) => handleMonitorInput(frame.state, { type: 'key', key }, { frame, nowMs: now });
+  const view = draw(state), text = plain(view).join('\n');
+  assert.match(text, /council \[fable\] → none +on\n +Role is read-only until its file is fixed\n +\[fable\] Place 1 refused: --model/);
+  assert.match(text, /Place 2 refused: bad run places/);
+  assert.ok(text.includes(file));
+  assert.ok(!view.controls.some(({ kind }) => kind.startsWith('preset-') || kind === 'control-model'));
+  assert.deepEqual(send(view, 'preset-empty').action, { type: 'role-edit-refused', refused: council.refused });
+  const chain = draw(send(view, 'enter').state);
+  assert.ok(!chain.controls.some(({ kind }) => /^chain-(add|save|up|down|edit|remove)$/.test(kind) || kind === 'control-model'));
+  assert.doesNotMatch(plain(chain).join('\n'), /adds the first place|Not saved/);
+  assert.deepEqual(send(chain, 'open-session').action, { type: 'open-files', files: [file] });
+  const notice = [];
+  const actions = createPanelActions(home, f.root, {}, { state: chain.state, notice: text => notice.push(text) });
+  for (const key of ['place-add', 'place-model', 'place-up', 'place-down', 'place-remove', 'enter', 'settings-save']) {
+    const out = send(chain, key);
+    assert.equal(out.action.type, 'role-edit-refused');
+    actions.execute(out.action, chain.state);
+  }
+  assert.equal(new Set(notice).size, 1);
+  assert.match(notice[0], /--model.*bad run places/);
+  assert.ok(notice[0].includes(file));
+  const changes = [{ op: 'select', name: 'sibling' }, { op: 'rename', name: 'other' }, { op: 'delete' },
+    { op: 'create', name: 'other', run: [sibling] }, { op: 'run', run: [sibling] }];
+  for (const edit of changes) assert.deepEqual(editPreset(home, f.root, f.env, { role: 'council', ...edit }).refused, council.refused);
+  for (const op of ['preset', 'clear'])
+    assert.deepEqual(editPlaces(home, f.root, f.env, { role: 'council', index: 0, op }, now).refused, council.refused);
+  assert.equal(fs.readFileSync(file, 'utf8'), body);
 });
 
 test('a 136,626-byte model catalog gives Roles, draft and dispatch the same provider switch', async t => {

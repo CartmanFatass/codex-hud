@@ -25,6 +25,8 @@ import {
   placeCatalog,
   placeReason,
   roleRegistry,
+  RefusedRoleEdit,
+  type RefusedPlace,
   type PresetChange,
   type HarnessDefault,
   type PlaceCatalog,
@@ -73,8 +75,9 @@ export interface RoleFact {
   places: PlaceFact[];
   /** Null means the file chain; legacy equality can supply a displayed name. */
   preset?: string | null;
-  refused?: { index: number; reason: string }[];
-  presets?: { name: string; next: string | null; offBy?: string; places?: PlaceFact[]; refused?: RoleFact['refused'] }[];
+  /** Any refused place in the file chain or its effective named presets locks the role in Roles. */
+  refused?: RefusedPlace[];
+  presets?: { name: string; next: string | null; offBy?: string; places?: PlaceFact[] }[];
   fileChain?: PlaceFact[];
   chainPath?: string;
   missingPreset?: string;
@@ -168,11 +171,12 @@ export function controlFacts(
     p ? placeDestination({ ...p.place, label: placeLabel(p.place), provider: p.provider }) : null;
   for (const role of registry.roles(true).values()) {
     const pinned = projectPinned(registry, role);
-    const targetsFrom = role.run.length ? role.run : registry.authoredPlaces(role.run);
+    const refused = registry.roleRefusals(role);
     const identity = {
       role: role.role, path: role.source_file,
       source: pinned ? 'project' : inside(join(hudHome, 'roles'), role.source_file) ? 'yours' : 'default',
-      group: pinned ? 'project' : browserOnly(targetsFrom) ? 'browser' : 'roles',
+      group: pinned ? 'project' : browserOnly(role.run) ? 'browser' : 'roles',
+      refused,
       ...(role.optionalEnabled === undefined ? {} : { optionalEnabled: role.optionalEnabled }),
     } satisfies Omit<RoleFact, 'places'>;
     if (role.optionalEnabled === false) {
@@ -225,14 +229,15 @@ export function controlFacts(
       return { raw, fact, defaultModel: defaults.model.value, defaultThinking: defaults.thinking.value,
         defaultProvider: attributePiModel(defaults.model.value, context).provider };
     };
+    const editable = !pinned && !refused.length;
     const targets = new Map<string, DraftPlace>();
-    if (!pinned) for (const raw of harnessOptions(role, targetsFrom, table, catalog, BUNDLED)) {
+    if (editable) for (const raw of harnessOptions(role, table, catalog, BUNDLED)) {
       const key = targetKey(raw);
       if (targets.has(key) || placeReason(raw, role.instructions, false).reason) continue;
       const preview = registry.assignment(role, now, undefined, context, { run: [raw] }).places[0]!;
       targets.set(key, editorPlace(raw, toFact(preview, false)));
     }
-    const editor = pinned ? undefined : {
+    const editor = !editable ? undefined : {
       places: registry.editableRun(role).map((raw, i) => editorPlace(raw, places[i]!)),
       targets: [...targets.values()],
     };
@@ -240,7 +245,6 @@ export function controlFacts(
       ...identity,
       editor,
       places,
-      refused: registry.refusedPlaces(assigned.run),
       preset: assigned.preset,
       missingPreset: assigned.preset_missing,
       chainPath: assigned.chain_source_file,
@@ -249,7 +253,6 @@ export function controlFacts(
         const reviewed = run === role.run ? assigned : registry.assignment(role, now, undefined, context, { preset: name });
         return { name, next: destination(reviewed.places.find((p) => p.state === 'active')),
           places: reviewed === assigned ? places : reviewed.places.map((entry) => toFact(entry)),
-          refused: registry.refusedPlaces(run),
           ...(reviewed.places.length && reviewed.places.every((p) => p.state === 'off') ? { offBy: [...new Set(reviewed.places.map((p) => p.off_by))].join(' ') } : {}) };
       }),
       fileChain: role.presets?.some((p) => p.run === role.run)
@@ -323,15 +326,22 @@ export interface EditOutcome {
   ok: boolean;
   message?: string;
   reason?: string;
+  refused?: RefusedPlace[];
   index?: number;
   preset?: string | null;
 }
+export const ROLE_READ_ONLY = 'Role is read-only until its file is fixed';
+const editFailure = (error: unknown): EditOutcome => error instanceof RefusedRoleEdit
+  ? { ok: false, message: ROLE_READ_ONLY, reason: error.message, refused: error.refused }
+  : { ok: false, message: 'could not save the change', reason: error instanceof Error ? error.message : String(error) };
 export type PresetEdit = { role: string; revision?: string } & PresetChange;
 export function editPreset(hudHome: string, cwd: string, env: NodeJS.ProcessEnv, edit: PresetEdit, bundled = BUNDLED): EditOutcome {
   try {
     const registry = roleRegistry(hudHome, cwd, env, undefined, undefined, bundled);
-    const role = registry.roles().get(edit.role);
+    const role = registry.roles(true).get(edit.role);
     if (!role) return { ok: false, message: 'role not found' };
+    registry.assertEditable(role);
+    if (role.optionalEnabled === false) return { ok: false, message: 'role not found' };
     if (projectPinned(registry, role)) return { ok: false, message: 'the project file is in force: o opens it' };
     if (edit.revision !== undefined && edit.revision !== registry.revision(role))
       return { ok: false, message: 'Role changed on disk; reopen the action' };
@@ -342,7 +352,7 @@ export function editPreset(hudHome: string, cwd: string, env: NodeJS.ProcessEnv,
     registry.savePreset(role, edit);
     return { ok: true, preset: edit.op === 'run' ? undefined : edit.op === 'delete' ? null : edit.name };
   } catch (error) {
-    return { ok: false, message: 'could not save the change', reason: error instanceof Error ? error.message : String(error) };
+    return editFailure(error);
   }
 }
 
@@ -362,16 +372,8 @@ function fromTable(entry: HarnessDefault | undefined, place: RolePlace): RolePla
 }
 /** The places a role can run on, in the harness table's order for a usable chain. */
 const browserOnly = (run: RolePlace[]) => run.length > 0 && run.every((p) => p.harness === 'bro');
-function harnessOptions(role: Role, targetsFrom: RolePlace[], table: Record<string, HarnessDefault>, catalog: PlaceCatalog,
-  bundled: string): RolePlace[] {
-  // An empty chain can be repaired using the targets it actually names, without copying the refused fields.
-  if (!role.run.length) return targetsFrom.map(({ harness, pi_role, agent, tool, provider, kind }) => {
-    if (harness === 'pi') return { harness, pi_role, split: false };
-    if (harness === 'cli') return { harness, agent };
-    if (tool === 'jev-flow') return { harness, tool, kind: kind === 'video' ? 'video' : 'image' };
-    return { harness, tool, provider };
-  });
-  if (browserOnly(targetsFrom)) {
+function harnessOptions(role: Role, table: Record<string, HarnessDefault>, catalog: PlaceCatalog, bundled: string): RolePlace[] {
+  if (browserOnly(role.run)) {
     const flow = role.run.every((p) => p.tool === 'jev-flow');
     return flow ? [fromTable(table.flow, { harness: 'bro', tool: 'jev-flow' })] : [
       ...catalog.bro.providers.map((provider) => fromTable(table[provider], { harness: 'bro', tool: 'jev-ask', provider })),
@@ -417,11 +419,13 @@ export function editPlaces(
   now = Date.now(),
   bundled = BUNDLED
 ): EditOutcome {
-  const refuse = (message: string, reason?: string): EditOutcome => ({ ok: false, message, ...(reason ? { reason } : {}) });
+  const refuse = (message: string): EditOutcome => ({ ok: false, message });
   try {
     const registry = roleRegistry(hudHome, cwd, env, undefined, undefined, bundled);
-    const role = registry.roles().get(edit.role);
+    const role = registry.roles(true).get(edit.role);
     if (!role) return refuse('role not found');
+    registry.assertEditable(role);
+    if (role.optionalEnabled === false) return refuse('role not found');
     const i = edit.index, step = edit.step ?? 1;
     if (edit.revision !== undefined && edit.revision !== registry.revision(role)) return refuse('Role changed on disk; reopen the action');
     // A mark is not part of a role file, so the project's file in force does not stand in the way of clearing one.
@@ -440,6 +444,6 @@ export function editPlaces(
     registry.savePreset(role, { op: 'select', name: next.name });
     return { ok: true, index: 0, preset: next.name };
   } catch (error) {
-    return refuse('could not save the change', error instanceof Error ? error.message : String(error));
+    return editFailure(error);
   }
 }

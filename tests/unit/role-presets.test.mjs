@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { currentPreset, roleRegistry } from '../../dist/roles/roster.js';
-import { editPlaces, editPreset } from '../../dist/roles/role-control.js';
+import { controlFacts, editPlaces, editPreset } from '../../dist/roles/role-control.js';
 
 const bundled = resolve('packages/hud-mcp');
 const pi = { harness: 'pi', pi_role: 'implementer', split: false };
@@ -47,7 +47,12 @@ test('a bad place in an unused preset never changes the active chain or uncovers
   const selected = reg.assignment(imp, 0, undefined, undefined, { preset: 'default' });
   assert.deepEqual(selected.run, []);
   assert.equal(selected.reason, 'bad pi fields; bad run places; bad model/thinking/effort');
-  assert.deepEqual(reg.invalid(), ['bad pi fields', 'bad run places', 'bad model/thinking/effort'].map(reason => ({ path: f.file, reason })));
+  const reasons = ['bad pi fields', 'bad run places', 'bad model/thinking/effort'];
+  assert.deepEqual(reg.invalid(), reasons.map(reason => ({ path: f.file, reason })));
+  const fact = controlFacts(reg, f.hud, 0).roles.find(r => r.role === 'imp');
+  assert.equal(fact.places.length, 1);
+  assert.equal(fact.editor, undefined, 'a refusal in an unused preset also locks the role');
+  assert.deepEqual(fact.refused, reasons.map((reason, index) => ({ index, reason, path: f.file, preset: 'default' })));
 });
 
 test('presets merge shipped, owner, registered project by name; omission inherits', (t) => {

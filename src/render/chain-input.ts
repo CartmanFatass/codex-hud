@@ -33,8 +33,16 @@ const muted = theme.board.muted;
 const textOf = (value: string) => monitorText(value);
 const savedNext = (role: RoleFact) => role.places.find((p) => p.state === 'active');
 const nextLabel = (place: ReturnType<typeof savedNext>) => place ? placeDestination(place) : t('none');
-const file = (chain: ChainInput, editing = false): MonitorOutcome['action'] => ({ type: 'open-files',
-  files: [(editing ? chain.role.chainPath : undefined) ?? chain.role.path] });
+const file = ({ role }: ChainInput, editing = false): MonitorOutcome['action'] => ({ type: 'open-files',
+  files: role.refused?.length ? [...new Set(role.refused.map(place => place.path))]
+    : [(editing ? role.chainPath : undefined) ?? role.path] });
+const editKeys = new Set(['place-add', 'place-model', 'place-remove', 'place-up', 'place-down', 'place-clear', 'settings-save',
+  'role-preset', 'role-preset-prev', 'preset-list', 'preset-copy', 'preset-empty', 'preset-rename', 'preset-delete']);
+const editControls = new Set(['control-model', 'chain-add', 'chain-edit', 'chain-remove', 'chain-up', 'chain-down', 'chain-save']);
+export const isRoleEditInput = (key: string, kind?: string) => editKeys.has(key) ||
+  (kind !== undefined && (kind.startsWith('preset-') || editControls.has(kind)));
+export const refusalAction = (role: RoleFact): MonitorOutcome['action'] => role.refused?.length
+  ? { type: 'role-edit-refused', refused: role.refused } : undefined;
 const OFF = 'Off targets cannot be selected';
 const ADVANCED = 'launch options are set in the file: o opens it';
 const EMPTY = 'needs a place to save';
@@ -96,7 +104,7 @@ const choiceText = (text: string, typed?: string) => typed === undefined ? [...t
 export function openQuickModel(state: MonitorState, role: RoleFact, index: number, ctx: MonitorContext): MonitorState {
   const chain = state.overlay?.kind === 'control-chain' ? state.overlay : undefined;
   const p = (chain?.draft?.run ?? role.editor?.places)?.[index];
-  if (role.source === 'project' || !p || !takesModel(p)) return state;
+  if (role.refused?.length || role.source === 'project' || !p || !takesModel(p)) return state;
   const place = chain?.draft ? previewDraft([p], modelsOf(ctx), clock(ctx))[0] : role.places[index];
   if (!place) return state;
   const picker = { text: '', place };
@@ -105,7 +113,9 @@ export function openQuickModel(state: MonitorState, role: RoleFact, index: numbe
 }
 
 export function quickModelKey(state: MonitorState, overlay: QuickModelInput | ChainInput, input: WorkbenchInput, ctx: MonitorContext): MonitorOutcome {
-  const open = modelInput(overlay)!, { role } = overlay, { index } = open;
+  const { role } = overlay;
+  if (role.refused?.length) return { state, close: false, action: refusalAction(role) };
+  const open = modelInput(overlay)!, { index } = open;
   const chain = overlay.kind === 'control-chain' ? overlay : undefined;
   const picked = modelInputEvent(open, input, ctx);
   const out = (next?: OverlayState, action?: MonitorOutcome['action']): MonitorOutcome => ({ state: { ...state, overlay: next }, close: false, action });
@@ -150,6 +160,8 @@ export function chainInputKey(state: MonitorState, chain: ChainInput, input: Wor
     state: { ...state, overlay: { ...chain, ...update } }, close: false, action,
   });
   const cancelKey = key === 'escape' || (key === 'close' && !typed);
+  if (role.refused?.length && mode.kind !== 'confirm-leave' && (key === 'enter' || isRoleEditInput(key, hit?.kind)))
+    return out({}, refusalAction(role));
   if (mode.kind === 'confirm-leave') {
     if (cancelKey || hit?.kind === 'chain-back') return out({ mode: mode.resume });
     if (key !== 'enter' && hit?.kind !== 'chain-accept') return out();
@@ -230,14 +242,15 @@ export function chainInputKey(state: MonitorState, chain: ChainInput, input: Wor
     return out({ mode: { ...sheet, field, error: field !== sheet.field ? undefined : sheet.error } });
   }
   if (key === 'reset') return out({}, { type: 'refresh-models' });
-  if (!draft && (key === 'open-session' || hit?.kind === 'control-open-file')) return out({}, file(chain));
+  if ((!draft || role.refused?.length) && (key === 'open-session' || hit?.kind === 'control-open-file')) return out({}, file(chain));
   if (!draft && key === 'place-clear' && role.places[chain.at]?.until !== undefined)
     return out({}, { type: 'role-edit', role: role.role, index: chain.at, op: 'clear', revision: role.revision });
   const n = draft || role.editor ? run.length : role.places.length;
   const index = /^project:role:[^:]+:(\d+)$/.exec(hit?.item ?? item ?? '')?.[1];
   const at = index === undefined ? chain.at : Number(index);
   if (move || key === 'home' || key === 'end') return out({ at: select(at, n) });
-  if (role.source === 'project' || !role.editor) return index === undefined ? out() : out({ at });
+  if (role.refused?.length && index !== undefined && at === chain.at && role.places[at]) return out({}, refusalAction(role));
+  if (role.refused?.length || role.source === 'project' || !role.editor) return index === undefined ? out() : out({ at });
   if (key === 'place-add' || hit?.kind === 'chain-add') return out({ mode: { kind: 'sheet', index: run.length, field: 'target' } });
   if (key === 'place-model' || hit?.kind === 'control-model') {
     if (!takesModel(run[at])) return out();
@@ -267,7 +280,8 @@ export function chainInputKey(state: MonitorState, chain: ChainInput, input: Wor
 export function chainSheet(chain: ChainInput, models: ModelLists, width: number, room: number, now: number): {
   rule: { label: string; right: string }; cursor?: string; hints: FooterHints; rows: MonitorRow[];
 } {
-  const { role, draft, mode } = chain, name = draft?.name ?? role.preset;
+  const { role, mode } = chain, readOnly = !!role.refused?.length;
+  const draft = readOnly ? undefined : chain.draft, name = draft?.name ?? role.preset;
   const sheet = mode.kind === 'sheet' ? mode : undefined;
   const choice = choiceOf(sheet);
   const rule = { label: monitorText(role.role), right: [draft ? presetName(name) : presetTag(name),
@@ -275,7 +289,7 @@ export function chainSheet(chain: ChainInput, models: ModelLists, width: number,
   const line = (text: string) => boardRow(fit(text, width));
   const error = (word?: string) => word ? flowLines(t(word), width).map((part) => line(theme.board.attention(part))) : [];
   if (mode.kind === 'confirm-leave') return { rule, cursor: undefined, hints: { modal: ['⏎ discard', 'Esc resume'] }, rows: error('Discard edits?') };
-  if (sheet) {
+  if (sheet && !readOnly) {
     const list = choice ? matching(role, sheet, models) : [];
     const at = choice?.at ?? 0;
     const caption = section(t(sheet.index < (draft?.run.length ?? role.places.length) ? 'Edit place' : 'Add place'), width, t('#{n}', { n: sheet.index + 1 }));
@@ -318,7 +332,7 @@ export function chainSheet(chain: ChainInput, models: ModelLists, width: number,
     const status = p.state === 'off' ? t('Switched off') : p.state === 'missing' ? t('not installed') : p.state === 'exhausted' ? t('exhausted') : '';
     const unknown = p.provider === null ? t('provider unknown') : '';
     const lead = `${i === chain.at ? mark('›', '>') : ' '} ${i + 1} ${glyph(p.state)} `;
-    if (role.source === 'project' || !takesModel((draft?.run ?? role.editor?.places)?.[i])) {
+    if (readOnly || role.source === 'project' || !takesModel((draft?.run ?? role.editor?.places)?.[i])) {
       return [...placeRows(lead, withDestination(p), width, '  ', muted(status), extra),
         ...(unknown ? [{ ...extra, text: fit('      ' + muted(unknown), width) }] : [])];
     }
@@ -336,8 +350,9 @@ export function chainSheet(chain: ChainInput, models: ModelLists, width: number,
   const clear = !draft && places[chain.at]?.until !== undefined ? ['x clear'] : [];
   const move = places.length > 1 ? ['K J move'] : [], edit = cursor ? ['⏎ edit'] : [];
   const model = takesModel((draft?.run ?? role.editor?.places)?.[chain.at]) ? ['m model'] : [];
-  const hints = role.source === 'project' ? ['o file', ...clear, 'Esc back'] : draft
+  const hints = readOnly ? ['o file', 'Esc back'] : role.source === 'project' ? ['o file', ...clear, 'Esc back'] : draft
     ? places.length ? ['s save', ...edit, 'Esc discard', 'i add', ...move, 'Del remove', ...model] : ['i add', 'Esc discard']
     : [...model, ...clear, ...edit, 'Esc back', 'i add', 'o file', ...move, 'Del remove'];
-  return { rule, cursor, hints, rows: [...top, ...(places.length ? rows.slice(start, start + size) : [line(muted(`  ${t('empty · i adds the first place')}`))]), ...source] };
+  return { rule, cursor, hints, rows: [...top, ...(places.length ? rows.slice(start, start + size)
+    : readOnly ? [] : [line(muted(`  ${t('empty · i adds the first place')}`))]), ...source] };
 }

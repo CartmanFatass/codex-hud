@@ -2,7 +2,7 @@
 import type { ProjectSnapshot } from '../collectors/project-board.js';
 import type { ControlRadar, PlaceRadar, RoleRadar } from '../collectors/control-radar.js';
 import { formatTokenCount } from './lines/activity-line.js';
-import { placeDestination, placeItem, placeModels, type PlaceFact, type PlaceState, type RoleFact } from '../roles/role-control.js';
+import { placeDestination, placeItem, placeModels, ROLE_READ_ONLY, type PlaceFact, type PlaceState, type RoleFact } from '../roles/role-control.js';
 import type { MonitorRow } from './monitor.js';
 import { pickerListWindow, pickView, type ModelInput, type ModelPick, type PickEntry } from './model-input.js';
 import { boardRow, section, mark, kvRows, minuteAge } from './workboard-rows.js';
@@ -29,10 +29,14 @@ export function harnessErrorRow(data: ProjectSnapshot, width: number): MonitorRo
 export const needsAttention = (role: RoleFact) =>
   role.places.some((p) => p.state === 'exhausted') || !role.places.some((p) => p.state === 'active');
 export const roleName = (role: RoleFact) => monitorText(role.role);
+export function refusalText({ index, reason, path, preset }: NonNullable<RoleFact['refused']>[number], clean = (text: string) => text) {
+  const diagnostic = t('Place {n} refused: {reason}', { n: index + 1, reason: clean(t(reason)) });
+  return `${preset ? `[${clean(preset)}] ` : ''}${diagnostic} · ${clean(path)}`;
+}
 export function refusalRows(refused: RoleFact['refused'], width: number, extra: Partial<MonitorRow> = {}): MonitorRow[] {
-  return (refused ?? []).flatMap(({ index, reason }) =>
-    flowLines(t('Place {n} refused: {reason}', { n: index + 1, reason: monitorText(t(reason)) }), Math.max(1, width - 6))
-      .map(part => ({ ...extra, text: fit(`      ${theme.board.attention(part)}`, width) })));
+  if (!refused?.length) return [];
+  return [t(ROLE_READ_ONLY), ...refused.map(place => refusalText(place, monitorText))].flatMap(message =>
+    flowLines(message, Math.max(1, width - 6)).map(part => ({ ...extra, text: fit(`      ${theme.board.attention(part)}`, width) })));
 }
 /** A model as it reads: no snapshot date (`-20261101`, `-2026-11-01`, `-1017`), which the picker and the selected place still show whole. */
 export const shortModel = (model: string) => stripModelSnapshotDate(monitorText(model));

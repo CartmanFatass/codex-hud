@@ -7,7 +7,7 @@ import { answerJobQuestion, appendPanelAction, recordPanelAnswer, type AnswerRes
 import type { ProjectVisits } from '../collectors/project-visits.js';
 import { acceptAll, TryLog } from '../collectors/try-records.js';
 import { finishChain } from '../render/chain-input.js';
-import { effectiveModel } from '../render/control-view.js';
+import { effectiveModel, refusalText } from '../render/control-view.js';
 import { batchStateWord } from '../render/work-jobs.js';
 import { harnessItem } from '../render/harness-page.js';
 import { language, t } from '../render/i18n.js';
@@ -18,8 +18,8 @@ import type { MonitorOutcome, MonitorState } from '../render/monitor.js';
 import { allowCouncil } from '../roles/council-grant.js';
 import { openAdvisorPopup } from '../roles/select-send.js';
 import { HarnessSwitchError, setHarnessDisabled } from '../roles/harness-switches.js';
-import { editPlaces, editPreset } from '../roles/role-control.js';
-import { roleRegistry } from '../roles/roster.js';
+import { editPlaces, editPreset, ROLE_READ_ONLY } from '../roles/role-control.js';
+import { RefusedRoleEdit, roleRegistry, type RefusedPlace } from '../roles/roster.js';
 import { getJobIndexCache } from '../roles/job-index-cache.js';
 import { resumePanelAnswer } from '../mcp/thin-main.js';
 import { copyToClipboard } from '../utils/clipboard.js';
@@ -56,6 +56,8 @@ type ActionHost = {
 export function createPanelActions(home: string, cwd: string, visits: ProjectVisits, host: ActionHost) {
   let expSaving = false;
   const tries = new TryLog(home);
+  const refusalNotice = (refused: RefusedPlace[]) =>
+    host.notice(`${t(ROLE_READ_ONLY)}: ${refused.map(place => refusalText(place)).join('; ')}`);
   const exportBoard = () => {
     const state = host.state;
     const root = state.activeTab === 'project' || state.activeTab === 'execution' || state.activeTab === 'control' ? host.shownRoot() : cwd;
@@ -210,10 +212,14 @@ export function createPanelActions(home: string, cwd: string, visits: ProjectVis
           try {
             roleRegistry(home, root).setOptionalRoleEnabled(action.role, action.enabled);
             host.notice('');
-          } catch { host.notice(t('Could not save role switch')); }
+          } catch (err) {
+            if (err instanceof RefusedRoleEdit) refusalNotice(err.refused);
+            else host.notice(t('Could not save role switch'));
+          }
           if (visit.control) visit.collector.refreshRoles(visit.control, Date.now());
           break;
         }
+        case 'role-edit-refused': refusalNotice(action.refused); break;
         case 'role-edit': {
           const { type: _type, ...edit } = action;
           const done = editPlaces(home, host.shownRoot(), process.env, edit);
@@ -222,7 +228,8 @@ export function createPanelActions(home: string, cwd: string, visits: ProjectVis
           // Read the roles again now so a moved place or new assignment is reflected immediately.
           const visit = visits.visit(host.shownRoot());
           if (visit.control) visit.collector.refreshRoles(visit.control, Date.now());
-          host.notice(done.ok ? '' : t(done.message ?? 'could not save the change') + (done.reason ? `: ${done.reason}` : ''));
+          if (done.refused) refusalNotice(done.refused);
+          else host.notice(done.ok ? '' : t(done.message ?? 'could not save the change') + (done.reason ? `: ${done.reason}` : ''));
           break;
         }
         case 'preset-edit': {
@@ -237,11 +244,12 @@ export function createPanelActions(home: string, cwd: string, visits: ProjectVis
               notice: done.preset === undefined ? undefined : { kind: 'preset', role: edit.role, name: done.preset },
               roles: { ...roles, nav: { ...roles.nav, cursor: controlRoleItem(edit.role), revealed: undefined } },
             } };
-          } else if (chainSave) {
+          } else if (chainSave && !done.refused) {
             host.state = { ...state, overlay: { ...chainSave, error: done.message ?? 'could not save the change' } };
           }
-          // Keep the draft (and its revision) on failure; a quick save uses the ordinary notice slot.
-          host.notice(done.ok || chainSave ? '' : t(done.message ?? 'could not save the change') + (done.reason ? `: ${done.reason}` : ''));
+          // Keep the draft on failure; refused roles show the same diagnostic and file as the role rows.
+          if (done.refused) refusalNotice(done.refused);
+          else host.notice(done.ok || chainSave ? '' : t(done.message ?? 'could not save the change') + (done.reason ? `: ${done.reason}` : ''));
           const visit = visits.visit(host.shownRoot());
           if (visit.control) visit.collector.refreshRoles(visit.control, Date.now());
           if (done.ok && modelIndex !== undefined && edit.op === 'run') {

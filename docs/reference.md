@@ -1055,7 +1055,7 @@ No separate architect HUD role remains.
 Enter on a role opens its chain in place.
 It stays read-only until you make a change.
 `i` adds a place at the end; Enter on a place edits it.
-If every place was refused, the editor offers valid targets based on that chain's original places. A mistyped Flow kind starts at `image`.
+A role with any refused place is read-only in Roles until its file is fixed; Roles shows each diagnostic and the file to fix.
 In the sheet, move between Target, Model or Flow kind, Thinking (or browser Effort) where applicable, and Done.
 Enter opens a field's list; type to filter, use ↑↓ or PgUp/PgDn to select, and press Enter to fill it.
 Esc cancels the field or the sheet.

@@ -912,7 +912,7 @@
       "number": 19,
       "title": "Roles: a role with refused places is read-only with a diagnostic; remove repair targets",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -929,32 +929,39 @@
         {
           "id": 1,
           "text": "A role with any refused place is read-only in Roles and shows each diagnostic with the file path",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "No add target, model pick, reorder or save is offered for it, and no edit path writes its file",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "controlFacts never throws for such roles",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "Roles without refused places edit and save as before",
-          "done": false
+          "done": true
         },
         {
           "id": 5,
           "text": "The repair-target code from role-presets/17-18 is removed",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T13:17:21.595Z",
+        "job": "j1e6c7f39b0969d0c",
+        "flow": "f1e6c7f39b0969d0c",
+        "replay_base": "ca0b0d3287f91130ba74339ae993a2e8cfd6b2fb",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T12:58:17.103Z",
-      "updated_at": "2026-11-29T12:58:17.103Z"
+      "updated_at": "2026-11-29T13:17:21.595Z"
     }
   ]
 }

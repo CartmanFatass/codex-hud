@@ -360,30 +360,33 @@ function normalizePlace(raw: Partial<RolePlace>, instructions: string | undefine
   }
   return place;
 }
-type RefusedPlace = { index: number; reason: string };
-type AuthoredRun = { refused: RefusedPlace[]; places: RolePlace[] };
+export type RefusedPlace = InvalidRole & { index: number; preset?: string };
+export class RefusedRoleEdit extends Error {
+  constructor(readonly refused: RefusedPlace[]) {
+    super(refused.map(({ index, reason, path }) => `Place ${index + 1} refused: ${reason} · ${path}`).join('; '));
+  }
+}
 function normalizeRole(parsed: Record<string, unknown>, path: string, providerNames: ReadonlyMap<string, string>,
-  authoredRuns: WeakMap<RolePlace[], AuthoredRun>): Role {
+  refusals: WeakMap<RolePlace[], RefusedPlace[]>): Role {
   const rawInstructions = typeof parsed.instructions === 'string' ? parsed.instructions.trim() : undefined;
   const council = parsed.role === 'council';
   // Keep even an empty chain in its layer: a refusal must not uncover a lower-priority chain or preset.
-  const normalizeRun = (authored: Partial<RolePlace>[], single = false) => {
-    const run: RolePlace[] = [], refused: RefusedPlace[] = [], places: RolePlace[] = [];
+  const normalizeRun = (authored: Partial<RolePlace>[], single = false, preset?: string) => {
+    const run: RolePlace[] = [], refused: RefusedPlace[] = [];
     authored.forEach((place, index) => {
       const { reason } = placeReason(place, parsed.instructions, single);
-      if (reason) refused.push({ index, reason });
+      if (reason) refused.push({ index, reason, path, preset });
       else run.push(normalizePlace(place, rawInstructions, providerNames));
-      const harness = normalizeHarness(place?.harness);
-      if (harness === 'pi' || harness === 'bro' || harness === 'cli') places.push({ ...place, harness });
     });
-    authoredRuns.set(run, { refused, places });
+    if (refused.length) refusals.set(run, refused);
     return run;
   };
+  const presets = ((parsed.presets ?? []) as RolePreset[]).map(({ name, run }) => ({ name, run: normalizeRun(run, false, name) }));
   // Council keeps its file chain for display; the primary member is chosen after merging presets.
-  const places = council ? (parsed.presets as RolePreset[] | undefined)?.[0]?.run ?? parsed.run : parsed.run;
-  const run = Array.isArray(places) ? normalizeRun(places) : council ? [] : normalizeRun([parsed], true);
-  const primary = run[0], piRole = primary?.pi_role ?? authoredRuns.get(run)?.places.find(
-    (place) => place.harness === 'pi' && isPiProfile(place.pi_role))?.pi_role;
+  const run = (council ? presets[0]?.run : undefined) ?? (Array.isArray(parsed.run) ? normalizeRun(parsed.run)
+    : council ? [] : normalizeRun([parsed], true));
+  const primary = run[0], piRole = primary?.pi_role ?? (!council && !Array.isArray(parsed.run) &&
+    parsed.harness === 'pi' && isPiProfile(parsed.pi_role) ? parsed.pi_role : undefined);
   const instructions = rawInstructions ?? (!Array.isArray(parsed.run)
     ? piRole === 'architect' ? 'oracle' : piRole ?? (primary?.harness === 'cli' ? 'implementer' : undefined)
     : undefined);
@@ -400,9 +403,7 @@ function normalizeRole(parsed: Record<string, unknown>, path: string, providerNa
     ...(parsed.routing === undefined ? {} : { routing: parsed.routing as RoleRouting }),
     ...(validPool(parsed.pool) ? { pool: { dir: parsed.pool.dir, max: parsed.pool.max } } : {}),
     ...(parsed.prewalk === 'on' || parsed.prewalk === 'off' ? { prewalk: parsed.prewalk } : {}),
-    presets: ((parsed.presets ?? []) as RolePreset[]).map((p) => ({
-      name: p.name, run: normalizeRun(p.run),
-    })),
+    presets,
     can_continue,
     ...(typeof parsed.tab_visible === 'boolean' ? { tab_visible: parsed.tab_visible } : {}),
     ...(idle_grace_s !== undefined ? { idle_grace_s } : {}),
@@ -642,8 +643,8 @@ export function roleRegistry(
   }
   const switchesFile = join(hudHome, 'role-switches.json');
   const sources = new WeakMap<Role, { layers: RoleLayer[]; presets: ReturnType<typeof mergePresets> }>();
-  const authoredRuns = new WeakMap<RolePlace[], AuthoredRun>();
-  const refusedPlaces = (run: RolePlace[]) => authoredRuns.get(run)?.refused ?? [];
+  const refusals = new WeakMap<RolePlace[], RefusedPlace[]>();
+  const refusedPlaces = (run: RolePlace[]) => refusals.get(run) ?? [];
   function scan(): { roles: Map<string, Role>; invalid: (InvalidRole & { role?: string })[] } {
     const { providerNames } = readPlacementCatalog(hudHome);
     const layers = new Map<string, RoleLayer[]>();
@@ -670,7 +671,7 @@ export function roleRegistry(
           continue;
         }
         const raw = parsed as RoleLayer['raw'];
-        const definition = normalizeRole(effective as Record<string, unknown>, path, providerNames, authoredRuns);
+        const definition = normalizeRole(effective as Record<string, unknown>, path, providerNames, refusals);
         const reasons = [definition.run, ...(definition.presets ?? []).map(preset => preset.run)]
           .flatMap(run => refusedPlaces(run).map(place => place.reason));
         for (const reason of new Set(reasons)) invalid.push({ path, role: definition.role, reason });
@@ -738,7 +739,9 @@ export function roleRegistry(
     return found;
   }
   function setOptionalRoleEnabled(name: string, enabled: boolean): void {
-    if (roles(true).get(name)?.optionalEnabled === undefined) throw new Error('not an optional role');
+    const role = roles(true).get(name);
+    if (!role || role.optionalEnabled === undefined) throw new Error('not an optional role');
+    assertEditable(role);
     const switches = readRoleSwitches(switchesFile);
     if (switches[name] === enabled) return;
     const text = JSON.stringify({ ...switches, [name]: enabled }, null, 2) + '\n';
@@ -885,7 +888,16 @@ export function roleRegistry(
       Object.fromEntries(LEGACY_PLACE_KEYS.filter(key => key in raw).map(key => [key, raw[key]])) as unknown as RolePlace,
     ];
   }
-  /** Show only usable places in the editor, without migrating any authored launch fields. */
+  /** Include the file chain and every effective named preset, not shadowed definitions. */
+  function roleRefusals(role: Role): RefusedPlace[] {
+    const fileRun = sources.get(role)!.layers.at(-1)!.file.run;
+    return [...new Set([role.run, fileRun, ...(role.presets ?? []).map(p => p.run)])].flatMap(refusedPlaces);
+  }
+  function assertEditable(role: Role) {
+    const refused = roleRefusals(role);
+    if (refused.length) throw new RefusedRoleEdit(refused);
+  }
+  /** Preserve authored launch fields for valid chains. */
   function editableRun(role: Role, named?: string): RolePlace[] {
     const { layers, presets } = sources.get(role)!;
     const layer = layers.at(-1)!;
@@ -895,19 +907,14 @@ export function roleRegistry(
     const selected = saved && (named !== undefined || saved.preset.run === role.run) ? saved : undefined;
     const instructions = typeof layer.raw.instructions === 'string' ? layer.raw.instructions.trim() : undefined;
     const run = selected?.preset.run ?? role.run;
-    const refused = new Set(refusedPlaces(run).map(p => p.index));
-    return (selected?.raw.run ?? fileRun(layer.raw)).filter((_, i) => !refused.has(i)).map((p, i) => {
+    return (selected?.raw.run ?? fileRun(layer.raw)).map((p, i) => {
       const configured = run[i]!;
       return { ...p, harness: configured.harness,
         ...(configured.harness === 'pi' && p.pi_role === undefined && configured.pi_role !== instructions ? { pi_role: configured.pi_role } : {}) };
     });
   }
-  function retainRefused(run: RolePlace[], authored: RolePlace[], configured: RolePlace[]) {
-    const next = [...run];
-    for (const { index } of refusedPlaces(configured)) next.splice(index, 0, authored[index]!);
-    return next;
-  }
   function savePreset(role: Role, change: PresetChange) {
+    assertEditable(role);
     const { layers, presets } = sources.get(role)!;
     const { file, raw } = layers.at(-1)!;
     const roleName = role.role, rolesDir = join(hudHome, 'roles');
@@ -935,20 +942,16 @@ export function roleRegistry(
         if (reason) throw new Error(`invalid role places: ${reason}`);
       }
     }
-    const editedRun = (edit: Extract<PresetChange, { op: 'run' }>, authored: RolePlace[], configured: RolePlace[]) => {
-      if (edit.modelIndex === undefined) return retainRefused(edit.run, authored, configured);
-      const refused = new Set(refusedPlaces(configured).map(p => p.index));
-      let index = 0;
-      return authored.map((p, i) => !refused.has(i) && index++ === edit.modelIndex
-        ? patchModel(p, edit.run[edit.modelIndex]?.model) : p);
-    };
+    const editedRun = (edit: Extract<PresetChange, { op: 'run' }>, authored: RolePlace[]) =>
+      edit.modelIndex === undefined ? edit.run : authored.map((p, i) => i === edit.modelIndex
+        ? patchModel(p, edit.run[i]?.model) : p);
     if (change.op === 'select') {
       if (change.name !== null && !presets.has(change.name)) throw new Error('preset not found');
       if (raw.active_preset === change.name) return;
       next.active_preset = change.name;
     } else if (change.op === 'run' && (!(raw.active_preset || role.members) || active === null)) {
       if (change.modelIndex !== undefined) {
-        if (Array.isArray(raw.run)) next.run = editedRun(change, fileRun(raw), file.run);
+        if (Array.isArray(raw.run)) next.run = editedRun(change, raw.run as RolePlace[]);
         else {
           const model = change.run[change.modelIndex]?.model;
           if (model === undefined) delete next.model;
@@ -956,7 +959,7 @@ export function roleRegistry(
         }
       } else {
         if (raw.active_preset !== undefined) next.active_preset = null;
-        replaceFileRun(next, editedRun(change, fileRun(raw), file.run), file.instructions);
+        replaceFileRun(next, change.run, file.instructions);
       }
     } else {
       const local = [...(next.presets ?? [])];
@@ -975,8 +978,8 @@ export function roleRegistry(
         if (!validPresetName(name)) throw new Error('bad preset name');
         if (change.op !== 'run' && presets.has(name)) throw new Error('preset name already exists');
         // Rename the saved definition, not a legacy file chain which only compares equal to it.
-        const run = change.op === 'rename' ? retainRefused(editableRun(role, active!), saved!.raw.run, saved!.preset.run)
-          : change.op === 'run' ? editedRun(change, saved!.raw.run, saved!.preset.run) : change.run;
+        const run = change.op === 'rename' ? editableRun(role, active!)
+          : change.op === 'run' ? editedRun(change, saved!.raw.run) : change.run;
         const updated = { ...(change.op === 'run' || change.op === 'rename' ? saved?.raw : undefined), name, run };
         const at = local.findIndex((p) => p.name === name);
         if (at < 0) local.push(updated);
@@ -990,7 +993,7 @@ export function roleRegistry(
     writeRoleRecord(rolesDir, target, next, owner ? raw : null);
   }
   return { roles, invalid, invalidRole, assignment, routing, placeDetails, convention, project, projectConfigIgnored,
-    revision, editableRun, refusedPlaces, authoredPlaces: (run: RolePlace[]) => authoredRuns.get(run)?.places ?? [], savePreset, setOptionalRoleEnabled };
+    revision, editableRun, roleRefusals, assertEditable, savePreset, setOptionalRoleEnabled };
 }
 
 const ROLE_SWITCH_LIMIT = 64 * 1024;

@@ -8,7 +8,7 @@ import { ACCEPT_ALL, projectPageOf, projectListOpen } from './project-view.js';
 import { PROJECT_STRIP_MORE } from './project-strip.js';
 import { isRequestMoreItem, REQUEST_FOLD, usesHomeRequestsFold } from './request-area.js';
 import type { RoleFact } from '../roles/role-control.js';
-import { openQuickModel, roleModelIndex } from './chain-input.js';
+import { isRoleEditInput, openQuickModel, refusalAction, roleModelIndex } from './chain-input.js';
 import { openBatchAction, openJobAction } from './job-actions.js';
 import { controlShown, resourcesShown, MAIN_TABS, type MainTab } from './main-tabs.js';
 import { expInput } from './exp-view.js';
@@ -190,6 +190,7 @@ export function workboardInput(state: MonitorState, input: WorkbenchInput, ctx: 
         const role = rowFact(listItem);
         if (role && index !== undefined) {
           if (tab !== 'control-model') return openChain(role, Number(index));
+          if (role.refused?.length) return result(refusalAction(role));
           next = openQuickModel(next, role, Number(index), ctx);
           nav.cursor = controlRoleItem(role.role);
           return result();
@@ -204,11 +205,13 @@ export function workboardInput(state: MonitorState, input: WorkbenchInput, ctx: 
       if (fact?.role === 'council' && ((input.type === 'key' && input.text === 'g') || tab === 'council-grant'))
         return result({ type: 'council-grant' });
       if (fact?.optionalEnabled !== undefined && (key === 'space' || tab === 'role-toggle')) {
+        if (fact.refused?.length) return result(refusalAction(fact));
         nav.revealed = undefined;
         return result({ type: 'role-switch', role: fact.role, enabled: !fact.optionalEnabled });
       }
       const op = tab?.startsWith('preset-') ? tab : key;
       if (fact && (key === 'enter' || key === 'activate')) return openChain(fact);
+      if (fact?.refused?.length && isRoleEditInput(key, tab)) return result(refusalAction(fact));
       if (fact && fact.source !== 'project' && fact.optionalEnabled !== false) {
         if (key === 'place-model' || tab === 'control-model') {
           next = openQuickModel(next, fact, roleModelIndex(fact), ctx);
