@@ -612,6 +612,7 @@ const ZH: Record<string, string> = {
   'bad active_preset': 'active_preset 无效', 'bad hidden_presets': 'hidden_presets 无效',
   'preset name already exists': '预设名称已存在', 'Role changed on disk; reopen the action': '角色文件已更改，请重新打开此操作',
   'Harness switches changed; reopen the action': '运行器开关已更改，请重新打开此操作',
+  'Target offer changed; reopen the action': '目标配置已更改，请重新打开此操作',
   'Preset {name} missing; using file chain': '预设 {name} 不存在，使用文件链',
   'Missing Imp preset {name} (repairPreset); repairs use normal placement': 'Imp 预设 {name} 不存在（repairPreset）；修复任务使用常规分配',
   '{role} → preset {name}': '{role} → 预设 {name}', '{role} · preset applied': '{role} · 已应用预设',

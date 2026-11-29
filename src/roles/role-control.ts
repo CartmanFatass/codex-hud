@@ -23,7 +23,6 @@ import {
   placeKey,
   switchIds,
   switchRevision,
-  targetKey,
   placeReason,
   readRoster,
   RefusedRoleEdit,
@@ -225,7 +224,7 @@ export function controlFacts(
         next, switchedNext: destination(switched) });
       uses.set(id, list);
     }
-    const editorPlace = ({ resolved, ...view }: ReturnType<Registry['draftPlace']>, base?: PlaceFact): DraftPlace => {
+    const editorPlace = ({ resolved, ...view }: ReturnType<Registry['draftTarget']>, base?: PlaceFact): DraftPlace => {
       const { key, switch_ids, mark, clearModel, provider, missing } = resolved;
       const fact = base ?? toFact(evaluatePlaces([{ ...resolved, provider, missing, until: mark?.until }], disabled)[0]!, false, clearModel);
       const clear = clearModel && { model: clearModel.model.value, thinking: clearModel.thinking.value, provider: clearModel.provider };
@@ -234,7 +233,7 @@ export function controlFacts(
     const editor = pinned || refused.length ? undefined : {
       places: registry.draftRun(role, context).map((slot, i) => editorPlace(slot, places[i])),
       targets: harnessOptions(role, table, catalog, BUNDLED).map(record =>
-        editorPlace(registry.draftPlace(role, context, record, { target: targetKey(record) }))),
+        editorPlace(registry.draftTarget(role, context, record))),
     };
     roles.push({
       ...identity,
@@ -331,7 +330,8 @@ export interface EditOutcome {
 export const ROLE_READ_ONLY = 'Role is read-only until its file is fixed';
 const editFailure = (error: unknown): EditOutcome => error instanceof RefusedRoleEdit
   ? { ok: false, message: ROLE_READ_ONLY, reason: error.message, refused: error.refused }
-  : error instanceof Error && error.message === 'Harness switches changed; reopen the action'
+  : error instanceof Error && (error.message === 'Harness switches changed; reopen the action' ||
+    error.message === 'Target offer changed; reopen the action')
     ? { ok: false, message: error.message }
     : { ok: false, message: 'could not save the change', reason: error instanceof Error ? error.message : String(error) };
 export type PresetEdit = { role: string } & EditEvidence & (Exclude<PresetChange, { op: 'run' | 'create' }> | ChainIntent);

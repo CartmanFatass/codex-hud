@@ -779,6 +779,61 @@ test('an empty, stale or invalid run never writes half a chain, and a failed Sav
   assert.deepEqual(fs.readdirSync(join(s.hud, 'roles')).sort(), ['bad.json', 'imp.json']);
 });
 
+test('sheet model-only edits match the quick save bytes for a legacy single and a missing preset', async t => {
+  const s = await setup(t, { shippedImp: false });
+  const file = join(s.hud, 'roles/imp.json'), model = 'Lab/After';
+  const place = { harness: 'pi', model: 'Lab/Before', split: true, lens: false, pi_args: [] };
+  const cases = [
+    { role: 'imp', ...place, pi_role: 'implementer', can_continue: true, note: { keep: true } },
+    { role: 'imp', instructions: 'implementer', can_continue: true, active_preset: 'temporarily-missing',
+      run: [{ ...place, ownerSlotNote: 'keep' }], note: { keep: true } },
+  ];
+  discover(s, [model]);
+  for (const record of cases) {
+    const before = JSON.stringify(record, null, 2) + '\n';
+    const expected = before.replace('Lab/Before', model);
+    for (const sheet of [true, false]) {
+      s.put(file, before);
+      s.collector.refreshRoles(s.session.snap, NOW);
+      focus(s);
+      if (sheet) await s.keys(ENTER, DOWN, ENTER, model, ENTER, END, ENTER);
+      else await s.keys('m', model);
+      const { action } = await s.press(sheet ? 's' : ENTER);
+      assert.equal(action.op, sheet ? 'draft' : 'model');
+      if (sheet) assert.deepEqual(action.slots, [{ index: 0, fields: { model } }]);
+      assert.equal(s.session.done.ok, true, JSON.stringify(s.session.done));
+      assert.equal(fs.readFileSync(file, 'utf8'), expected);
+      const reread = s.assignment('imp');
+      assert.equal(reread.model, model);
+      assert.equal(reread.preset_missing, record.active_preset);
+      assert.deepEqual([reread.pi_role, reread.split, reread.runs_on.lens, reread.runs_on.pi_args], ['implementer', true, false, []]);
+    }
+  }
+});
+
+test('a sheet target offer is rejected without writing when its template model changes', async t => {
+  const s = await setup(t, { shippedImp: false });
+  const file = join(s.hud, 'roles/imp.json'), table = join(s.hud, 'harnesses.json');
+  const before = fs.readFileSync(file), inode = fs.statSync(file).ino;
+  s.put(table, { claude: { harness: 'cli', model: 'Shown' } });
+  s.collector.refreshRoles(s.session.snap, NOW);
+  focus(s);
+  await s.keys('i', ENTER, 'claude', ENTER, END, ENTER);
+  const opened = s.session.state.overlay;
+  assert.equal(opened.draft.run.at(-1).fact.model, 'Shown');
+  s.put(table, { claude: { harness: 'cli', model: 'NotPicked' } });
+  s.collector.refreshRoles(s.session.snap, NOW);
+  const current = s.session.snap.roles.find(p => p.role === 'imp');
+  assert.equal(current.revision, opened.role.revision);
+  assert.equal(current.switches, opened.role.switches);
+  assert.equal(current.editor.targets.find(p => p.target === 'cli:claude').fact.model, 'NotPicked');
+  assert.equal((await s.press('s')).action.op, 'draft');
+  assert.deepEqual(s.session.done, { ok: false, message: 'Target offer changed; reopen the action' });
+  assert.equal(s.session.state.overlay.draft.run.at(-1).fact.model, 'Shown');
+  assert.deepEqual(fs.readFileSync(file), before);
+  assert.equal(fs.statSync(file).ino, inode);
+});
+
 test('target offers save from an empty sheet and preserve the advertised fallback state', async t => {
   const s = await setup(t, { shippedImp: false, browserRoles: true });
   const refresh = () => s.collector.refreshRoles(s.session.snap, NOW);
@@ -936,7 +991,7 @@ test('a project role file in force is shown apart and never written past', async
   assert.deepEqual((await s.press('o')).action, { type: 'open-files', files: [join(root, '.hud/roles/imp.json')] });
 });
 
-test('first edit of an older single-place file preserves instructions and advanced fields; replacing a target refuses file-only options', async (t) => {
+test('model edits preserve a legacy single and advanced fields; replacing a target refuses file-only options', async (t) => {
   const s = await setup(t, { shippedImp: false });
   const file = join(s.hud, 'roles/imp.json');
   assert.equal(s.assignment('imp').instructions, 'implementer');
@@ -945,16 +1000,14 @@ test('first edit of an older single-place file preserves instructions and advanc
   assert.deepEqual((await s.press('o')).action, { type: 'open-files', files: [file] });
   assert.equal(stored(s, 'imp').run, undefined, 'a refused replacement writes nothing');
   await s.keys('m', 'openai/gpt-6.1-sol', ENTER, END, ENTER, 's');
-  const written = stored(s, 'imp');
-  assert.equal(written.instructions, 'implementer');
-  assert.equal(written.harness, undefined);
-  assert.deepEqual(written.run, [{ harness: 'pi', pi_role: 'implementer', split: true, model: 'openai/gpt-6.1-sol' }]);
-  assert.equal(written.can_continue, true);
+  const { role, can_continue, ...place } = stored(s, 'imp');
+  assert.deepEqual(place, { harness: 'pi', pi_role: 'implementer', split: true, model: 'openai/gpt-6.1-sol' });
+  assert.equal(can_continue, true);
   const imp = s.assignment('imp');
   assert.deepEqual([imp.instructions, imp.split, imp.model, imp.thinking], ['implementer', true, 'openai/gpt-6.1-sol', 'high']);
   for (const extra of [{ skills: ['demo'] }, { pi_args: ['--synthetic'] }, { nested: { keep: true } }, { args: ['demo'] }]) {
-    const raw = extra.args ? { harness: 'cli', agent: 'agy', ...extra } : { ...written.run[0], split: false, ...extra };
-    s.put(file, { ...written, run: [raw] });
+    const raw = extra.args ? { harness: 'cli', agent: 'agy', ...extra } : { ...place, split: false, ...extra };
+    s.put(file, { role, can_continue, instructions: imp.instructions, run: [raw] });
     s.collector.refreshRoles(s.session.snap, NOW);
     focus(s);
     await s.keys(ENTER, ENTER, extra.args ? 'pi' : 'agy', ENTER);

@@ -349,6 +349,91 @@
       ],
       "created_at": "2026-11-29T18:54:41.011Z",
       "updated_at": "2026-11-29T19:11:00.172Z"
+    },
+    {
+      "number": 9,
+      "title": "Sheet intents stay typed through commit: model-only delta and captured offer (I5/I6 repair)",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "place-identity/05"
+      ],
+      "what": "Repair of place-identity/05 (commit 1092413b) from milestone review jc2aacd9acf8a5dfc findings 2 and 3. Design `tmp/tasks/PLACE-IDENTITY/design.md` §4 ticket 3, I5 (\"For model-only delta allow exactly model selection and its dependent identity/keys/capability effects\"; check unrelated keys and same-file behavior) and I6 (every row yields a saveable draft *as advertised under the same evidence*; stale evidence is a no-write error).\n\nCounterexample A (I5): in `saveRoleEdit`, `src/roles/resolved-place/index.ts` around 1241-1256, the `op:'draft'` branch turns every sheet intent into `{op:'run', run}` (whole-run replacement). Through `applyEdit` (around 1185-1200), the sheet intent `{index:0, fields:{model:'Lab/After'}}` therefore (a) rewrites a healthy legacy single-place file to `instructions` plus `run[]` instead of changing only `model`, and (b) on a run-format file with `active_preset:'temporarily-missing'` writes `active_preset:null`, which permanently drops the selector. The quick path (`op:'model'`) avoids both effects. The writer picks the meaning from which UI sent the edit, not from what the intent says.\n\nCounterexample B (I6): a new CLI target offered with template model `Shown` is captured only as `{target:'cli:claude'}`. If that template's model changes to `NotPicked` (role revision and switch revision unchanged), Save returns ok and the re-read roster has `NotPicked`. Cause: `offerTargets(context, catalog)` around 1228-1256 rebuilds targets from the *current* table at save, and the readback compares against that rebuild, not against the offer the sheet showed.\n\nFix: keep the sheet's typed intent through `applyEdit`. A slot intent that changes only model/thinking fields on an existing index takes the same encoding as the model-only path: same file shape, other keys and `active_preset` untouched. Use whole-run encoding only when the intent really changes the run (add/remove/reorder/new target). Bind each new-target slot to the semantic identity of the offer it was shown (for example the offered place or its semantic revision), and refuse with no write if the current offer no longer equals it. Do not add a second writer or a parallel encoder.\n\nTests (existing suites, `role-control` / `role-places` / `model-picker`): (1) a sheet model-only edit on a legacy single file changes only `model` bytes-wise; (2) on a run file with a missing `active_preset`, a sheet model-only edit keeps `active_preset` as written; (3) offer `Shown`, change the template to `NotPicked`, then Save: no-write error, file bytes unchanged.\n\nSize: no more than 150 changed source lines. Stop rule: stop and report if this needs a second writer.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A sheet model-only intent produces the same file change as the quick model-only path: no shape conversion, unrelated keys and active_preset preserved, with a save/re-read test for legacy single and run-format files",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "A new-target slot saves only the offer the sheet showed; a changed template (same role and switch revisions) gives a no-write error with the file bytes unchanged",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "Still one Roles writer; existing I5/I6 tests pass",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T20:35:41.911Z",
+        "job": "j6504d353f8e6f052",
+        "flow": "f6504d353f8e6f052",
+        "replay_base": "d10db733e9320b66580448a77c9fb29694632920",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T20:20:42.711Z",
+      "updated_at": "2026-11-29T20:35:41.911Z"
+    },
+    {
+      "number": 10,
+      "title": "Finish the I7 ownership guard and close the public raw escapes",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "place-identity/09"
+      ],
+      "repairs": [
+        "place-identity/05"
+      ],
+      "what": "Repair of place-identity/05, whose acceptance 3 (I7) stayed unticked under its stop rule (worker je2e73fde225cf36f). Milestone review jc2aacd9acf8a5dfc finding 4. Design `tmp/tasks/PLACE-IDENTITY/design.md` §2 (no public `RawPlace`, raw layers or `Record<string,any>` escape; boundary guard) and §4 ticket 3 I7, verbatim as the standard: the full production boundary guard and its positive/negative controls pass with zero grandfathered raw place readers; provider-identity sites in roster/control/switches/quota/concurrency/worker/picker are compared by source scan plus property tests.\n\nCounterexamples at d10db733: (a) the guard in `tests/unit/resolved-place-boundary.test.mjs` is still the ticket-1 fence: a production source that reads `JSON.parse(jobText).place.pi_role` through a local alias and builds a `pi:` key reports zero violations. (b) `src/cli/doctor.ts` (about 53-59, 94-97) reads `job.json` and interprets `place`/`model` raw, without the versioned receipt codec. (c) `readRoster(...).registry.editableRun(role)` is public and returns unknown authored fields (for example a synthetic `vendor_meta` object), which is a raw escape.\n\nFix: doctor reads placement through the one receipt codec (legacy shapes included; metadata-only reading stays). Make `editableRun` and other original-record accessors private to the module's encoder, and delete the public whole-run compatibility arm of `editPreset` in `src/roles/role-control.ts` (about 337-353) once no caller needs it. If a caller still does, finish it after the companion repair ticket (sheet intents stay typed) lands rather than keeping the arm. Extend the guard to every production source (not only the migrated-file list) for raw role-file, `job.json` placement and provider-key construction, with zero grandfathered entries, plus self-tests: the receipt mutation above, and a raw role-field read placed outside the migrated list, must each fail.\n\nSize: no more than 300 changed source lines, net non-positive in production src if possible. Stop rule: land the guard plus doctor first, report what remains, do not expand.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "The boundary guard covers all production sources with zero grandfathered raw place readers; its self-tests fail for the aliased job.json place.pi_role read and the `pi:` key construction, and for a raw role-field read outside the original migrated-file list",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "doctor reads placement through the receipt codec; a legacy and a versioned job.json give the same doctor identity as before",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "No public accessor returns authored raw role records (editableRun is private); the whole-run compatibility arm of editPreset is removed or its remaining caller is named in the report",
+          "done": false
+        }
+      ],
+      "comments": [
+        {
+          "at": "2026-11-29T20:20:46.421Z",
+          "author": "lead",
+          "text": "lead: runs after /09 because both edit saveRoleEdit/editableRun in src/roles/resolved-place/index.ts."
+        }
+      ],
+      "created_at": "2026-11-29T20:20:42.711Z",
+      "updated_at": "2026-11-29T20:20:46.421Z"
     }
   ]
 }
