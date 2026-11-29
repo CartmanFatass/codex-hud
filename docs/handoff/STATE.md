@@ -10,18 +10,22 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
 
 - 2026-11-28 (owner asked for advice on the mature project; decisions in this session): Objective `land-flow`:
   gate step 3 went from a 129 s median (11-23, 143 test files) to 334 s (11-28, 194 files) with 49 rerun-pass flakes
-  in two days; `frontier-imp` jd7bfd58249fc8363 finds the root cause and fixes it (brief
-  `tmp/tasks/GATE-ROOT/brief.md`; land it when settled). land-lock/01-03 landed (1570cb93, 57a441fa, 7fa853f0):
+  in two days. Root cause (jd7bfd58249fc8363, report in its job dir): the 11-23 runs used 15 slots, not 8; 61% of
+  slot time is in files added since, mostly full-lifecycle workflow suites; MCP import graph doubled. Its fix
+  (size-ordered runner, private compile cache, no env proxy in children, `stopChild` teardown) is landing: quiet
+  step 3 318.6 -> 272.8 s, ten full runs green. 200 s not reached; the remaining lever is repeated lifecycle setup
+  in the workflow suites (not started). land-lock/01-03 landed (1570cb93, 57a441fa, 7fa853f0):
   a ticket commit during a land reports deferred; lands serialize on `land-queue` and hold `main-checkout` only
   while publishing; `land.neutral` (spec, decisions-log, delegation, `docs/handoff/`, `docs/reviews/`) skips a
   re-gate. Any other main commit during a gate still re-gates that land once.
 - Objective `records`: Objectives and owner requests move to one typed `.hud/objectives.json` per project with
   derived progress and a per-field stale mark (owner 2026-11-28; worker reports stay Markdown). Design:
   `docs/design/record-store/README.md` (oracle j8103926f6e85e80e). Tickets record-store/01-07: 01 first; 02 also
-  waits on land-lock/03; 06 lands in toktrack; 05 has main review. 07 is needs-info until the owner approves the two
-  removals (hand-editable `.hud/objectives.md`; the STATE Waiting section as the home of requests) and the spec
-  sentences in the design §6, and main has migrated each registered project one at a time (preview, then apply).
-  Before migrating MyHUD, move the explanatory prose under "Waiting for the owner" to another section.
+  waits on land-lock/03; 06 lands in toktrack; 05 has main review. 01 and 05 landed; since 01, `hud_objective`
+  refuses writes on unmigrated projects. MyHUD migrated 2026-11-29 with owner approval (8e9a148d). toktrack is the
+  only other project with `.hud/objectives.md`; its preview refuses on prose in its STATE Waiting section and it has
+  uncommitted edits, so migrate it when that work is committed. 07 stays needs-info until toktrack is migrated and
+  the owner approves the spec sentences in the design §6.
 - Objective `standalone` (owner 2026-11-28): publish as its own repository `CartmanFatass/crewhud`, own MIT licence
   (`Copyright (c) 2026 crewhud contributors`), no statement of descent from codex-hud. standalone/01 (code,
   commands `hud-codex`/`hud-fonts`, packaging, LICENSE) and 02 (documents) wait on land-lock/03; when the records
