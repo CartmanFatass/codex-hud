@@ -138,7 +138,7 @@
       "number": 4,
       "title": "Subscription pools by model family and a machine-wide worker cap",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "owner_try": false,
       "live_try": "Start 6 imp jobs on sol with a small brief and watch the 6th queue (pool 5), then check the statusline queued count",
       "approved_removals": [],
@@ -151,27 +151,34 @@
         {
           "id": 1,
           "text": "Test: with gpt pool 2, a third job on a GPT place queues and starts when one settles; a Gemini job starts meanwhile; the queued reason names the pool",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Test: machineCap 3 queues a 4th non-sonic job across pools; sonic jobs start regardless of pools and machine cap but respect roleCaps.sonic",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Test: imp even placement skips a pool-full preset; fixed placement queues instead of using the next place",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "Settings rows, i18n and docs/reference.md updated; the land gate passes",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T00:51:55.404Z",
+        "job": "j4c39ec776d7244bb",
+        "flow": "f4c39ec776d7244bb-2",
+        "replay_base": "b1e0a1ebdc99c494c0f46aafb5f20f445a40cc03",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T20:55:06.930Z",
-      "updated_at": "2026-11-28T20:55:06.930Z"
+      "updated_at": "2026-11-29T00:51:55.404Z"
     },
     {
       "number": 5,

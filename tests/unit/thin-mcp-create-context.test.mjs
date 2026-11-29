@@ -44,7 +44,7 @@ test('hud_create omits dispatcher without a stated session identity', async t =>
 test('launch thinking facts map CLI efforts before opening the worker; unknown models pass through', async (t) => {
   const f = await fixture(t);
   // The probes leave their workers running; this test is about launch arguments, not admission.
-  writeFixtureFile(f.env.HUD_SETTINGS_PATH, JSON.stringify({ autoPrewalk: false, roleCaps: { imp: 0 } }));
+  writeFixtureFile(f.env.HUD_SETTINGS_PATH, JSON.stringify({ autoPrewalk: false, machineCap: 0, pools: { claude: 0 } }));
   fs.writeFileSync(join(f.env.HOME, 'phantom-working'), '');
   for (const [on, model, thinking, expected] of [
     ['claude', 'opus', 'ultra', 'max'], ['agy', 'gemini-4-hydrogen-high', 'minimal', 'low'],

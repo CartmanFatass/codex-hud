@@ -1,13 +1,14 @@
 /** Job creation, queued launch, continuations, and landing repair. */
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import * as fs from 'node:fs';
 import { basename, join, isAbsolute, resolve, relative, sep } from 'node:path';
 import { isCliDirTrusted, propagateCliTrust } from '../../cli/trust.js';
 import { taskTarget } from '../../collectors/job-supersession.js';
 import { objectiveLink } from '../../collectors/objectives.js';
 import type { JobRow } from '../../collectors/thin-jobs.js';
-import { isCountedJob, isWorkingForCap, loadConcurrencySettings, capForRole, poolLimit, workerLimit, QUEUE_START_MARKER } from '../../roles/concurrency.js';
+import { isCountedJob, isWorkingForCap, loadConcurrencySettings, capForRole, poolLimit, subscriptionPool, workerLimit, QUEUE_START_MARKER, type ConcurrencySettings } from '../../roles/concurrency.js';
 import { councilGrants } from '../../roles/council-grant.js';
 import { wakeWorkflow } from '../../workflows/wake.js';
 import { isComposedId, SONIC_INPUT_UNKNOWN } from '../../workflows/composed-state.js';
@@ -133,8 +134,8 @@ function slotPlace({ candidate }: LaunchPlan['candidates'][number]): NonNullable
   return { place: { model, agent, provider }, model: candidate.model.value };
 }
 
-async function capacity(plan: LaunchPlan, role: string, even?: ReturnType<typeof evenPlanner>, all = jobs()) {
-  const settings = loadConcurrencySettings(), working = workingJobs(all);
+async function capacity(plan: LaunchPlan, role: string, even: ReturnType<typeof evenPlanner> | undefined,
+  settings: ConcurrencySettings, working: Job[]) {
   const limit = workerLimit(settings, working, role);
   if (limit || role === 'sonic' || !plan.candidates[0]) return limit;
   const blocked = (plan: LaunchPlan) => poolLimit(settings, working, slotPlace(plan.candidates[0]));
@@ -821,7 +822,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
       }
     }
     const all = enforceCap ? jobs() : [];
-    const queueReason = enforceCap ? await capacity(plan, role, even, all) : undefined;
+    const queueReason = enforceCap ? await capacity(plan, role, even, loadConcurrencySettings(), workingJobs(all)) : undefined;
     // Fixed batches wait in their manifest; cheap composed Sonic remeasures its inputs on retry.
     if (member && (queueReason || !batchHasRoom(role, all))) return { ok: false as const, code: 'batch_wait' };
     if (queueReason && (advisor || (sonic && workflow?.cheap && isComposedId(workflow.id))))
@@ -1068,8 +1069,14 @@ function launcherId() {
   return { pid: process.pid, ...(start && { start }) };
 }
 
+export interface QueueAdmissionPass {
+  settings?: ConcurrencySettings;
+  occupied: Map<string, string | undefined>;
+  restart?: true;
+}
+
 /** Watcher entry point: claim a queued job atomically and start it on its first available place at start time. */
-export async function startQueuedJob(id: string, admitted: () => void): Promise<{ started: boolean; failed?: boolean; reason?: string }> {
+export async function startQueuedJob(id: string, admitted: () => void, pass: QueueAdmissionPass): Promise<{ started: boolean; failed?: boolean; reason?: string }> {
   const dir = directory(id);
   let prewalking: Promise<void> | undefined;
   const result = await keyLock(`job:${id}`, async () => {
@@ -1163,7 +1170,17 @@ export async function startQueuedJob(id: string, admitted: () => void): Promise<
       { context: Awaited<ReturnType<typeof assembleContext>> } | { started: boolean; failed?: boolean; reason?: string }
     > => {
       if (readCachedStatus(id).status?.state !== 'queued') return { started: false };
-      const reason = await capacity(plan, role, even);
+      const settings = loadConcurrencySettings(), working = workingJobs();
+      const occupied = new Map(working.map(job => [job.job, subscriptionPool(settings, job.reserved_place ?? job)]));
+      // Newly freed slots may fit an earlier job we skipped. Restart FIFO before using them.
+      if ((pass.settings && !isDeepStrictEqual(pass.settings, settings)) ||
+          [...pass.occupied].some(([id, pool]) => !occupied.has(id) || occupied.get(id) !== pool)) {
+        pass.restart = true;
+        return { started: false };
+      }
+      pass.settings = settings;
+      pass.occupied = occupied;
+      const reason = await capacity(plan, role, even, settings, working);
       if (reason) {
         if (status.reason !== reason) writeCreateStatus(dir, { ...status, reason });
         return { started: false };

@@ -27,7 +27,7 @@ import { workflowHeaders } from '../workflows/header-scan.js';
 import { batchActive, isBatchId, type Batch } from '../mcp/batch-state.js';
 import { isTicketQueueId, liveQueueTask, type TicketQueue } from '../mcp/ticket-queue-state.js';
 import { startQueuedJob } from '../mcp/thin-main.js';
-import { resumeHeadlessQueue } from '../mcp/dispatch/orchestrator.js';
+import { resumeHeadlessQueue, type QueueAdmissionPass } from '../mcp/dispatch/orchestrator.js';
 import { hasHeadlessSends, headlessFollowupReady, noHeadlessReport } from '../mcp/headless-sends.js';
 import { isGenericNoReportReason, lastTurnError, missingRunnerEvidence, missingRunnerReceipt, publishSalvagedSonicReport } from '../mcp/sonic-failure.js';
 import { headlessDeadline, killSonicRoot, sonicExit } from '../mcp/sonic-process.js';
@@ -819,7 +819,7 @@ function startReap(job: ReapInput) {
   });
   inFlightReaps.set(id, entry);
 }
-function startQueued(id: string, role: string) {
+function startQueued(id: string, role: string, pass: QueueAdmissionPass) {
   if (inFlightStarts.has(id)) return;
   // Order reservations, not launches: a slow launch or prewalk must not hold up the queue.
   const wait = queueAdmission;
@@ -828,8 +828,8 @@ function startQueued(id: string, role: string) {
   trackStart(id, async () => {
     await wait;
     try {
-      if (stopped || pauseReady) return;
-      const res = await startQueuedJob(id, release);
+      if (stopped || pauseReady || pass.restart) return;
+      const res = await startQueuedJob(id, release, pass);
       if (res.started) log(`queue start ${id} role=${role}`);
       else if (res.failed) warn(`queue ${id}`, `queue start failed ${id}: ${res.reason ?? 'unknown'}`);
     } finally { release(); }
@@ -1474,10 +1474,11 @@ function scan(retryWatch = false) {
     ensureSettingsWatch();
     queuedJobs.sort(queueOrderCompare);
     admittingQueue = true;
-    for (const { id, job } of queuedJobs) startQueued(id, job.role);
+    const pass: QueueAdmissionPass = { occupied: new Map() };
+    for (const { id, job } of queuedJobs) startQueued(id, job.role, pass);
     void queueAdmission.then(() => {
       admittingQueue = false;
-      if (rescanQueue) schedule();
+      if (rescanQueue || pass.restart) schedule();
       rescanQueue = false;
     });
   } else if (settingsWatcher && !inFlightStarts.size) {
