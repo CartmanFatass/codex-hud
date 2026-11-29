@@ -29,7 +29,7 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
   - worker-guard/01-04 landed: oracle writes `tmp/tasks` only with the native write tool. 05 refuses any compound
     Bash command that contains a write (D-2026-11-29-08), run q7ce1963f00dd311c.
   - dispatch-fixes/01 (a herdr preflight timeout is retried, not reported as a wrong fork): run q67cc498ff1c3f7a4.
-    queue-land/04 is running standalone; queue-land/01-03 rerun after dispatch-fixes lands.
+    queue-land/04 landed (93ccacc7); queue-land/01-03 rerun after dispatch-fixes lands, without re-adopting j7da30f71aafc68da.
   - Settings: repairs on plain `sol`, `frontier-imp` paused; Sonic even pool (deepseek, qwen); machine cap 4, sonic
     4, imp 2. Scouts and helper Sonics are not capped (input for the dispatch review).
 - 2026-11-28 (owner asked for advice on the mature project; decisions in this session): Objective `land-flow`:
