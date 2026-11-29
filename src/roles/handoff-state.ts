@@ -26,6 +26,10 @@ export function readHandoff(home: string, pane: string): Handoff | undefined {
     if (st.isFile() && st.size <= 4096 && Date.now() - st.mtimeMs < ttl) return readJsonFile(file) as Handoff;
   } catch { /* absent */ }
 }
+export function handoffSuccessor(home: string, pane: string) {
+  const rec = readHandoff(home, pane);
+  return rec?.state === 'closing' || rec?.state === 'complete' ? rec.next : undefined;
+}
 export function writeHandoff(home: string, pane: string, update: (prior?: Handoff) => Handoff) {
   if (!handoffPaneId(pane)) throw Error('invalid handoff pane');
   const dir = directory(home), path = (p: string) => join(dir, `${p}.json`);

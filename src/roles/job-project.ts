@@ -3,7 +3,8 @@ import { tryAbstractLock } from '../utils/abstract-lock.js';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { herdrId } from './herdr-run.js';
-import { loadLivePanes, noticeReader } from './select-send.js';
+import { handoffs, handoffSuccessor } from './handoff-state.js';
+import { loadLivePanes, noticeReader, verifiedHandoffPane } from './select-send.js';
 import { jobNoticeOrigin } from '../workflows/scope.js';
 import { jobCallerPane } from './job-pane.js';
 import { sharedRoot } from './projects.js';
@@ -37,9 +38,14 @@ export async function adoptProjectJobs(home: string, pane: string, cwd: string, 
   owesCaller: (dir: string, job: Job) => boolean, cache = getJobIndexCache(home), onAdopt?: (id: string) => void,
   load?: (hasAttention: () => boolean) => Promise<Awaited<ReturnType<typeof loadLivePanes>> | undefined>) {
   const matches = projectJobFilter(cwd), root = join(home, 'jobs');
-  const candidates = jobs.filter(job => JOB_ID_RE.test(job.job) && herdrId(jobCallerPane(job)) && jobCallerPane(job) !== pane && matches(job));
+  const incoming = new Set(handoffs(home).filter(old => handoffSuccessor(home, old)?.paneId === pane));
+  const candidates = jobs.filter(job => {
+    const old = jobCallerPane(job);
+    return JOB_ID_RE.test(job.job) && herdrId(old) && old !== pane && (incoming.has(old) || (!job.ticket_queue && matches(job)));
+  });
   if (!candidates.length) return false;
   const live = load ? await load(() => candidates.some(job => {
+    if (incoming.has(jobCallerPane(job))) return true;
     try { return owesCaller(join(root, job.job), job); } catch { return false; }
   })) : await loadLivePanes(home, env);
   if (!live?.panes) return false;
@@ -56,15 +62,18 @@ export async function adoptProjectJobs(home: string, pane: string, cwd: string, 
   if (!release) return false;
   let adopted = false;
   try {
+    const transferred = new Set([...incoming].filter(old => verifiedHandoffPane(live, old, handoffSuccessor(home, old)) === pane));
     for (const job of orphans) {
       const dir = join(root, job.job), file = join(dir, jobFiles.job);
       try {
         const res = cache.readJob<Job>(job.job);
         const latest = res.status === 'ok' ? res.value : res.status === 'truncated' ? readJsonFile(file) as Job : null;
-        if (latest?.job !== job.job || jobCallerPane(latest) !== jobCallerPane(job) || !matches(latest) || !owesCaller(dir, latest)) continue;
-        if (!await eligible(jobNoticeOrigin(home, latest), 'adopt')) continue;
+        const old = jobCallerPane(job), handoff = transferred.has(old);
+        if (latest?.job !== job.job || jobCallerPane(latest) !== old) continue;
+        if (!handoff && (!matches(latest) || !owesCaller(dir, latest) || !await eligible(jobNoticeOrigin(home, latest), 'adopt'))) continue;
         const dirStat = fs.lstatSync(dir, { throwIfNoEntry: false });
-        const updated = { ...latest, [latest.caller_pane !== undefined ? 'caller_pane' : 'herdr_pane']: pane };
+        const updated = { ...latest, [latest.caller_pane !== undefined ? 'caller_pane' : 'herdr_pane']: pane,
+          ...(handoff && { handoff_from: old }) };
         cache.writeJsonAtomic(file, updated, { indent: 2, mkdir: false });
         if (dirStat) try { fs.utimesSync(dir, dirStat.atime, dirStat.mtime); } catch { /* Best-effort ordering preservation. */ }
         adopted = true;

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readlinkSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -9,6 +9,7 @@ import { parseDirectStartReply, waitDirectReady, type DirectStartIdentity } from
 import { directExecEnv } from '../mcp/dispatch/proc.js';
 import { handoffPaneId, handoffs, readHandoff, writeHandoff, type Handoff } from '../roles/handoff-state.js';
 import { herdrId } from '../roles/herdr-run.js';
+import { readPiLaunch } from '../roles/pi-launch.js';
 import { herdrEndpoint, request } from '../runtime/herdr-socket.js';
 import { tryAbstractLock } from '../utils/abstract-lock.js';
 import { isProcAlive, isValidPid, procStat, readProcCmdline, readProcCwd, readProcEnviron } from '../utils/proc.js';
@@ -67,6 +68,24 @@ function freshArgs(args: string[], kind: string) {
   return out;
 }
 
+function verifiedLaunch(home: string, old: Main, socket: string) {
+  try {
+    const executable = readlinkSync(`/proc/${old.pid}/exe`);
+    if (old.kind === 'pi') {
+      const pi = readPiLaunch(home, old.paneId, old.pid, old.pidStart, socket, executable);
+      if (pi) return { executable, argv: [...pi.node, pi.entry, ...freshArgs(pi.args, old.kind)] };
+    }
+    const raw = readProcCmdline(old.pid);
+    if (!raw?.length) return;
+    const argv = freshArgs(raw.slice(1), old.kind), exeName = basename(executable), argv0 = basename(raw[0]!);
+    // A rewritten title is not argv[0]. Never launch a script runtime without its entry point.
+    const runtime = /^(node(js)?|bun|deno)$/;
+    if (runtime.test(exeName) ? !argv.length || !runtime.test(argv0) : !argv.length && argv0 !== exeName) return;
+    return { executable, argv };
+  } catch { /* No verified launch. */ }
+}
+const noLaunch = (old: Main) => `original ${old.kind} launch could not be verified`;
+
 const digest = (file: string, bytes: Buffer) => createHash('sha256').update(file).update('\0').update(bytes).digest('hex');
 const endpoint = (env: NodeJS.ProcessEnv) => herdrEndpoint(env) ?? fail('requires herdr-hud');
 const mainPane = (env: NodeJS.ProcessEnv) => env.HUD_JOB_DIR === undefined && handoffPaneId(env.HERDR_PANE_ID ?? '')
@@ -74,7 +93,7 @@ const mainPane = (env: NodeJS.ProcessEnv) => env.HUD_JOB_DIR === undefined && ha
 
 export async function switchOrAck(ack: boolean, file: string, io: HudIO) {
   const { env } = io, pane = mainPane(env), call = rpc(env), home = resolve(getHudHome(env));
-  endpoint(env);
+  const socket = endpoint(env);
   if (ack) {
     const stamp = digest(file, (await handoffArtifact(file)).original.bytes);
     for (const old of handoffs(home)) {
@@ -91,6 +110,11 @@ export async function switchOrAck(ack: boolean, file: string, io: HudIO) {
     return fail('no pending acknowledgement');
   }
   const old = await mainProcess(call, pane);
+  if (!verifiedLaunch(home, old, socket)) {
+    const reason = noLaunch(old);
+    await writeHandoff(home, pane, prior => prior && prior.state !== 'failed' ? prior : { state: 'failed', reason }).catch(() => {});
+    return fail(reason);
+  }
   const child = spawn(process.execPath, [join(installationRoot(), 'bin/hud'), 'handoff', '_switch', file, JSON.stringify(old)],
     { env, detached: true, stdio: 'ignore' });
   await new Promise<void>((ok, bad) => { child.once('spawn', ok); child.once('error', bad); }).catch(() => fail('could not start switcher'));
@@ -110,17 +134,19 @@ export async function custody(file: string, identity: string, env: NodeJS.Proces
     const expected = JSON.parse(identity) as Main;
     const old = await mainProcess(call, pane, expected);
     const { file: path, stamped, original, checkout } = await handoffArtifact(file);
-    const argv = readProcCmdline(old.pid), source = readProcEnviron(old.pid), cwd = readProcCwd(old.pid);
-    const executable = readlinkSync(`/proc/${old.pid}/exe`);
-    if (old.workspace !== expected.workspace || old.kind !== expected.kind || !stamped || !herdrId(path) || !argv?.length || !source || !cwd ||
-        source.HUD_JOB_DIR !== undefined || source.HERDR_PANE_ID !== pane || herdrEndpoint(source) !== endpoint(env) ||
+    const source = readProcEnviron(old.pid), cwd = readProcCwd(old.pid), socket = endpoint(env);
+    if (old.workspace !== expected.workspace || old.kind !== expected.kind || !stamped || !herdrId(path) || !source || !cwd ||
+        source.HUD_JOB_DIR !== undefined || source.HERDR_PANE_ID !== pane || herdrEndpoint(source) !== socket ||
         resolve(getHudHome(source)) !== home || await readGitCheckoutRoot(cwd) !== checkout || !isProcAlive(old.pid, old.pidStart)) throw Error();
+    reason = noLaunch(old);
+    const launch = verifiedLaunch(home, old, socket);
+    if (!launch) throw Error();
     const hash = digest(path, original.bytes);
     reason = 'could not record switch';
     await save('starting');
     reason = 'successor launch failed';
-    name = `handoff-${randomUUID()}`;
-    const reply = await call('agent.start', { name, label: name, kind: old.kind, executable, argv: freshArgs(argv.slice(1), old.kind),
+    name = `handoff-${randomBytes(12).toString('hex')}`;
+    const reply = await call('agent.start', { name, label: name, kind: old.kind, ...launch,
       cwd, env: directExecEnv({}, source), workspace_id: old.workspace, hidden: false, on_exit: 'close' }, 15_000);
     const successor = reply && !reply.error ? parseDirectStartReply(reply) : null;
     if (!successor || successor.tabId === old.tabId || successor.paneId === pane) throw Error();

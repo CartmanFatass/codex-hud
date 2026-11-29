@@ -7,6 +7,7 @@ import { controlPanelDock, type PanelOperation } from '../../cli/panel.js';
 import { startSessionWatch } from '../../cli/watch.js';
 import { allowCouncil } from '../../roles/council-grant.js';
 import { herdrId } from '../../roles/herdr-run.js';
+import { recordPiLaunch } from '../../roles/pi-launch.js';
 import { reportMainPaneGroup } from '../../runtime/pane-group.js';
 import { collectResumeRefusal } from '../../collectors/job-snapshot.js';
 import { herdrEndpoint } from '../../runtime/herdr-socket.js';
@@ -184,6 +185,7 @@ export function installPiPackage(
   const onDisplay: typeof on = mode === 'display' ? on : () => {};
   const registerHud = mode === 'display' ? pi.registerCommand.bind(pi) : undefined;
   on('session_start', async (_event, ctx) => {
+    if (mode === 'delegate') await recordPiLaunch(binding.hudHome, env);
     await start(ctx);
   });
   // Delegation stays bound if navigation is canceled; current() rejects an actual session change.

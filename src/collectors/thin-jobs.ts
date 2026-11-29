@@ -616,7 +616,7 @@ export async function readSessionJobRows(home: string, pane: string, cwd: string
   let rows = watchRows(cache, pane, receipts), panes: LivePaneSnapshot | undefined;
   const load = async () => panes ??= await loadLivePanes(home, env), eligible = noticeReader(home, pane, cwd, env, load);
   const jobs = receipts.map(({ job }) => job), adopted = new Set<string>();
-  if (await adoptProjectJobs(home, pane, cwd, jobs.filter(job => !job.ticket_queue), env, adoptionAttention(home, jobs, cwd, cache),
+  if (await adoptProjectJobs(home, pane, cwd, jobs, env, adoptionAttention(home, jobs, cwd, cache),
     cache, id => adopted.add(id), async hasAttention => hasAttention() ? load() : undefined)) {
     receipts = watchReceipts(cache);
     rows = watchRows(cache, pane, receipts, adopted);

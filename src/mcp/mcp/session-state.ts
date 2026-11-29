@@ -76,7 +76,9 @@ export function ownsJob(job: Job) {
 export function sessionJobs(scan: JobScan) {
   // Council participants are directly readable, but implicit waits and changes track the parent.
   const own = scan.all().filter(job => !job.council && ownsJob(job));
-  return own.length ? own.filter(projectJobFilter(process.cwd())) : own;
+  if (!own.length) return own;
+  const matches = projectJobFilter(process.cwd());
+  return own.filter(job => job.handoff_from || matches(job));
 }
 export function sessionRows(markExhaustion: boolean, scan = scanForCall()): JobRow[] {
   return sessionJobs(scan)

@@ -230,7 +230,7 @@
       "number": 6,
       "title": "Repair handoff switch: herdr-valid agent name, verified Pi launch, cross-project custody",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "From a scratch main session in a test herdr workspace, run /handoff and check that the successor reads the file, acks, the old tab closes and a running sonic job moves to the new pane",
@@ -245,27 +245,34 @@
         {
           "id": 1,
           "text": "Test: synthetic herdr rejects agent names that herdr's valid_agent_name rejects; the switch uses a valid name and the happy path passes",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Test: a predecessor with exe node and cmdline [\"pi\"] is never relaunched as bare node; without a verified launch the switch refuses before starting and keeps the old session",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Test: a cross-project job of the predecessor pane is adopted by the successor, not by another main in the job's project; orphan adoption still filters by project",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "docs/reference.md notes any client the switch refuses; the land gate passes",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T01:29:06.153Z",
+        "job": "jd7c60e35cd4eb627",
+        "flow": "fd7c60e35cd4eb627",
+        "replay_base": "4368d773f9b5955beb8fd9b3fd12d72f69ad15af",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T01:04:00.838Z",
-      "updated_at": "2026-11-29T01:04:00.838Z"
+      "updated_at": "2026-11-29T01:29:06.153Z"
     },
     {
       "number": 7,

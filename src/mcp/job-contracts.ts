@@ -67,6 +67,7 @@ export interface Job extends PiOptions {
   herdr_pane?: string; // Caller for tabbed jobs and older headless receipts.
   herdr_workspace?: string; // Project workspace fallback when caller pane is absent or exited.
   caller_pane?: string; // Headless workers have no pane of their own.
+  handoff_from?: string; // Predecessor of a verified main-session transfer.
   created_at: string;
   queued_at?: string;
   imp_preset?: string | null;
