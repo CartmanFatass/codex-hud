@@ -24,7 +24,8 @@ import { BUNDLED_ROOT, jobFiles } from './paths.js';
 import { jobCache } from './store/job-store.js';
 import { ensureJobWatcher } from './watch-pid.js';
 import {
-  blockerHandbackItem, cancelTicketQueue, claimQueueTask, clearItemHold, clearQueueTask, escalatedQuestion, hasMainAcceptResume, isAcceptEscalation, isTicketQueueId, prepareTicketQueueRepair,
+  ACCEPT_RESUME_LABEL, blockerHandbackItem, cancelTicketQueue, claimQueueTask, clearItemHold, clearQueueTask, escalatedQuestion,
+  hasAcceptResumeJustification, hasMainAcceptResume, isAcceptEscalation, isTicketQueueId, prepareTicketQueueRepair,
   questionReply, QUEUE_TASK_TTL_MS, queueIds, readTicketQueue, recordCompletedLand, recordDecision, syncBlockerHandback, ticketQueueNotice, ticketQueueView,
   writeTicketQueue, type RunDecision, type TicketQueue, type TicketQueueItem,
 } from './ticket-queue-state.js';
@@ -260,6 +261,7 @@ export async function startTicketQueue(home: string, cwd: string, pane: string |
       ...(effectiveRule && { escalation_rule: effectiveRule }),
       ...(resumed?.todo?.length && { todo: resumed.todo }),
       ...(resumed?.decisions?.length && { decisions: resumed.decisions }),
+      ...(resumed?.evicted_accept_resume && { evicted_accept_resume: resumed.evicted_accept_resume }),
       repair_rounds: 0,
       accept_resumed: false,
       epoch: 0, settled: 0, streak: 0, failures: 0, notices: {},
@@ -332,7 +334,6 @@ export type HandbackAnswerResult =
   | { ok: true; queue: TicketQueue; resumed: boolean }
   | { ok: false; code: 'flow_not_found' | 'no_pending_handback' | 'invalid_arguments' | 'invalid_choice' | 'no_repair_tickets' | 'superseded_run'; error: string };
 
-const ACCEPT_RESUME_LABEL = /^[ \t]*(?:design|waiver):/i;
 const ACCEPT_RESUME_RULE = 'Delegation rule (docs/delegation.md step 5): stop and design the structure after the second escalation for the same kind of finding. To resume instead, include design: <path or job id> or waiver: <reason> after resume or on a following line.';
 
 function parseHandbackAnswer(raw: string, allowedChoices: readonly string[], acceptEscalation = false): { choice: string; reason?: string } | null {
@@ -345,13 +346,6 @@ function parseHandbackAnswer(raw: string, allowedChoices: readonly string[], acc
   if (!matched) return null;
   const reason = match[2]?.trim() || undefined;
   return { choice: matched, ...(reason && { reason }) };
-}
-
-function hasAcceptResumeJustification(reason?: string): boolean {
-  return reason?.split(/\r?\n/).some(line => {
-    const label = ACCEPT_RESUME_LABEL.exec(line);
-    return label && line.slice(label[0].length).trim();
-  }) ?? false;
 }
 
 function handbackStepKeys(home: string, q: TicketQueue): string[] {

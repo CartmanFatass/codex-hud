@@ -12,7 +12,7 @@ import { ticketApprovedRemovals } from './local-tickets.js';
 import { jobFiles } from './paths.js';
 import { compareLandAdmission, landReportJob, readLand } from './land-state.js';
 import { directory, findJob, hudHome, readCachedStatus, save } from './store/job-store.js';
-import { queueLandCommit, recordDecision, type RunTodoItem, type TicketQueue, type TicketQueueItem } from './ticket-queue-state.js';
+import { latestDeclaredAcceptResume, queueLandCommit, recordDecision, type RunTodoItem, type TicketQueue, type TicketQueueItem } from './ticket-queue-state.js';
 import type { OwnerApproval } from '../unattended/state.js';
 import { declaresNone, extractAssumedLines, extractReportNotes, frameGapDetails } from './report-notes.js';
 
@@ -310,8 +310,13 @@ export function buildAcceptPacket(q: TicketQueue, step: Extract<Step, { kind: 'h
       );
     }
   }
-  if (q.decisions?.length) {
-    lines.push('', '## Prior Decisions', ...q.decisions.slice(-10).map(d => `- [${d.step}/${d.kind}] ${d.decision}${d.reason ? `: ${d.reason}` : ''} (${d.job})`));
+  const priorDecisions = q.decisions?.slice(-10);
+  const declaredResume = latestDeclaredAcceptResume(q);
+  if (declaredResume && !priorDecisions?.includes(declaredResume)) {
+    lines.push('', '## Latest Main Accept Resume Declaration', declaredResume.reason);
+  }
+  if (priorDecisions?.length) {
+    lines.push('', '## Prior Decisions', ...priorDecisions.map(d => `- [${d.step}/${d.kind}] ${d.decision}${d.reason ? `: ${d.reason}` : ''} (${d.job})`));
   }
   if (q.todo?.length) {
     lines.push('', '## Current Run Todo', ...q.todo.slice(-20).map(t => `- [${t.kind} ${t.source}] ${t.text}`));

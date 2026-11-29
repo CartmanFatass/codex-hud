@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import * as fs from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { ProjectCollector } from '../../dist/collectors/project-board.js';
 import { answerTicketQueueHandback, cancelTicketQueueRun, startTicketQueue } from '../../dist/mcp/ticket-queue.js';
-import { readTicketQueue, writeTicketQueue } from '../../dist/mcp/ticket-queue-state.js';
+import { readTicketQueue, recordDecision, ticketQueueView, writeTicketQueue } from '../../dist/mcp/ticket-queue-state.js';
 import { countProjectWaitingRuns, executionSnapshot } from '../../dist/collectors/execution.js';
 import { stripAnsi } from '../../dist/render/colors.js';
 import { executionRows } from '../../dist/render/execution-view.js';
@@ -2064,6 +2065,48 @@ test('lead instructions and acceptance packets explain the repair rule and packe
   assert.match(history, /Round 0 review: Parsing needed a fix\. \| findings: blocker=0, major=1, minor=2[^\n]*\n  Repair tickets admitted in round 1: sample\/02\n/);
   assert.match(history, /Round 1 review: Parsing fixed; notices need work\. \| findings: blocker=1, major=0, minor=0[^\n]*\n  Repair tickets admitted in round 2: sample\/03, sample\/04\n/);
   assert.doesNotMatch(history, /Round 2 review:/);
+});
+
+test('acceptance packets retain the latest declared main resume without growing Prior Decisions', t => {
+  const home = fs.mkdtempSync(join(tmpdir(), 'hud-accept-resume-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  fs.mkdirSync(join(home, 'flows'));
+  const at = '2026-01-01T00:00:00.000Z';
+  const q = {
+    flow: 'q0000000000000009', root: home, feature: 'sample', pane: '', task: false, max_parallel: 1,
+    created_at: at, updated_at: at, state: 'working', tickets: [],
+  };
+  const step = { kind: 'handback', ask: 'Accept?', options: ['finish', 'repair', 'escalate'], needs: [], from: [], optional: false };
+  const resume = { step: 'accept', kind: 'accept', job: 'main', decision: 'resume', at };
+  const waiver = 'waiver: Keep the original layout.';
+  const design = 'Reviewed both layouts.\n  Design: docs/design/repair.md';
+  const later = Array.from({ length: 11 }, (_, i) => ({
+    step: 'tickets', kind: 'question', job: 'j0000000000000001', decision: 'answer', reason: `Answer ${i}`, at,
+  }));
+  const ordinary = buildAcceptPacket({ ...q, decisions: later }, step);
+  const blockerResume = { ...resume, step: 'tickets', kind: 'blocker', ticket: 'sample/01', reason: 'waiver: Approved the blocker.' };
+  assert.equal(buildAcceptPacket({ ...q, decisions: [blockerResume, ...later] }, step), ordinary);
+  const prior = '## Prior Decisions\n' + later.slice(-10).map(d => `- [tickets/question] answer: ${d.reason} (${d.job})`).join('\n');
+  assert.ok(ordinary.includes(`${prior}\n\n## Required Report Format`));
+  assert.doesNotMatch(ordinary, /Main Accept Resume Declaration/);
+
+  recordDecision(q, { ...resume, reason: waiver });
+  assert.equal(buildAcceptPacket(q, step).split(waiver).length, 2, 'a recent declaration appears only once');
+  for (const decision of later) recordDecision(q, decision);
+  assert.ok(buildAcceptPacket(q, step).includes(waiver));
+
+  recordDecision(q, { ...resume, reason: design });
+  for (const decision of later) recordDecision(q, decision);
+  const packet = buildAcceptPacket(q, step);
+  assert.ok(packet.includes(design));
+  assert.ok(packet.includes(`\n${prior}\n\n`));
+  assert.ok(!packet.includes(waiver), 'only the latest declaration is retained outside Prior Decisions');
+
+  for (let i = 0; i < 10; i++) for (const decision of later) recordDecision(q, decision);
+  writeTicketQueue(home, q);
+  const restored = readTicketQueue(home, q.flow);
+  assert.deepEqual(ticketQueueView(restored).decisions, Array.from({ length: 110 }, () => later).flat().slice(-100));
+  assert.equal(buildAcceptPacket(restored, step), packet, 'the packet survives decision-log rollover and reload');
 });
 
 test('removal ambiguity packets preserve approved removal entry boundaries', async t => {

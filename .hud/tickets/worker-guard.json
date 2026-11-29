@@ -179,6 +179,41 @@
       ],
       "created_at": "2026-11-29T15:53:24.780Z",
       "updated_at": "2026-11-29T16:42:42.625Z"
+    },
+    {
+      "number": 5,
+      "title": "Oracle Bash scratch exemption covers single simple commands only; no compound command with a write",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "worker-guard/04"
+      ],
+      "what": "Review jfe09919436a192cc, round 0 of run q7ce1963f00dd311c, reproduced by lead j75329f4029e1e046. A compound Bash call can first move an external tree that contains a symlink into the project to `/tmp/x`, then write through `/tmp/x/link/...`. The guard checks every segment against the filesystem before any segment runs, so the path is outside the project when checked and inside it when written. Separate tool calls are safe, because each call resolves the current state.\n\nMain's design: remove the class. In oracle mode, the Bash scratch exemption applies only to a single simple command: one segment, no `;`, `&&`, `||`, `|`, subshell, command substitution, `xargs` or `-exec`. Any compound or substituted command that contains a write segment falls back to the normal read-only refusal. The refusal hint says to split it into separate calls. Read-only compound commands stay allowed as today. Delete the multi-segment write handling this makes unreachable.\n\nSize: net negative source lines, plus tests in `tests/unit/pi-worker-guard.test.mjs`. Add the lead's regression: an external tree holding a symlink into the project, moved and then written to within one compound call, is refused; the same steps as two separate calls are refused at the second call. Stop rule: stop and report if this needs new shell parsing beyond the existing segment split.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A compound or substituted oracle Bash command containing any write segment is refused, including the move-then-write-through-symlink case; read-only compound commands still run",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "A single simple scratch write to /tmp, /dev/shm or the job directory still works; writing through a symlink into the project in a separate later call is refused",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Net source lines go down; the refusal hint says to split writes into separate calls",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T16:47:17.113Z",
+      "updated_at": "2026-11-29T16:47:17.113Z"
     }
   ]
 }

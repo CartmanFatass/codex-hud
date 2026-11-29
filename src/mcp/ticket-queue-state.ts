@@ -203,6 +203,7 @@ export interface TicketQueue extends RunScope {
   todo?: RunTodoItem[];
   decisions?: RunDecision[];
   accept_resumed?: boolean;
+  evicted_accept_resume?: DeclaredAcceptResume;
   reviews?: ReviewRecord[];
   review_job?: string;
   active_lead?: ActiveLead;
@@ -305,9 +306,27 @@ export function prepareTicketQueueRepair(q: TicketQueue, stepKeys: readonly stri
 }
 
 const MAX_RUN_DECISIONS = 100;
+export const ACCEPT_RESUME_LABEL = /^[ \t]*(?:design|waiver):/i;
+
+export function hasAcceptResumeJustification(reason?: string): boolean {
+  return reason?.split(/\r?\n/).some(line => {
+    const label = ACCEPT_RESUME_LABEL.exec(line);
+    return label && line.slice(label[0].length).trim();
+  }) ?? false;
+}
 
 function isMainAcceptResume(d: RunDecision): boolean {
   return d.step === 'accept' && d.kind === 'accept' && d.job === 'main' && d.decision === 'resume';
+}
+
+type DeclaredAcceptResume = RunDecision & { reason: string };
+
+function isDeclaredAcceptResume(d: RunDecision): d is DeclaredAcceptResume {
+  return isMainAcceptResume(d) && typeof d.reason === 'string' && hasAcceptResumeJustification(d.reason);
+}
+
+export function latestDeclaredAcceptResume(q: TicketQueue): DeclaredAcceptResume | undefined {
+  return q.decisions?.filter(isDeclaredAcceptResume).at(-1) ?? q.evicted_accept_resume;
 }
 
 export function hasMainAcceptResume(q: TicketQueue): boolean {
@@ -320,6 +339,11 @@ export function recordDecision(q: TicketQueue, entry: RunDecision): void {
   q.accept_resumed = isMainAcceptResume(entry) || hasMainAcceptResume(q);
   const list = q.decisions ?? [];
   list.push(entry);
+  if (list.length > MAX_RUN_DECISIONS) {
+    // Keep one declaration for acceptance without growing the history shown by hud_read.
+    const evicted = list.slice(0, -MAX_RUN_DECISIONS).filter(isDeclaredAcceptResume).at(-1);
+    if (evicted) q.evicted_accept_resume = evicted;
+  }
   q.decisions = list.length > MAX_RUN_DECISIONS ? list.slice(-MAX_RUN_DECISIONS) : list;
 }
 

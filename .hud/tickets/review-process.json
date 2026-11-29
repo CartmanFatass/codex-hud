@@ -126,7 +126,7 @@
       "number": 4,
       "title": "Next acceptance lead always sees the latest repeat-resume design/waiver declaration",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -140,17 +140,24 @@
         {
           "id": 1,
           "text": "With a design/waiver resume followed by 10+ other decisions, the next accept packet still shows that declaration",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "The Prior Decisions window stays at its current size; with no declared resume the packet is unchanged",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T16:53:11.133Z",
+        "job": "j5a03e71185d277fc",
+        "flow": "f5a03e71185d277fc-2",
+        "replay_base": "c71f47aa5d9dca86617116fbfe7b939137bf4e32",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T15:37:43.407Z",
-      "updated_at": "2026-11-29T15:37:43.407Z"
+      "updated_at": "2026-11-29T16:53:11.133Z"
     },
     {
       "number": 5,
