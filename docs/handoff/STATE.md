@@ -12,17 +12,19 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
   feature run starts. The standalone publish waits.
   - Hotspots: done, oracle and carbon side by side (`tmp/tasks/DESIGN-REVIEW/`).
   - ARCHITECTURE §8 has the new Domain modelling rules (ba206afe).
-  - Deep reviews, oracle and carbon per area (`tmp/tasks/DESIGN-REVIEW/deep/<area>/`):
-    - queue-land: jc5607060de6b8b58 and jacfa0569d7c8d1a3;
-    - notices: je762de4e53e75120 and j0bd2fdaa7e899047;
-    - projection: jeaff41ffa8eaab96 and j49901e0fb8a6d7e6;
-    - dispatch: waits for place-identity.
-  - place-identity/01-03 (design `tmp/tasks/PLACE-IDENTITY/design.md`, cut C only): run q3035dad6f0596931, with a
-    bounded escalation rule (design §5). role-presets/20-21 are wontfix as superseded.
-  - review-process/01-02 (review brief lists the run's commits; a repeated-escalation resume needs `design:` or
-    `waiver:`): run q1e846ab88c623a05.
+  - Deep reviews are done for queue-land, notices and projection (`tmp/tasks/DESIGN-REVIEW/deep/<area>/{oracle,carbon}.md`).
+    Merged refactor runs, each with a bounded escalation rule (repair only on a named violated property):
+    - notices/01-03, run qa7cd61086c106006;
+    - projection/01-03, run q07eb350093bb13ac (03 waits on notices/02);
+    - queue-land/01-03, run qa60b15a16a0935b8 (01 waits on review-process, 02 on notices/01).
+  - Dispatch deep review: dispatch it once place-identity lands. Include scouts and helper Sonics having no cap, and
+    the one-off agy preflight failure (jacfa0569d7c8d1a3).
+  - **Owner request:** choose the cuts in `tmp/tasks/DESIGN-REVIEW/owner-cuts.md` (17 rows, main's recommendation
+    per row; N3 and Q6 need spec sentences approved).
+  - place-identity/01-03 (design `tmp/tasks/PLACE-IDENTITY/design.md`, cut C only): run q3035dad6f0596931.
+    role-presets/20-21 and repair-route/04 are wontfix as superseded.
+  - review-process/01-02: run q1e846ab88c623a05.
   - worker-guard/01 (oracle may write the project `tmp/`): run q4403918ef0df96d1.
-  - repair-route stopped; 04 is parked for the notices review.
   - Settings: repairs on plain `sol`, `frontier-imp` paused; Sonic even pool (deepseek, qwen); machine cap 4, sonic
     4, imp 2. Scouts and helper Sonics are not capped (input for the dispatch review).
 - 2026-11-28 (owner asked for advice on the mature project; decisions in this session): Objective `land-flow`:
