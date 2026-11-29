@@ -215,15 +215,13 @@ const liveTryField = /(?:^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ x]\][ \t]+)?)?|
 const liveTryHeading = /^##[ \t]+(?:Live try|How to try|Try)\b[^\r\n]*\r?\n(?:[ \t]*\r?\n)*[ \t]*\S/im;
 const approvedRemovalsField = /(?:^|·)[ \t]*\*\*Approved removals:\*\*/im;
 
-export const parseRemovalList = splitRemovals;
-
 export function ticketApprovedRemovals(path: string, root: string, ticket: string): string[] {
   try {
     const stored = storedTicket(root, ticket);
-    if (stored) return (stored.record?.approved_removals ?? []).flatMap(splitRemovals);
+    if (stored) return stored.record?.approved_removals ?? [];
     const { bytes, truncated } = readFileBounded(path, STATE_BYTES);
     if (truncated) return [];
-    return parseRemovalList(ticketFileEvidence(bytes.toString('utf8')).approvedRemovals);
+    return splitRemovals(ticketFileEvidence(bytes.toString('utf8')).approvedRemovals);
   } catch {
     return [];
   }
@@ -264,7 +262,7 @@ function validateTicketBody(
   if (!liveTryField.test(body) && !liveTryHeading.test(body)) {
     gaps.push('missing Live try (add how to try or `**Live try:** none`)');
   }
-  if (approvedRemovalsField.test(body) && !approvedRemovals) {
+  if (approvedRemovalsField.test(body) && !approvedRemovals?.trim()) {
     gaps.push('empty Approved removals (list removals or Approved removals: none)');
   }
   return gaps.length ? { ticket, path, gaps } : null;

@@ -91,6 +91,26 @@ test('ticket add, update, get and mixed ready work from a linked checkout with t
   assert.deepEqual(readTicketWrites(f.home, f.main), { sample: sha256(bytes) }, 'no-op edit does not claim a hand edit');
 });
 
+test('ticket edits store approved removal entries without rewriting their text', async t => {
+  const f = await checkout(t, ['true']);
+  const call = (op, args) => f.call('hud_tickets', { op, feature: 'sample', ...args });
+  const array = [`  Old Panel (Tab A, Tab B); ${f.env.HOME}/Sample\n  More detail.  `, 'Second  Feature', 'NONE'];
+  const { tickets: [first] } = await call('add', { tickets: [
+    { ...draft('With array'), approved_removals: array }, draft('With string'),
+  ] });
+  const comma = 'Old Chart, including Header (A, B).';
+  await call('update', { ticket: 2, approved_removals: comma });
+  const read = async ticket => (await call('get', { ticket })).ticket.approved_removals;
+  assert.deepEqual(await read(2), [comma]);
+  await call('update', { ticket: 2, approved_removals: `${comma}; Next  Entry.\r\nLast Entry` });
+  const before = fs.readFileSync(first.path, 'utf8');
+  const expected = [array, [comma, ' Next  Entry.', 'Last Entry']];
+  assert.deepEqual(JSON.parse(before).tickets.map(ticket => ticket.approved_removals), expected);
+  assert.deepEqual(await read(1), expected[0]);
+  assert.deepEqual(await read(2), expected[1]);
+  assert.equal(fs.readFileSync(first.path, 'utf8'), before);
+});
+
 test('frame references survive soft wraps but not sentence ends or blank lines', () => {
   const path = 'docs/design/x/preview.mjs';
   const frames = separator => sampledFrames(`Reproduce C1 from${separator}\`${path}\`.`);

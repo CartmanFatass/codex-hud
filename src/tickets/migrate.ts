@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import { join, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { readObjectives } from '../collectors/objectives.js';
-import { ticketHeading } from '../collectors/ticket-evidence.js';
+import { approvedRemovalsContinuation, approvedRemovalsField, ticketHeading } from '../collectors/ticket-evidence.js';
 import { getHudHome } from '../hud-home.js';
 import { localProjectRoots } from '../roles/projects.js';
 import { readFileBounded } from '../utils/atomic-fs.js';
@@ -139,7 +139,9 @@ function extractBody(body: string) {
   const sourceField = (key: string) => SOURCE_FIELDS.has(key) && (key !== 'repo' || inHeader);
   let section: string[] | undefined;
   let item: AcceptanceItem | undefined;
-  for (const line of body.split('\n')) {
+  const lines = body.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     if (inHeader && LEGACY_TICKET_HEADER_END.test(line)) inHeader = false;
     if (!headingSkipped && /^# \d+:[ \t]*\S/.test(line)) { headingSkipped = true; continue; }
     const box = CHECKBOX.exec(line);
@@ -160,10 +162,20 @@ function extractBody(body: string) {
     const segments = line.split(/[ \t]*·[ \t]*(?=\*\*[^*]+:\*\*)/);
     const meta = META.exec(segments[0]);
     if (meta && sourceField(meta[1].toLowerCase())) {
-      for (const segment of segments) {
+      for (const [j, segment] of segments.entries()) {
         const match = META.exec(segment);
         const key = match?.[1].toLowerCase();
-        if (key && sourceField(key) && !fields.has(key)) fields.set(key, match![2].trim());
+        if (key === 'approved removals' && !fields.has(key)) {
+          let value = approvedRemovalsField.exec(segment)![1];
+          if (j === segments.length - 1) {
+            let continuation: RegExpExecArray | null;
+            while ((continuation = approvedRemovalsContinuation.exec(lines[i + 1] ?? ''))) {
+              value += `\n${continuation[1]}`;
+              i++;
+            }
+          }
+          fields.set(key, value);
+        } else if (key && sourceField(key) && !fields.has(key)) fields.set(key, match![2].trim());
         else prose.push(segment);
       }
       continue;

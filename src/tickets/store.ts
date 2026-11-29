@@ -551,9 +551,8 @@ export function readLegacyTicket(path: string, number: number, feature: string) 
 }
 
 export function splitRemovals(raw: string | undefined): string[] {
-  const trimmed = raw?.trim();
-  if (!trimmed || /^none\.?$/i.test(trimmed)) return [];
-  return trimmed.split(/[,;]+/).map(s => s.trim().replace(/\.+$/, '').replace(/\s+/g, ' ').toLowerCase()).filter(Boolean);
+  if (!raw || /^none\.?$/i.test(raw.trim())) return [];
+  return raw.split(/[;\r\n]+/).filter(item => item.trim());
 }
 
 export function readTicketFeature(root: string, feature: string): TicketFeatureDoc | undefined {
@@ -611,7 +610,7 @@ export function renderTicketBrief(ticket: TicketRecord, feature: Pick<TicketFeat
     ...(ticket.main_review ? ['**Main review:** yes'] : []),
     `**Owner try:** ${ticket.owner_try ? 'yes' : 'no'}`,
     ...(!ticket.live_try.includes('\n') ? [`**Live try:** ${ticket.live_try}`] : []),
-    ...(ticket.approved_removals.length ? [`**Approved removals:** ${ticket.approved_removals.join(', ')}`] : []),
+    ...(ticket.approved_removals.length ? [`**Approved removals:** ${ticket.approved_removals.join(';')}`] : []),
     `**Blocked by:** ${ticket.blocked_by.join(', ') || 'none'}`,
     ...(ticket.repairs?.length ? [`**Repairs:** ${ticket.repairs.join(', ')}`] : []),
     ...(objective ? [`**Objective:** ${objective}`] : []),

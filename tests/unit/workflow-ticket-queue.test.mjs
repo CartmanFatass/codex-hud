@@ -535,7 +535,7 @@ test('unattended admits a typed Objective on activation and stamps the ticket jo
 test('unattended Objective run lands tickets in one run (N + 2 sessions), records durable owner-try acceptance, and wakes on fs watch for next run', { timeout: 60_000 }, async t => {
   const f = await setupWorkflowProject(t, {
     tickets: {
-      '01-synthetic.md': goodTicket(1, { ownerTry: 'yes', approvedRemovals: 'legacy-banner' }),
+      '01-synthetic.md': goodTicket(1, { ownerTry: 'yes', approvedRemovals: 'Legacy Banner (Tab A, Tab B); Sidebar; Old  Footer.' }),
       '02-synthetic.md': goodTicket(2, { blocked: '01' }).replace('**Live try:** none\n', '').replace('- [ ] Checked', '- [ ] Checked\n- [ ] Live try: none'),
     },
     extraFeatures: {
@@ -586,7 +586,7 @@ test('unattended Objective run lands tickets in one run (N + 2 sessions), record
   // Brief asks for Removes: declaration.
   assert.match(fs.readFileSync(join(f.dir(w1), 'brief.md'), 'utf8'), /Removes:/);
   // Named removal matching ticket Approved removals: passes deterministically without pre-land lead!
-  await f.settle(w1, { report: 'Synthetic finished.\nRemoves: legacy-banner\n' });
+  await f.settle(w1, { report: 'Synthetic finished.\nRemoves: legacy banner (TAB A, TAB B)\nRemoves: SIDEBAR, old footer\n' });
   await until(() => f.flow(flow1).tickets.find(x => x.ticket === 'sample/01')?.landed === true, 15_000);
   // Owner try: yes landed as ready-for-human until lead acceptance.
   assert.equal(f.ticketRecord(1, 'sample', 'base')?.status, 'ready-for-human');
@@ -931,7 +931,7 @@ test('unattended deterministic gates hold spec edits and unapproved removals wit
   const f = await setupWorkflowProject(t, {
     tickets: {
       '01-synthetic.md': goodTicket(1).replace('**Live try:** none\n', ''),
-      '02-synthetic.md': goodTicket(2, { blocked: 'none' }),
+      '02-synthetic.md': goodTicket(2, { blocked: 'none', approvedRemovals: 'Owner-toolbar, including previews' }),
     },
   });
   const u = unattended(f);

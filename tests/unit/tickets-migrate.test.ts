@@ -11,7 +11,8 @@ import {
   migrateTickets,
   parseMarkdownTicket,
 } from '../../dist/tickets/migrate.js';
-import { renderTicketBrief, validateTicketFeature, type TicketFeatureDoc } from '../../dist/tickets/store.js';
+import { ticketApprovedRemovals } from '../../dist/mcp/local-tickets.js';
+import { readTicketFeature, renderTicketBrief, validateTicketFeature, type TicketFeatureDoc } from '../../dist/tickets/store.js';
 
 function setupEnv(t: TestContext) {
   const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'hud-tickets-migrate-')));
@@ -88,7 +89,8 @@ function seedComprehensiveFixture(project: string) {
       '**Status:** done',
       '**Owner try:** yes',
       '**Live try:** Open panel and verify row alignment',
-      '**Approved removals:** Old bar; Legacy hook.',
+      '**Approved removals:** Old Bar (A, B); Legacy Hook.',
+      '  Older  Export',
       '**Blocked by:** none (can start immediately)',
       '**Repairs:** FEAT-FLAKES 01 (related fixture)',
       '**Objective:** alpha-obj',
@@ -195,6 +197,11 @@ test('hud tickets migrate converts all header/section variants losslessly, keeps
   const f = setupEnv(t);
   seedComprehensiveFixture(f.project);
 
+  const legacyPath = join(f.project, '.scratch/feat-alpha/issues/01-standard-variant.md');
+  const removals = ['Old Bar (A, B)', ' Legacy Hook.', 'Older  Export'];
+  assert.deepEqual(readTicketFeature(f.project, 'feat-alpha')?.tickets[0].approved_removals, removals);
+  assert.deepEqual(ticketApprovedRemovals(legacyPath, f.project, 'feat-alpha/01'), removals);
+
   // Run 1: migrate without --delete-legacy
   const code1 = await main(['tickets', 'migrate', '--cwd', f.project], f.io);
   assert.equal(code1, 0, f.err());
@@ -218,7 +225,7 @@ test('hud tickets migrate converts all header/section variants losslessly, keeps
   assert.equal(t1.status, 'done');
   assert.equal(t1.owner_try, true);
   assert.equal(t1.live_try, 'Open panel and verify row alignment');
-  assert.deepEqual(t1.approved_removals, ['old bar', 'legacy hook']);
+  assert.deepEqual(t1.approved_removals, removals);
   assert.deepEqual(t1.blocked_by, []);
   assert.deepEqual(t1.repairs, ['feat-flakes/01']);
   assert.equal(t1.repo, undefined);

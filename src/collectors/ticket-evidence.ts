@@ -17,13 +17,31 @@ export function ticketHeading(text: string, number: number) {
   return match && Number(match[1]) === number ? { number: match[1], title: match[2].trim() } : null;
 }
 
+const fieldSeparator = /[ \t]*·[ \t]*(?=\*\*[^*]+:\*\*)/;
+export const approvedRemovalsField = /(?:^|·)[ \t]*\*\*Approved removals:\*\*[ \t]?([^\r\n]*)/im;
+export const approvedRemovalsContinuation = /^[ \t]+(?=\S)(?!(?:[-+*]|#{1,6})[ \t]|\*\*[^*]+:\*\*)(\S[^\r\n]*)/;
+
+function markdownApprovedRemovals(body: string): string | undefined {
+  const field = approvedRemovalsField.exec(body);
+  if (!field) return;
+  const [first, next] = field[1].split(fieldSeparator, 2);
+  if (next !== undefined) return first;
+  const entries = [first];
+  for (const line of body.slice(field.index + field[0].length).split(/\r?\n/).slice(1)) {
+    const continuation = approvedRemovalsContinuation.exec(line);
+    if (!continuation) break;
+    entries.push(continuation[1]);
+  }
+  return entries.join('\n');
+}
+
 export function ticketFileEvidence(text: string) {
   const [body, commentsSection = ''] = text.split(/^## Comments[ \t]*\r?$/m, 2);
   const comments = commentsSection.split(/^## /m, 1)[0];
   const field = (key: string) => body.match(new RegExp(`(?:^|·)[ \\t]*\\*\\*${key}:\\*\\*[ \\t]*([^·\\r\\n]*)`, 'mi'))?.[1]?.trim();
   const status = field('Status'), blocked = field('Blocked by');
   const repairs = field('Repairs');
-  const approvedRemovals = field('Approved removals');
+  const approvedRemovals = markdownApprovedRemovals(body);
   const trial = field('Owner try') ?? '';
   const ownerTry = /^yes$/i.test(trial);
   const items = [...body.matchAll(/^[ \t]*[-*] \[([ xX])\][ \t]*([^\r\n]*)/gm)].map(b => ({

@@ -8,7 +8,7 @@ import type { Job, JobStatus } from './job-contracts.js';
 import { answerWorkerQuestion, closeJob } from './mcp/operations.js';
 import type { AnswerResult } from '../collectors/panel-actions.js';
 import { storedTicket } from '../tickets/store.js';
-import { parseRemovalList, ticketApprovedRemovals } from './local-tickets.js';
+import { ticketApprovedRemovals } from './local-tickets.js';
 import { jobFiles } from './paths.js';
 import { landReportJob, readLand } from './land-state.js';
 import { directory, findJob, hudHome, readCachedStatus, save } from './store/job-store.js';
@@ -53,9 +53,8 @@ export function extractRemovalsDeclaration(reportText: string): RemovalsDeclarat
   if (ambiguous) return { kind: 'ambiguous', detail: ambiguous };
   const nonNone = values.filter(v => !declaresNone(v));
   if (!nonNone.length) return { kind: 'none' };
-  const raw = nonNone.join(', ');
-  const items = parseRemovalList(raw);
-  return items.length ? { kind: 'named', items, raw } : { kind: 'missing' };
+  const items = nonNone.filter(value => /[^,;.\s]/.test(value));
+  return items.length ? { kind: 'named', items, raw: nonNone.join(', ') } : { kind: 'missing' };
 }
 
 export function extractTodoLines(reportText: string): string[] {
@@ -373,7 +372,7 @@ export function buildRemovalAmbiguityPacket(
     `Ticket: ${item.ticket} | Objective: ${q.unattended!.objective}`,
     `Ticket file: ${item.path}`,
     ...(info.goal ? [`Ticket goal: ${info.goal.slice(0, 4000)}`] : []),
-    `Approved removals in ticket: ${approved.length ? approved.join(', ') : 'none'}`,
+    `Approved removals in ticket: ${approved.length ? approved.join('; ') : 'none'}`,
     `Worker declared Removes: ${detail}`,
     `Worker report: ${join(directory(job.job), jobFiles.report)}`,
     `Inspect the committed changes at ${head} in the worker checkout: ${job.cwd}`,

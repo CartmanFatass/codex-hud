@@ -775,6 +775,14 @@
           "flow": "f1dc8d006b20a80b7",
           "log": "~/.hud/flows/f1dc8d006b20a80b7.json.gate-1.log",
           "recorded_at": "2026-11-29T04:32:34.894Z"
+        },
+        {
+          "step": "gate[3]: TZ=UTC node tests/run-mjs.mjs 8",
+          "test": "tests/unit/thin-mcp-ticket-commits.test.mjs",
+          "case_name": "archive and sweep preserve a staged owner edit even when worktree bytes match the HUD receipt",
+          "flow": "f0909e83b78ac6476",
+          "log": "~/.hud/flows/f0909e83b78ac6476.json.gate-1.log",
+          "recorded_at": "2026-11-29T12:47:48.503Z"
         }
       ],
       "acceptance": [
@@ -791,7 +799,7 @@
       ],
       "comments": [],
       "created_at": "2026-11-28T23:58:42.361Z",
-      "updated_at": "2026-11-29T04:32:34.894Z"
+      "updated_at": "2026-11-29T12:47:48.503Z"
     }
   ]
 }

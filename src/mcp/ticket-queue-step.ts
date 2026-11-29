@@ -238,8 +238,12 @@ function checkUnattendedGates(
       return { kind: 'ambiguous', head, detail: decl.detail };
     }
   } else if (decl.kind === 'named') {
-    const approved = new Set(ticketApprovedRemovals(item.path, q.root, item.ticket));
-    const unapproved = decl.items.filter(entry => !approved.has(entry));
+    const key = (entry: string) => entry.trim().replace(/\.+$/, '').replace(/\s+/g, ' ').toLowerCase();
+    const approved = new Set(ticketApprovedRemovals(item.path, q.root, item.ticket).map(key));
+    // Prefer an exact approval before interpreting report punctuation as a list separator.
+    const unapproved = decl.items.flatMap(line => approved.has(key(line)) ? [] :
+      line.split(';').flatMap(group => approved.has(key(group)) ? [] :
+        group.split(',').map(entry => entry.trim()).filter(entry => key(entry) && !approved.has(key(entry)))));
     if (unapproved.length) {
       return { kind: 'hold', ownerApproval: 'feature-deletion', reason: `Unapproved removal declared: ${unapproved.join(', ')}` };
     }

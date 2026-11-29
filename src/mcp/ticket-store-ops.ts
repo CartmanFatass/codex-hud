@@ -13,7 +13,8 @@ import {
 import { extractWhatAndLiveTry, repoFieldValue, unlinkedWarning } from './local-tickets.js';
 
 function invalid(field: string): never { throw new Error(`invalid_arguments: ${field}`); }
-const text = (value: unknown, field: string) => typeof value === 'string' && value.trim() ? normalizeHomePaths(value.trim()) : invalid(field);
+const verbatimText = (value: unknown, field: string) => typeof value === 'string' && value.trim() ? value : invalid(field);
+const text = (value: unknown, field: string) => normalizeHomePaths(verbatimText(value, field).trim());
 const line = (value: unknown, field: string) => text(value, field).replace(/\s+/g, ' ');
 const flag = (value: unknown, field: string) => typeof value === 'boolean' ? value : invalid(field);
 const featureSlug = (value: unknown) => typeof value === 'string' && TICKET_FEATURE.test(value) ? value : invalid('feature');
@@ -128,8 +129,8 @@ export async function editTickets(cwd: string, args: Record<string, unknown>, ho
     if (input.live_try !== undefined) ticket.live_try = line(input.live_try, 'live_try');
     if (input.approved_removals !== undefined) {
       ticket.approved_removals = Array.isArray(input.approved_removals)
-        ? input.approved_removals.flatMap(item => splitRemovals(text(item, 'approved_removals')))
-        : splitRemovals(text(input.approved_removals, 'approved_removals'));
+        ? input.approved_removals.map(item => verbatimText(item, 'approved_removals'))
+        : splitRemovals(verbatimText(input.approved_removals, 'approved_removals'));
     }
     if (input.kind !== undefined) ticket.kind = choice(TICKET_KINDS, input.kind, 'kind');
     if (input.role !== undefined) ticket.role = choice(TICKET_ROLES, input.role, 'role');
