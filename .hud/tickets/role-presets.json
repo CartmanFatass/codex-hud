@@ -415,7 +415,7 @@
       "number": 10,
       "title": "Repair handoff: capture the installed Pi bundle entry and keep the transfer marker across receipt saves",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "From a scratch Pi main session started with the current package in a test herdr workspace, run /handoff and check that a launch record exists for the pane, the successor reads the file, acks, the old tab closes and a running sonic job moves to the new pane",
@@ -430,19 +430,26 @@
         {
           "id": 1,
           "text": "Test: a Pi launch from the `dist/bundle/cli.js` package layout writes a launch record that readPiLaunch accepts; a process with no record still refuses",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Test: saving a pre-transfer job object after a cross-project handoff keeps the successor caller pane and handoff_from on the receipt",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "The land gate passes",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T04:37:47.211Z",
+        "job": "jf995e9946feaa54f",
+        "flow": "ff995e9946feaa54f",
+        "replay_base": "b056d508216a77449e6b8443bc9047d2ed11da30",
+        "gates": 5
+      },
       "comments": [
         {
           "at": "2026-11-29T04:18:34.166Z",
@@ -451,7 +458,7 @@
         }
       ],
       "created_at": "2026-11-29T01:53:04.116Z",
-      "updated_at": "2026-11-29T04:18:34.166Z"
+      "updated_at": "2026-11-29T04:37:47.211Z"
     },
     {
       "number": 11,

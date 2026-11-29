@@ -593,10 +593,17 @@ test('unattended Objective run lands tickets in one run (N + 2 sessions), record
 
   const w2 = await u.ticketJob(flow1, 'sample/02');
   await f.settle(w2, { report: 'Synthetic finished.\n- **Blockers:** NoNe!\nRemoves: NONE;\n' });
-  await u.accept(flow1, 'Decision: finish\nReason: Verified both slices cleanly.\n');
+  await until(() => Boolean(f.flow(flow1).review_job), 15_000);
+  await f.settleReview(f.flow(flow1).review_job);
+  await until(() => f.flow(flow1).active_lead?.kind === 'accept', 15_000);
+  const acceptLead = f.flow(flow1).active_lead.job;
+  writeFixtureFile(join(f.dir(acceptLead), 'refuse-reap'), '');
+  await f.settleLead(acceptLead, 'Decision: finish\nReason: Verified both slices cleanly.\n');
   const done1 = await f.end(flow1);
   assert.equal(done1.state, 'completed', JSON.stringify(done1));
   assert.deepEqual(done1.tickets.map(x => x.ticket), ['sample/01', 'sample/02']);
+  assert.deepEqual(done1.unclosed_leads.map(lead => lead.job), [acceptLead]);
+  assert.equal(done1.decisions[0].close_error, done1.unclosed_leads[0].reason);
 
   // Baseline session count for N = 2 clean slices: N + 2 = 4 (2 imp + 1 reviewer + 1 accept lead; 0 pre-land leads).
   const run1Jobs = fs.readdirSync(join(f.home, 'jobs'))
@@ -875,13 +882,16 @@ test('held item stays on Home, excludes itself and dependents from shared admiss
   await until(() => !isProcAlive(pid, start), 5000);
   assert.equal(f.flow(flow).state, 'working');
 
-  // Ambiguity lead approves sample/03 -> lands -> milestone review -> acceptance lead finishes run!
+  // Ambiguity lead approves sample/03 despite the close refusal; it lands and the run finishes.
+  writeFixtureFile(join(f.dir(ambLead), 'refuse-reap'), '');
   await f.settleLead(ambLead, 'Decision: finish\nReason: Wording tweak only, no feature removed.\n');
   await until(() => f.flow(flow).tickets.find(x => x.ticket === 'sample/03')?.landed === true, 15_000);
   await u.accept(flow);
   const done = await f.end(flow);
   assert.equal(done.state, 'completed', JSON.stringify(done));
   assert.equal(f.ticketRecord(3, 'sample', 'base')?.status, 'done');
+  assert.deepEqual(done.unclosed_leads.map(lead => lead.job), [ambLead]);
+  assert.equal(done.decisions[0].close_error, done.unclosed_leads[0].reason);
 
   // Adding a fresh ready ticket after `off` starts no new run.
   await f.call('hud_tickets', {
@@ -1208,10 +1218,14 @@ test('unattended scope and >3 assumptions go to a temporary lead: continue lands
   await until(() => f.flow(flow).active_lead?.kind === 'assumption' && f.flow(flow).active_lead.ticket === 'sample/01', 15_000);
   const lead1 = f.flow(flow).active_lead.job;
   assert.equal(f.job(lead1).role, 'lead');
+  writeFixtureFile(join(f.dir(lead1), 'refuse-reap'), '');
   await f.settleLead(lead1, 'Decision: continue\nReason: Wording change within current spec, no deletion.\n');
   await until(() => f.flow(flow).tickets.find(x => x.ticket === 'sample/01')?.landed === true, 15_000);
-  assert.ok(f.job(lead1).reaped_at, 'assumption lead closed immediately after decision');
-  assert.equal(f.flow(flow).decisions.find(d => d.job === lead1)?.worker_job, w1);
+  const afterContinue = f.flow(flow);
+  const decision = afterContinue.decisions.find(d => d.job === lead1);
+  assert.equal(decision.worker_job, w1);
+  assert.deepEqual(afterContinue.unclosed_leads.map(lead => lead.job), [lead1]);
+  assert.equal(decision.close_error, afterContinue.unclosed_leads[0].reason);
 
   // 2. Scope-tagged assumption -> temporary lead -> Decision: hold naming deletion -> owner hold!
   await f.settle(w2, {

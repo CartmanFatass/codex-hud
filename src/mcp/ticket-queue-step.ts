@@ -463,6 +463,7 @@ function tickPendingAnswer(q: TicketQueue, state: { problem?: TicketProblem }): 
         recordDecision(cur, {
           step: pending.step, kind: 'question', job: pending.lead_job, worker_job: pending.worker_job,
           decision: 'answer', at,
+          ...(pending.close_error && { close_error: pending.close_error }),
           ...(pending.ticket && { ticket: pending.ticket }),
           question: pending.question,
         });
@@ -485,6 +486,7 @@ function tickPendingAnswer(q: TicketQueue, state: { problem?: TicketProblem }): 
       recordDecision(cur, {
         step: pending.step, kind: 'question', job: pending.lead_job, worker_job: pending.worker_job,
         decision: 'delivery_failed', reason: why, at: new Date().toISOString(),
+        ...(pending.close_error && { close_error: pending.close_error }),
         ...(pending.ticket && { ticket: pending.ticket }),
         question: pending.question,
       });
@@ -586,28 +588,7 @@ function tickQuestionLead(q: TicketQueue, state: { problem?: TicketProblem }): T
     const parsed = sig ? parseLeadReport(reportText, ['answer', 'escalate']) : { todos: [] };
     return { state: 'running', changed: false, effect: async () => {
       const closeRes = await closeLeadJob(leadJob);
-      if (!closeRes.ok) {
-        await runLock(hudHome, flowId, () => {
-          const cur = readTicketQueue(hudHome, flowId);
-          if (!cur || cur.state !== 'working') return;
-          recordUnclosedLead(cur, leadJob.job, closeRes.reason ?? 'close refused');
-          recordDecision(cur, {
-            step: active.step, kind: 'question', job: leadJob.job, worker_job: active.worker_job,
-            decision: parsed.decision ?? 'invalid',
-            ...(parsed.reason && { reason: parsed.reason }),
-            close_error: closeRes.reason ?? 'close refused',
-            at: new Date().toISOString(),
-            ...(active.ticket && { ticket: active.ticket }),
-            ...(active.question && { question: active.question }),
-          });
-          delete cur.active_lead;
-          const msg = `lead (${leadJob.job}) close refused: ${closeRes.reason}`;
-          if (cur.unattended) holdRun(cur, msg, 'escalate');
-          state.problem = escalateProblem(msg);
-          writeTicketQueue(hudHome, cur);
-        });
-        return 0;
-      }
+      const closeError = closeRes.ok ? {} : { close_error: closeRes.reason ?? 'close refused' };
       const answerFile = active.worker_job && active.question
         ? join(directory(active.worker_job), jobFiles.qa, `${active.question}.answer.md`) : '';
       const alreadyAnswered = Boolean(answerFile && fs.existsSync(answerFile));
@@ -621,6 +602,7 @@ function tickQuestionLead(q: TicketQueue, state: { problem?: TicketProblem }): T
       await runLock(hudHome, flowId, () => {
         const cur = readTicketQueue(hudHome, flowId);
         if (!cur || cur.state !== 'working') return;
+        if (closeError.close_error) recordUnclosedLead(cur, leadJob.job, closeError.close_error);
         appendTodos(cur, parsed.todos.map(text => ({ source: `lead (${leadJob.job})`, kind: 'lead' as const, text })));
         delete cur.active_lead;
         if (delivery?.ok) {
@@ -629,6 +611,7 @@ function tickQuestionLead(q: TicketQueue, state: { problem?: TicketProblem }): T
             step: active.step, kind: 'question', job: leadJob.job, worker_job: active.worker_job,
             decision: 'answer',
             ...(parsed.reason && { reason: parsed.reason }),
+            ...closeError,
             at,
             ...(active.ticket && { ticket: active.ticket }),
             ...(active.question && { question: active.question }),
@@ -644,6 +627,7 @@ function tickQuestionLead(q: TicketQueue, state: { problem?: TicketProblem }): T
               answer: parsed.answer, attempts: 1, last_error: delivery.reason,
               ...(active.ticket && { ticket: active.ticket }),
               lead_job: leadJob.job,
+              ...closeError,
             };
             nextWait = ANSWER_RETRY_MS;
           } else {
@@ -651,6 +635,7 @@ function tickQuestionLead(q: TicketQueue, state: { problem?: TicketProblem }): T
             recordDecision(cur, {
               step: active.step, kind: 'question', job: leadJob.job, worker_job: active.worker_job,
               decision: 'delivery_failed', reason: why, at: new Date().toISOString(),
+              ...closeError,
               ...(active.ticket && { ticket: active.ticket }),
               ...(active.question && { question: active.question }),
             });
@@ -661,6 +646,7 @@ function tickQuestionLead(q: TicketQueue, state: { problem?: TicketProblem }): T
             step: active.step, kind: 'question', job: leadJob.job, worker_job: active.worker_job,
             decision: parsed.decision ?? 'invalid',
             ...(parsed.reason && { reason: parsed.reason }),
+            ...closeError,
             at: new Date().toISOString(),
             ...(active.ticket && { ticket: active.ticket }),
             ...(active.question && { question: active.question }),
@@ -841,13 +827,6 @@ function tickAmbiguityLead(q: TicketQueue, state: { problem?: TicketProblem }): 
           ...(active.ticket && { ticket: active.ticket }),
         });
         delete cur.active_lead;
-        if (!closeRes.ok) {
-          const msg = `lead (${leadJob.job}) close refused: ${closeRes.reason}`;
-          holdRun(cur, msg, 'escalate');
-          state.problem = { kind: 'escalate', step: active.step, ticket: active.ticket, job: leadJob.job, reason: msg };
-          writeTicketQueue(hudHome, cur);
-          return;
-        }
         const entry = cur.tickets.find(t => t.ticket === active.ticket && t.job === active.worker_job);
         if (entry) {
           if (parsed.decision === 'finish' && active.head && active.report_sig) {
@@ -1003,13 +982,6 @@ function tickAssumptionLead(q: TicketQueue, state: { problem?: TicketProblem }):
           ...(active.ticket && { ticket: active.ticket }),
         });
         delete cur.active_lead;
-        if (!closeRes.ok) {
-          const msg = `lead (${leadJob.job}) close refused: ${closeRes.reason}`;
-          holdRun(cur, msg, 'escalate');
-          state.problem = { kind: 'escalate', step: active.step, ticket: active.ticket, job: leadJob.job, reason: msg };
-          writeTicketQueue(hudHome, cur);
-          return;
-        }
         const entry = cur.tickets.find(t => t.ticket === active.ticket && (t.repair_job ?? t.job) === active.worker_job);
         if (entry) {
           if (parsed.decision === 'continue' && active.head && active.report_sig) {
@@ -1727,7 +1699,7 @@ function tickHandbackStep(
         const closeRes = await closeLeadJob(leadJob);
         const verdict = parsed.reason ? `${parsed.decision}: ${parsed.reason}` : parsed.decision;
         let acceptanceFailures: { ticket: string; error: string }[] = [];
-        if (q.unattended && closeRes.ok && parsed.decision === 'finish' && verdict) {
+        if (q.unattended && parsed.decision === 'finish' && verdict) {
           // Do not hold the flow-state lock while an unrelated land owns the checkout.
           try {
             const acc = await recordUnattendedAcceptance(q.root, hudHome, () => {
@@ -1758,13 +1730,6 @@ function tickHandbackStep(
             at: new Date().toISOString(),
           });
           delete cur.active_lead;
-          if (!closeRes.ok) {
-            const msg = `lead (${leadJob.job}) close refused: ${closeRes.reason}`;
-            if (cur.unattended) holdRun(cur, msg, 'escalate');
-            state.problem = { kind: 'escalate', step: key, job: leadJob.job, reason: msg };
-            writeTicketQueue(hudHome, cur);
-            return;
-          }
           if (parsed.decision === 'repair') {
             const repair = prepareTicketQueueRepair(cur, stepKeys, () => {
               if (!cur.unattended) return ticketReadiness(cur.root, jobCache, cur.feature, { home: hudHome });

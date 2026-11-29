@@ -1166,18 +1166,16 @@ test('worker and reviewer questions use temporary leads with no hud_land; owner-
   await until(() => f.flow(flow).active_lead?.kind === 'question' && f.flow(flow).active_lead.worker_job === reviewJob, 15_000);
   const revLead = f.flow(flow).active_lead.job;
   assert.notEqual(revLead, lead1);
+  writeFixtureFile(join(f.dir(revLead), 'refuse-reap'), '');
   await f.settleLead(revLead, 'Decision: answer\nReason: Intentional per prior decision.\nAnswer: Yes, format A is intentional.\n');
   await until(() => !f.flow(flow).active_lead && fs.existsSync(join(revQa, 'q1.answer.md')), 15_000);
   assert.equal(fs.readFileSync(join(revQa, 'q1.answer.md'), 'utf8'), 'Yes, format A is intentional.');
-  assert.ok(f.job(revLead).reaped_at, 'reviewer question lead closed immediately');
-
-  // Between decisions: assert NO lead job is un-reaped/alive.
-  const leadJobsBetween = fs.readdirSync(join(f.home, 'jobs'))
-    .filter(id => /^j[a-f0-9]{16}$/.test(id))
-    .map(id => f.job(id))
-    .filter(j => j.role === 'lead');
-  assert.equal(leadJobsBetween.length, 2);
-  assert.ok(leadJobsBetween.every(j => Boolean(j.reaped_at)), 'no lead alive between decisions');
+  const duringReview = f.flow(flow);
+  assert.equal(duringReview.state, 'working');
+  assert.equal(f.job(revLead).reaped_at, undefined);
+  assert.deepEqual(duringReview.unclosed_leads.map(lead => lead.job), [revLead]);
+  assert.equal(duringReview.decisions[1].decision, 'answer');
+  assert.equal(duringReview.decisions[1].close_error, duringReview.unclosed_leads[0].reason);
 
   // Reviewer finishes -> acceptance starts Lead 3 (separate job).
   await f.settleReview(reviewJob);
@@ -1251,8 +1249,8 @@ test('question lead escalations at tickets and review resume only after answerin
   assert.equal((await f.end(flow)).state, 'completed');
 });
 
-test('failed question delivery retries up to bound instead of looping on closed lead; refused lead close is not presented as closed', { timeout: 60_000 }, async t => {
-  // Part 1: Failed delivery (headless worker not waiting -> question_not_open/worker_not_waiting) does NOT record success or loop.
+test('failed question delivery retries up to bound even with a refused lead close', { timeout: 60_000 }, async t => {
+  // Failed delivery (headless worker not waiting) does NOT record success or loop.
   const f = await setupWorkflowProject(t, { tickets: { '01-delivery.md': goodTicket(1) } });
   const { flow } = await f.call('hud_tickets', { op: 'run', feature: 'sample', max_parallel: 1, cwd: f.root });
   const [first] = await f.jobs(flow, 1);
@@ -1265,36 +1263,21 @@ test('failed question delivery retries up to bound instead of looping on closed 
 
   await until(() => f.flow(flow).active_lead?.kind === 'question', 15_000);
   const qLead = f.flow(flow).active_lead.job;
+  writeFixtureFile(join(f.dir(qLead), 'refuse-reap'), '');
   await f.settleLead(qLead, 'Decision: answer\nReason: Trying to answer.\nAnswer: Go ahead.\n');
 
   // Delivery fails -> bounded retries -> escalates with delivery_failed, never spawning a 2nd lead or looping!
   const stopped = await f.end(flow);
   assert.equal(stopped.state, 'paused', JSON.stringify(stopped));
   assert.match(stopped.reason, /answer delivery failed.*worker_not_waiting/);
-  assert.ok(stopped.decisions.some(d => d.decision === 'delivery_failed' && d.job === qLead));
-  assert.ok(!stopped.decisions.some(d => d.decision === 'answer'));
+  assert.deepEqual(stopped.unclosed_leads.map(lead => lead.job), [qLead]);
+  assert.deepEqual(stopped.decisions.map(d => [d.job, d.decision, d.close_error]),
+    [[qLead, 'delivery_failed', stopped.unclosed_leads[0].reason]]);
   const allLeads = fs.readdirSync(join(f.home, 'jobs')).filter(id => /^j[a-f0-9]{16}$/.test(id)).map(f.job).filter(j => j.role === 'lead');
   assert.equal(allLeads.length, 1, 'no duplicate lead spawned on delivery failure');
-
-  // Part 2: Refused lead close (herdr/hud-reap returns non-zero) -> lead NOT marked reaped_at, run records unclosed_leads and pauses.
-  const f2 = await setupWorkflowProject(t, { tickets: { '01-closefail.md': goodTicket(1) } });
-  const { flow: flow2 } = await f2.call('hud_tickets', { op: 'run', feature: 'sample', max_parallel: 1, cwd: f2.root });
-  const [job2] = await f2.jobs(flow2, 1);
-  await f2.settle(job2);
-  await until(() => Boolean(f2.flow(flow2).review_job), 15_000);
-  await f2.settleReview(f2.flow(flow2).review_job);
-  await until(() => f2.flow(flow2).active_lead?.kind === 'accept', 15_000);
-  const lead2 = f2.flow(flow2).active_lead.job;
-  f2.overrideBin('hud-reap', '#!/usr/bin/env node\nconsole.error("herdr refused close"); process.exit(1);\n');
-  await f2.settleLead(lead2, 'Decision: finish\nReason: Looks good.\n');
-  const paused2 = await f2.end(flow2);
-  assert.equal(paused2.state, 'paused', JSON.stringify(paused2));
-  assert.equal(f2.job(lead2).reaped_at, undefined, 'lead must not be marked closed when herdr refused');
-  assert.ok(paused2.unclosed_leads?.some(u => u.job === lead2), JSON.stringify(paused2));
-  assert.match(paused2.reason, /close refused/);
 });
 
-test('ticket queue repair round adds a ticket and finishes cleanly on second verdict with exactly one end notice', { timeout: 45_000 }, async t => {
+test('refused acceptance lead closes do not stop same-run repair and finish or send an extra notice', { timeout: 45_000 }, async t => {
   const f = await setupWorkflowProject(t, { tickets: { '01-initial.md': goodTicket(1, { liveTry: 'Run synthetic smoke' }) } });
   const { flow } = await f.call('hud_tickets', { op: 'run', feature: 'sample', max_parallel: 1, cwd: f.root });
   const [first] = await f.jobs(flow, 1);
@@ -1313,12 +1296,14 @@ test('ticket queue repair round adds a ticket and finishes cleanly on second ver
     op: 'add', cwd: f.root, feature: 'sample',
     tickets: [{ title: 'Repair edge case', blocked_by: [1], what: 'Fix reviewer finding.', acceptance: ['Edge case fixed'], live_try: 'none' }],
   });
+  writeFixtureFile(join(f.dir(lead1), 'refuse-reap'), '');
   await f.settleLead(lead1, 'Decision: repair\nReason: Fix reviewer finding in ticket 02.\nTodo: Consider refactor later\n');
 
   const [, repairTicketJob] = await f.jobs(flow, 2);
   assert.equal(f.job(repairTicketJob).ticket, 'sample/02');
   assert.equal(f.flow(flow).repair_rounds, 1);
-  assert.ok(f.job(lead1).reaped_at, 'round 1 lead closed before repair round');
+  assert.equal(f.job(lead1).reaped_at, undefined);
+  assert.deepEqual(f.flow(flow).unclosed_leads.map(lead => lead.job), [lead1]);
   assert.equal((await f.call('hud_read', { job: flow })).changes, undefined);
 
   await f.settle(repairTicketJob);
@@ -1329,19 +1314,52 @@ test('ticket queue repair round adds a ticket and finishes cleanly on second ver
   await until(() => f.flow(flow).active_lead?.kind === 'accept', 15_000);
   const lead2 = f.flow(flow).active_lead.job;
   assert.notEqual(lead2, lead1);
+  writeFixtureFile(join(f.dir(lead2), 'refuse-reap'), '');
   await f.settleLead(lead2, 'Decision: finish\nReason: Repair verified and clean.\n');
 
   const done = await f.end(flow);
   assert.equal(done.state, 'completed');
-  assert.ok(f.job(lead2).reaped_at);
+  assert.equal(done.handback, undefined);
+  assert.equal(f.job(lead2).reaped_at, undefined);
   assert.equal(done.reviews.length, 2);
-  assert.equal(done.decisions.length, 2);
   const read1 = await f.call('hud_read', { job: flow });
   assert.deepEqual(read1.landed, ['sample/01', 'sample/02']);
+  assert.deepEqual(read1.unclosed_leads.map(lead => lead.job), [lead1, lead2]);
+  assert.ok(read1.unclosed_leads.every(lead => lead.reason === 'Synthetic close refused'));
+  assert.deepEqual(read1.decisions.map(d => [d.decision, d.close_error]),
+    [['repair', 'Synthetic close refused'], ['finish', 'Synthetic close refused']]);
   assert.equal(read1.changes.length, 1);
-  assert.match(read1.changes[0], /Verdict: finish: Repair verified and clean\. Todo: 1\./);
+  assert.match(read1.changes[0], /Verdict: finish: Repair verified and clean\. Todo: 1\. Unclosed leads: 2\./);
   assert.equal((await f.call('hud_read', { job: flow })).changes, undefined);
 });
+
+for (const [choice, decision, reason] of [
+  ['escalate', 'escalate', /escalated: Owner needs to choose the format/],
+  ['unknown', 'invalid', /did not declare a valid decision/],
+]) {
+  test(`refused acceptance lead close still hands back the ${decision} decision`, { timeout: 45_000 }, async t => {
+    const f = await setupWorkflowProject(t, { count: 1 });
+    const { flow } = await f.call('hud_tickets', { op: 'run', feature: 'sample', cwd: f.root });
+    const [worker] = await f.jobs(flow, 1);
+    await f.settle(worker);
+    await until(() => Boolean(f.flow(flow).review_job), 15_000);
+    await f.settleReview(f.flow(flow).review_job);
+    await until(() => f.flow(flow).active_lead?.kind === 'accept', 15_000);
+    const lead = f.flow(flow).active_lead.job;
+    writeFixtureFile(join(f.dir(lead), 'refuse-reap'), '');
+    await f.settleLead(lead, `Decision: ${choice}\nReason: Owner needs to choose the format.\n`);
+
+    const paused = await f.end(flow);
+    assert.equal(paused.state, 'paused');
+    assert.equal(paused.handback.kind, 'escalate');
+    assert.deepEqual(paused.handback.choices, ['resume', 'stop']);
+    assert.match(paused.reason, reason);
+    assert.match(paused.notices['pause-0'], /Unclosed leads: 1\./);
+    assert.deepEqual(paused.unclosed_leads.map(item => item.job), [lead]);
+    assert.deepEqual(paused.decisions.map(d => [d.job, d.decision, d.close_error]),
+      [[lead, decision, paused.unclosed_leads[0].reason]]);
+  });
+}
 
 test('configurable escalation_rule reaches lead packet; escalate wakes main once; to: main skips lead and wakes main', { timeout: 45_000 }, async t => {
   const f = await setupWorkflowProject(t, { tickets: { '01-item.md': goodTicket(1) } });

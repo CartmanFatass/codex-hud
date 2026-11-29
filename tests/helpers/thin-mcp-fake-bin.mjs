@@ -620,6 +620,10 @@ if (command === 'direct-start') {
   }
   const dir = args[0],
     fail = join(dir, 'fail-reap-once');
+  if (fs.existsSync(join(dir, 'refuse-reap'))) {
+    console.error('Synthetic close refused');
+    process.exit(1);
+  }
   if (fs.existsSync(fail)) {
     fs.unlinkSync(fail);
     process.exit(1);

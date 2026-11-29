@@ -126,7 +126,7 @@ export interface ActiveLead {
 }
 export interface PendingAnswerDelivery {
   step: string; worker_job: string; question: string; answer: string;
-  attempts: number; last_error?: string; ticket?: string; lead_job: string;
+  attempts: number; last_error?: string; ticket?: string; lead_job: string; close_error?: string;
 }
 export interface UnclosedLead {
   job: string; reason: string; at: string;
@@ -290,6 +290,7 @@ export function ticketQueueNotice(q: TicketQueue) {
   const reason = q.reason ?? (q.queued?.length ? `Queued: ${q.queued.map(({ ticket, blockers }) => `${ticket} waiting on ${blockers.join(', ')}`).join('; ')}` : undefined);
   const verdict = q.state === 'completed' && q.verdict ? ` Verdict: ${q.verdict.replace(/\.+$/, '')}.` : '';
   const todo = q.state === 'completed' && q.todo?.length ? ` Todo: ${q.todo.length}.` : '';
+  const unclosed = q.unclosed_leads?.length ? ` Unclosed leads: ${q.unclosed_leads.length}.` : '';
   const heldCount = q.tickets.filter(item => item.held).length;
   const held = heldCount ? ` Held: ${heldCount}.` : '';
   const heldHint = q.state === 'paused' && !q.unattended && heldCount && !/\bhud_land\b/.test(reason ?? '')
@@ -301,7 +302,7 @@ export function ticketQueueNotice(q: TicketQueue) {
       (q.steps?.[q.handback.step]?.state === 'asking' || (!q.unattended && q.handback.kind === 'escalate' && q.steps?.[q.handback.step]?.state === 'failed'))
       ? ` Reply: hud_respond job=${q.flow} answer=<${q.handback.choices.join('|')}>[: reason].` : '';
   return `${q.flow} (ticket queue ${q.feature}) — ${reason ?? q.state}. Landed: ${landed.join(', ') || 'none'}.` +
-    verdict + todo + held + heldHint +
+    verdict + todo + unclosed + held + heldHint +
     (base_moves ? ` Base moves absorbed: ${base_moves}.` : '') +
     (q.state === 'completed' ? '' : ` Still running: ${q.remaining?.join(', ') || 'none'}.`) +
     reply;
