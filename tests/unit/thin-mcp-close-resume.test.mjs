@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
+import * as TOML from '@iarna/toml';
 import { watchCommand } from '../../dist/cli/watch.js';
 import { judge, procStat, REPORT_SETTLED_EXIT } from '../../dist/mcp/cli-judge.js';
 import { sonicState } from '../../dist/worker/sonic-jobs.js';
@@ -19,14 +20,14 @@ const starts = (f) => f.commands().filter(({ args }) => args[0] === 'agent' && a
 const dead = (pid) => !procStat(pid) || procStat(pid).state === 'Z';
 const reaped = (job) => !!readCloseReaped(job) && cliState(job.task_dir)?.exit_reason === REPORT_SETTLED_EXIT;
 
-async function cliFixture(t, agent = 'claude', resume_s, role = 'resumable', options) {
+async function cliFixture(t, agent = 'claude', resume_s, role = 'resumable', { configure, ...options } = {}) {
   const f = await fixture(t, options);
   write(join(f.env.HOME, 'manual-socket'), '');
   write(join(f.env.HOME, 'tab-seq'), '1');
   writeCliRole(f, role, 20, true, agent);
   const roster = join(f.env.HUD_HOME, 'roles'), file = `${role}.json`;
-  if (resume_s !== undefined || role === 'imp') write(join(roster, file), JSON.stringify({ ...json(roster, file), resume_s,
-    ...(role === 'imp' && { instructions: 'implementer' }) }));
+  if (resume_s !== undefined || role === 'imp' || configure) write(join(roster, file), JSON.stringify({ ...json(roster, file), resume_s,
+    ...(role === 'imp' && { instructions: 'implementer' }), ...configure?.(f) }));
   const worker = fakeCliWithChild(t, f);
   const job = await f.call('hud_create', { role, task: 'Synthetic original brief.', prewalk: false });
   const dir = job.task_dir;
@@ -85,15 +86,22 @@ test('Imp closes without a read, resumes the exact Claude session, and escalates
   assert.equal(starts(f).at(-1).args.includes('--resume'), false);
 });
 
-for (const source of ['recorded launch', 'role definition', 'neither']) test(`legacy CLI resume: ${source} as a source of instructions`, async (t) => {
-  const { f, job, worker, report } = await cliFixture(t, 'claude', 900);
+const legacyCases = [['claude', 'recorded launch'], ['claude', 'role definition'], ['codex', 'role definition'], ['claude', 'neither']];
+for (const [agent, source] of legacyCases) test(`legacy CLI resume: ${agent} ${source === 'neither' ? 'refuses without a role definition' : `uses ${source} for instructions`}`, async (t) => {
+  const secret = 'synthetic-server-secret';
+  const servers = { 'synthetic-tools': { command: 'synthetic', args: [secret] }, unrelated: { command: 'other' } };
+  const { f, job, worker, report } = await cliFixture(t, agent, 900, 'resumable', { configure: ({ env }) => {
+    if (agent === 'claude') write(join(env.CLAUDE_CONFIG_DIR, '.claude.json'),
+      JSON.stringify({ ...json(env.CLAUDE_CONFIG_DIR, '.claude.json'), mcpServers: servers }));
+    else write(join(env.CODEX_HOME, 'config.toml'), TOML.stringify({ mcp_servers: servers }));
+    return { mcp_servers: ['synthetic-tools'] };
+  } });
   const dir = job.task_dir, id = cliState(dir).agent_session_id;
   const roles = join(f.env.HUD_HOME, 'roles'), roleFile = join(roles, 'resumable.json');
   const definition = json(roles, 'resumable.json');
   assert.equal(definition.instructions, undefined, 'the legacy CLI definition implies implementer');
-  const instructionsArg = args => args[args.indexOf('--append-system-prompt-file') + 1];
   const originalArgs = starts(f)[0].args;
-  assert.match(instructionsArg(originalArgs), /\/instructions\/implementer\.md$/);
+  assert.equal(json(dir, 'job.json').placement.role.instructions, 'implementer');
   resultValue(await report('Synthetic original report.'));
   f.push(job.job, 'done');
   await until(() => reaped(job) && dead(worker.pid), t.signal);
@@ -102,8 +110,9 @@ for (const source of ['recorded launch', 'role definition', 'neither']) test(`le
   assert.equal(placement.version, 1);
   if (source === 'recorded launch') legacy.launch_agent_args = launch_agent_args;
   if (source === 'neither') fs.unlinkSync(roleFile);
-  else write(roleFile, JSON.stringify({ ...definition, agent: 'codex',
+  else write(roleFile, JSON.stringify({ ...definition, agent: agent === 'claude' ? 'codex' : 'claude', idle_grace_s: 90,
     ...(source === 'recorded launch' && { instructions: 'oracle' }) }));
+  if (agent === 'codex') delete legacy.cli.idle_grace_s;
   write(join(dir, 'job.json'), JSON.stringify(legacy));
 
   const before = starts(f).length;
@@ -112,7 +121,7 @@ for (const source of ['recorded launch', 'role definition', 'neither']) test(`le
   if (source === 'neither') {
     assert.equal(sent.ok, false);
     assert.equal(sent.code, 'missing_resume_instructions');
-    assert.match(sent.reason, /no recorded or defined instructions.*resumable/i);
+    assert.match(sent.reason, /no effective role definition.*resumable/i);
     assert.equal(starts(f).length, before);
     assert.deepEqual(json(dir, 'job.json'), legacy);
     return;
@@ -121,7 +130,26 @@ for (const source of ['recorded launch', 'role definition', 'neither']) test(`le
   assert.equal(sent.job, job.job);
   assert.equal(starts(f).length, before + 1);
   const args = starts(f).at(-1).args;
-  assert.deepEqual(args.slice(args.indexOf('--') + 1), [...originalArgs.slice(originalArgs.indexOf('--') + 1), '--resume', id]);
+  const argv = args.slice(args.indexOf('--') + 1), original = originalArgs.slice(originalArgs.indexOf('--') + 1);
+  if (agent === 'claude') {
+    assert.deepEqual(argv, [...original, '--resume', id]);
+    assert.match(argv[argv.indexOf('--append-system-prompt-file') + 1], /\/instructions\/implementer\.md$/);
+    const config = argv[argv.indexOf('--mcp-config') + 1];
+    const { mcpServers } = JSON.parse(fs.readFileSync(config, 'utf8'));
+    assert.deepEqual(Object.keys(mcpServers), ['hud', 'synthetic-tools']);
+    assert.deepEqual(mcpServers['synthetic-tools'], servers['synthetic-tools']);
+    assert.equal(fs.statSync(config).mode & 0o777, 0o600);
+  } else {
+    assert.deepEqual(argv, ['resume', id, ...original]);
+    const config = argv.findIndex(arg => arg.startsWith('mcp_servers='));
+    assert.equal(argv[config - 1], '-c');
+    const overrides = TOML.parse(argv[config]).mcp_servers;
+    assert.equal(overrides['synthetic-tools'], undefined, 'Codex retains the allowed server from owner config');
+    const enabled = Object.entries({ ...servers, ...overrides }).filter(([, value]) => value.enabled !== false).map(([name]) => name);
+    assert.deepEqual(enabled.sort(), ['hud', 'synthetic-tools']);
+  }
+  assert.equal(json(dir, 'job.json').cli.idle_grace_s, legacy.cli.idle_grace_s ?? 90);
+  assert.ok(!fs.readFileSync(join(dir, 'job.json'), 'utf8').includes(secret));
 });
 
 test('a closed native resume queues at capacity without pinging and keeps its job and session', { timeout: 30_000 }, async t => {

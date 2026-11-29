@@ -3,7 +3,7 @@ import type { JobRoute, PiOptions } from '../../mcp/job-contracts.js';
 import { cliKinds } from '../cli-kinds.js';
 import { implicitPiProfile } from '../pi-defaults.js';
 import { identityQuotaKey, modelIdentity } from './identity.js';
-import { launchRole, makeAttempt, validAttempt, type Attempt, type LaunchRole } from './attempt.js';
+import { cliIdleGrace, launchRole, makeAttempt, validAttempt, type Attempt, type LaunchRole } from './attempt.js';
 import { classifyPool, poolMatchInput } from './pool.js';
 import { currentPreset, describePlace, missingCommand, piSwitches, piPlacementRefusal, placeReason, type Role, type RolePlace,
   type ResolvedPlace, type roleRegistry } from './index.js';
@@ -85,7 +85,7 @@ function prepare(args: Args, candidate: ResolvedPlace, advisor: boolean, role: R
   } else if (advisor) place.args = undefined;
   return makeAttempt(candidate, place, options, role, preset, index, args.thinking !== undefined,
     place.harness === 'cli' ? { agent: place.agent!, can_continue: canContinue,
-      idle_grace_s: (args.idle_grace_s as number | undefined) ?? role.idle_grace_s ?? 600,
+      idle_grace_s: cliIdleGrace(role, args.idle_grace_s as number | undefined),
       state_trust: candidate.state_trust ?? 'advisory' } : undefined, canContinue, on ? `on:${on}` : undefined);
 }
 
@@ -107,9 +107,10 @@ export function plan({ registry, role, now, context }: SelectionSnapshot,
     const missing = missingCommand(a.place, context.has);
     const reason = off ? `${a.label}: off (${off})` : mark ? `${a.key}: exhausted (${mark.reason}; until ${mark.until})`
       : missing ? `${a.label}: missing ${missing} on PATH` : undefined;
+    // The council preset pins the place, not the child role's launch options.
     return { effective: { places: [], exhausted: [], reason }, candidates: reason ? [] : [{ prepared: {
       ...a, role: launchRole(role), poolKey: classifyPool(context.policy, a.poolMatchInput) ?? null,
-      canContinue: false, cli: a.cli && { ...a.cli, can_continue: false },
+      canContinue: false, cli: a.cli && { ...a.cli, can_continue: false, idle_grace_s: cliIdleGrace(role) },
     } }] };
   }
   const useOverrides = !route || route.source === 'caller';
@@ -187,7 +188,7 @@ export function readFrozenPlan(raw: unknown, chain: LaunchRole & Pick<Role, 'idl
       poolMatchInput: poolMatchInput({ model, place }), poolKey: null, label: describePlace(place, model) }, place, options, chain,
       effective.preset ?? null, candidate.index, args.thinking !== undefined, place.harness === 'cli' ? {
         agent: place.agent!, can_continue: effective.can_continue === true,
-        idle_grace_s: (args.idle_grace_s as number | undefined) ?? chain.idle_grace_s ?? 600, state_trust: candidate.state_trust,
+        idle_grace_s: cliIdleGrace(chain, args.idle_grace_s as number | undefined), state_trust: candidate.state_trust,
       } : undefined, effective.can_continue === true, effective.preset ?? null) };
   });
   return { ...saved, candidates };

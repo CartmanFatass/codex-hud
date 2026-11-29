@@ -30,7 +30,7 @@ import { readReportMeta, validPreviewPath } from '../../roles/report-meta.js';
 import { EXPERIMENT_TAG_MAX_LENGTH } from '../../roles/tool-definitions.js';
 import {
   currentPreset, quotaKey, readExhausted, isQuotaFailure, markExhausted, recordFailureExhaustion, attemptPoolInput, classifyPool,
-  finalizeAttempt, legacyPiConflict, piPlacementRefusal, placementIntent, plan as planPlacement, projectAttempt, validPiArgs,
+  cliIdleGrace, finalizeAttempt, launchRole, legacyPiConflict, piPlacementRefusal, placementIntent, plan as planPlacement, projectAttempt, validPiArgs,
   type LaunchRole, type Role, type RolePlace,
 } from '../../roles/roster.js';
 import { loadSettings, readRepairPreset } from '../../settings.js';
@@ -1737,25 +1737,22 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
   if (conflict) return { ok: false, code: 'pi_placement_conflict' as const, reason: conflict };
   const identity = resumeIdentity(current, status);
   if (!identity) return;
-  let role: LaunchRole;
+  let role: LaunchRole, cli = current.cli;
   if (current.placement) role = current.placement.role;
   else {
+    const definition = registry(roleCwd(current)).roles(true).get(current.role);
     let recorded: ReturnType<typeof readContract> | undefined;
     try {
       const contract = readContract(dir);
       if (contract.role === current.role) recorded = contract;
     } catch { /* Older workers may not have persisted a contract. */ }
-    if (place.harness === 'pi') {
-      role = { role: current.role, instructions: recorded?.instructions ?? (current.role === 'imp' ? 'implementer' : current.role) };
-      if (!place.pi_role && recorded?.tab) place = { ...place, pi_role: recorded.tab.profile };
-    } else {
-      const fromArgs = place.agent === 'claude' ? recordedClaudeInstructions(current.launch_agent_args?.at(-1)?.args) : undefined;
-      // Use the definition for instructions only; native placement remains the receipt's.
-      const instructions = recorded?.instructions ?? fromArgs ?? registry(roleCwd(current)).roles(true).get(current.role)?.instructions;
-      if (instructions === undefined) return { ok: false, code: 'missing_resume_instructions' as const,
-        reason: `No recorded or defined instructions for legacy CLI role ${current.role}` };
-      role = { role: current.role, instructions };
-    }
+    const instructions = recorded?.instructions ?? (place.harness === 'cli' && place.agent === 'claude'
+      ? recordedClaudeInstructions(current.launch_agent_args?.at(-1)?.args) : undefined) ?? definition?.instructions;
+    if (!definition || instructions === undefined) return { ok: false, code: 'missing_resume_instructions' as const,
+      reason: `${definition ? 'No recorded or defined instructions' : 'No effective role definition'} for legacy ${place.harness} role ${current.role}` };
+    role = launchRole(definition, instructions);
+    if (place.harness === 'pi' && !place.pi_role && recorded?.tab) place = { ...place, pi_role: recorded.tab.profile };
+    if (cli) cli = { ...cli, idle_grace_s: cliIdleGrace(definition, cli.idle_grace_s) };
   }
   const priorSession = current.headless ? null : slice(join(dir, jobFiles.session), 8192);
   if ((!current.headless && (!priorSession || priorSession.truncated)) || fs.existsSync(join(dir, jobFiles.stopRequested)) ||
@@ -1773,7 +1770,7 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
   // Answering a headless land repair resumes that repair, not a new independent job turn.
   const answeringLand = answerRequest && current.land_turn?.startsWith('land:');
   const isFlakeAuto = current.auto_land === true;
-  const next: Job = { ...prior, job: id, place, reaped_at: undefined, land_turn: land ? key : answeringLand ? current.land_turn : undefined,
+  const next: Job = { ...prior, job: id, place, cli, reaped_at: undefined, land_turn: land ? key : answeringLand ? current.land_turn : undefined,
     ticket_queue: land || automatic || answeringLand ? current.ticket_queue : undefined,
     ...(isFlakeAuto ? {
       auto_land: land || automatic || answerRequest ? current.auto_land : false,

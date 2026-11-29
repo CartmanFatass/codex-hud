@@ -255,7 +255,7 @@ test('the Pi worker checks qualified and bare local IDs and effort against nativ
   assert.throws(() => check('LAB/A/B:High', 'High'), /Requested thinking/);
 });
 
-test('Pi native-default receipts never turn observed settings into argv on resume', { timeout: 30000 }, async t => {
+test('Pi native-default resumes keep native settings and bind legacy instructions from the role', { timeout: 30000 }, async t => {
   const f = await fixture(t);
   f.overrideBin('pi', fakePi);
   const role = join(f.env.HUD_HOME, 'roles/native-fixture.json');
@@ -269,14 +269,24 @@ test('Pi native-default receipts never turn observed settings into argv on resum
   assert.deepEqual(read(file).placement.identity, { kind: 'pi-native' });
   assert.equal(read(file).place_key, 'pi:');
   fs.unlinkSync(role);
-  for (const legacy of [false, true]) {
-    if (legacy) { const { placement, ...receipt } = read(file); write(file, JSON.stringify(receipt)); }
-    assert.equal((await f.call('hud_send', { job: job.job, text: `Resume native default (legacy: ${legacy}).` })).continuation, 'resumed');
+  const send = text => f.call('hud_send', { job: job.job, text });
+  const checkNative = async () => {
     await closed(job, t.signal);
     assert.equal(cliState(dir).session_id, session);
     assert.ok(read(join(dir, 'pi-argv.json')).every(arg => !['--model', '--provider', '--thinking'].includes(arg)));
     assert.equal(readContract(dir).model, undefined);
-  }
+  };
+  assert.equal((await send('Resume the versioned receipt without a configured role.')).continuation, 'resumed');
+  await checkNative();
+  const { placement, ...receipt } = read(file);
+  write(file, JSON.stringify(receipt));
+  assert.equal((await send('Refuse an unbound legacy role.')).code, 'missing_resume_instructions');
+  assert.deepEqual(read(file), receipt);
+  fs.unlinkSync(join(dir, 'pi-worker.json'));
+  write(role, JSON.stringify({ role: 'native-fixture', instructions: 'reviewer', can_continue: true, run: [{ harness: 'pi' }] }));
+  assert.equal((await send('Resume the legacy receipt with configured instructions.')).continuation, 'resumed');
+  await checkNative();
+  assert.equal(readContract(dir).instructions, 'reviewer');
 });
 
 test('selection advisor popup hides and reopens one native conversation, with independent jobs and explicit end', { timeout: 30000 }, async t => {

@@ -191,6 +191,12 @@ test('shipped council defaults to main synthesis and returns member digests and 
 test('local synthesis with one failed member gets local references, successful reports and a failure note', async t => {
   const f = await setup(t);
   enableOptionalRoles(f, 'council');
+  const roles = join(f.env.HUD_HOME, 'roles'), args = ['--verbose'];
+  fs.mkdirSync(roles, { recursive: true });
+  put(join(roles, 'oracle.json'), JSON.stringify({ role: 'oracle', instructions: 'oracle', idle_grace_s: 90,
+    can_continue: false, run: [{ harness: 'pi', pi_role: 'architect' }] }));
+  put(join(roles, 'council.json'), JSON.stringify({ role: 'council', presets: [{ name: 'fable',
+    run: [{ harness: 'cli', agent: 'claude', model: 'claude-fable-5-2', thinking: 'high', args }] }] }));
   put(join(f.root, 'notes.md'), 'local facts');
   const { job } = await f.call('hud_create', { role: 'council', task: 'Local plan.', members: ['astra','astra','astra'], synthesizer: 'fable', context_files: ['notes.md'] });
   const seats = await members(f, job);
@@ -199,6 +205,9 @@ test('local synthesis with one failed member gets local references, successful r
   const child = receipt(f, receipt(f, job).synthesis_job);
   assert.equal(child.model, 'claude-fable-5-2');
   assert.equal(child.role, 'oracle');
+  assert.equal(child.cli.idle_grace_s, 90);
+  assert.deepEqual(child.place.args, args);
+  assert.ok(child.launch_agent_args.at(-1).args.includes('--verbose'));
   assert.deepEqual(child.from_jobs, seats.slice(1).map(m => m.job));
   assert.deepEqual(child.context_files, [join(f.root, 'notes.md')]);
   assert.match(brief(f, child.job), new RegExp(`${seats[0].job}.*failed — synthetic failure`));

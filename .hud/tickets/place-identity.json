@@ -285,7 +285,7 @@
       "number": 8,
       "title": "Legacy CLI resume and council seats bind role options from the resolved role, never from a hand-built object",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -300,19 +300,26 @@
         {
           "id": 1,
           "text": "Legacy CLI resume (Claude and Codex) keeps the role's configured MCP servers and other role-level options; no hand-built role object remains in the resume path",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "A council CLI seat uses the seat role's idle grace while keeping the seat's model, profile and place arguments",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "No second resolver; source lines in the resume block go down",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T19:11:00.172Z",
+        "job": "j092cb61d31ddd441",
+        "flow": "f092cb61d31ddd441",
+        "replay_base": "08df8203a8a34f5d018e87ac01da05a0fd483cae",
+        "gates": 5
+      },
       "comments": [
         {
           "at": "2026-11-29T18:54:54.677Z",
@@ -321,7 +328,7 @@
         }
       ],
       "created_at": "2026-11-29T18:54:41.011Z",
-      "updated_at": "2026-11-29T18:54:54.677Z"
+      "updated_at": "2026-11-29T19:11:00.172Z"
     }
   ]
 }

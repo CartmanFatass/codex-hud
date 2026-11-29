@@ -30,7 +30,7 @@ import { classifyPool, poolMatchInput } from './pool.js';
 import { readPlacementSettings } from '../../settings.js';
 export { subscriptionPool } from './pool.js';
 export { plan, placementIntent, readFrozenPlan, validPiArgs, type Seat } from './plan.js';
-export { projectAttempt, decodeJobPlacement, finalizeAttempt, legacyPiConflict, attemptPoolInput, receiptLabel,
+export { projectAttempt, decodeJobPlacement, finalizeAttempt, legacyPiConflict, attemptPoolInput, receiptLabel, launchRole, cliIdleGrace,
   type Attempt, type LaunchRole } from './attempt.js';
 export { classifyPool } from './pool.js';
 export { piModelKey, piProviderKey, piProviderSwitch, qualifiedPiProvider, splitPiModel, switchIds, placeSwitch, placeKey, quotaKey } from './identity.js';

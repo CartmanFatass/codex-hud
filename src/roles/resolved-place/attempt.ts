@@ -29,9 +29,12 @@ export type Attempt = Readonly<{
   thinkingPick?: string;
 }>;
 
-export function launchRole({ role, instructions, mcp_servers, tab_visible, check_s, stall_s, max_s }: LaunchRole): LaunchRole {
-  return { role, instructions, mcp_servers, tab_visible, check_s, stall_s, max_s };
+export function launchRole({ role, instructions, mcp_servers, tab_visible, check_s, stall_s, max_s }: LaunchRole,
+  recordedInstructions = instructions): LaunchRole {
+  return { role, instructions: recordedInstructions, mcp_servers, tab_visible, check_s, stall_s, max_s };
 }
+
+export const cliIdleGrace = (role: Pick<Role, 'idle_grace_s'>, override?: number) => override ?? role.idle_grace_s ?? 600;
 
 export function makeAttempt(candidate: Pick<ResolvedPlace, 'origin' | 'identity' | 'key' | 'switch_ids' | 'poolMatchInput' | 'poolKey' | 'label' | 'model' | 'thinking'>,
   place: RolePlace, options: PiOptions, definition: LaunchRole, preset: string | null, index: number, explicit: boolean,
