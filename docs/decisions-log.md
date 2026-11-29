@@ -57,6 +57,12 @@ separately attested owner decision. Short refs `DD.NN` expand to `D-2026-11-DD-N
   - Two process changes are approved now:
     - the milestone review brief lists the run's landed commits instead of `start_head..HEAD`;
     - resuming a run after a repeated-kind escalation requires a design reference or an explicit reason.
+- **D-2026-11-29-08** (workflow; oracle guard): Main, under the owner's grant that oracle may write documents
+  and the D-2026-11-29-04 rule (the second escalation of the same kind triggers a design, not another repair). Oracle
+  writes documents under `<root>/tmp/tasks/` only with the native write tool. Its Bash scratch exemption covers one
+  simple command writing to `/tmp`, `/dev/shm` or the job directory. A compound or substituted command that
+  contains a write is refused, because a single check across segments cannot see paths that earlier segments
+  move (review jfe09919436a192cc). Ticket worker-guard/05.
 
 ## 2026-11-28
 

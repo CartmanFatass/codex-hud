@@ -24,7 +24,10 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
   - place-identity/01-03 (design `tmp/tasks/PLACE-IDENTITY/design.md`, cut C only): run q3035dad6f0596931.
     role-presets/20-21 and repair-route/04 are wontfix as superseded.
   - review-process/01-02: run q1e846ab88c623a05.
-  - worker-guard/01 (oracle may write the project `tmp/`): run q4403918ef0df96d1.
+  - worker-guard/01-04 landed: oracle writes `tmp/tasks` only with the native write tool. 05 refuses any compound
+    Bash command that contains a write (D-2026-11-29-08), run q7ce1963f00dd311c.
+  - dispatch-fixes/01 (a herdr preflight timeout is retried, not reported as a wrong fork): run q67cc498ff1c3f7a4.
+    queue-land/04 is running standalone; queue-land/01-03 rerun after dispatch-fixes lands.
   - Settings: repairs on plain `sol`, `frontier-imp` paused; Sonic even pool (deepseek, qwen); machine cap 4, sonic
     4, imp 2. Scouts and helper Sonics are not capped (input for the dispatch review).
 - 2026-11-28 (owner asked for advice on the mature project; decisions in this session): Objective `land-flow`:
