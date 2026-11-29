@@ -92,6 +92,41 @@
       "comments": [],
       "created_at": "2026-11-29T14:37:31.718Z",
       "updated_at": "2026-11-29T14:53:39.461Z"
+    },
+    {
+      "number": 3,
+      "title": "Narrow the oracle write allowance to tmp/tasks/ and close the three review gaps by refusing, not reconciling",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "worker-guard/02"
+      ],
+      "what": "Review j45c2118cec4affb0, round 1. Main's ruling: shrink the surface; do not add another layer of checks. The project `tmp/` holds nested checkouts (`tmp/ref/claude-hud`), helper scripts and handoff files. Briefs only ever name `tmp/tasks/<WP>/` outputs, and that is the only place oracle needs to write.\n\n1. **Scope.** The oracle allowance in `src/harness/pi/worker/guard.ts` covers only paths strictly inside `<root>/tmp/tasks/` (root = the active worktree, or the project root), and never `tmp/tasks` itself. Keep the round-0 rule that tracked or index files stay refused.\n2. **Nested checkouts.** Refuse when any directory between `<root>/tmp/tasks/` and the destination, or the destination itself, contains a `.git` entry (file or directory). Directory operations that would contain such an entry are refused too.\n3. **Spelling.** Validate the path pi's write tool will actually open. Call the same normalisation pi uses (`resolveToCwd` or its exported equivalent, so there is one authority) and refuse when the result differs from the plainly resolved spelling. Keep the raw `..` check before normalisation. Bash literal operands keep their own semantics.\n4. **Bash.** Remove from the scratch exemption the flag variants whose full write set is not checked: parent-pruning `rmdir` (`-p`/`--parents`) and recursive copies or moves into an existing destination tree. Plain literal writes and single-file copies stay allowed.\n\nUpdate the refusal hint and `docs/reference.md` / `docs/reference.zh.md` so they say `tmp/tasks/`. Size: net change no more than +40 source lines, plus tests in `tests/unit/pi-worker-guard.test.mjs`.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Oracle writes inside <root>/tmp/tasks/X/... are allowed (both native write and a bash literal write); writes elsewhere in tmp/ (for example tmp/env.sh, tmp/ref/...) are refused",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "A destination inside a nested checkout under tmp/tasks/ is refused, and so is a directory operation containing one; a filename whose pi-normalised spelling differs (a Unicode space) is refused; `rmdir -p` and a recursive copy into an existing tree are refused",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "References and the refusal hint name tmp/tasks/ as the oracle scratch location",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T14:59:11.237Z",
+      "updated_at": "2026-11-29T14:59:11.237Z"
     }
   ]
 }

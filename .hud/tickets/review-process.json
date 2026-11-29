@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "feature": "review-process",
+  "tickets": [
+    {
+      "number": 1,
+      "title": "Milestone review brief lists the run's landed commits instead of a start..HEAD range",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Owner 2026-11-29 (D-2026-11-29-07). `buildReviewBrief` (`src/mcp/workflow-lead.ts:160-175`) hands the milestone reviewer `Diff range: <start_head>..HEAD`. Commits that other features land in between end up in that range, so reviews have started from interleaved diffs of 324-944 files (carbon hotspot report, `tmp/tasks/DESIGN-REVIEW/carbon/hotspots.md` §2 \"Process inflation\"), and the role-presets range grew from 25 to 55 files.\n\nChange: the brief lists the landed commits of this run (each landed ticket's land commit, including repair tickets, in landing order). Each commit line names its ticket and gives a ready `git show --stat <sha>` command, and the brief gives one combined file-scoped command for those commits only. In a repair round (`repair_rounds > 0`), mark which commits are new since the previous review round. Keep the `start_head..HEAD` line only as \"context range (includes other features' commits)\", not as the review scope. Cross-repo trackers keep their existing handling. Update the ticket-queue description in `docs/reference.md` and `docs/reference.zh.md`.\n\nOut of scope: changing what the reviewer judges, the escalation rule, or the land gate.\n\nSize: about 30 source lines plus tests in the existing workflow-lead/ticket-queue unit tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "The review brief of a run whose range contains other features' commits lists only the run's landed commits (with ticket ids and show commands) as review scope",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "In a repair round, the commits new since the previous review are marked; start..HEAD appears only as a labelled context range",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "EN and ZH references describe the review scope",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T14:54:10.149Z",
+      "updated_at": "2026-11-29T14:54:10.149Z"
+    },
+    {
+      "number": 2,
+      "title": "Resuming after a repeated accept escalation needs a design reference or an explicit reason",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Owner 2026-11-29 (D-2026-11-29-04, -07). `docs/delegation.md` step 5 now says: the second time a run escalates the same kind of finding to main, main stops the run and has the structure designed instead of adding another repair ticket. Make the tool enforce it.\n\nIn `src/mcp/ticket-queue.ts`, around the accept-escalation resume at `:451-470`: when main answers `resume` to an accept escalation and the run already has at least one earlier main `resume` decision on an accept escalation, refuse the answer unless it carries `design: <path or job id>` or `waiver: <reason>`, either on the same line after the choice or on a following line. The refusal message names both forms and the delegation rule. Record the design reference or waiver on the main decision in `decisions[]`, so the next lead packet and `hud_read` show it. `stop` and the first resume are unchanged, and so are blocker and assumption hand-backs. Update `docs/reference.md` and `docs/reference.zh.md`, which document `hud_respond` on runs.\n\nOut of scope: judging whether a finding repeats (the lead already does that), and changing the lead's escalation rule.\n\nSize: about 40 source lines plus unit tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "On a run whose second accept escalation is answered with a plain `resume`, the answer is refused with a message naming `design:` and `waiver:`, and the run stays paused",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "`resume` with `design: <ref>` or `waiver: <reason>` resumes, and the reference is recorded on the main decision and visible in `hud_read({job: <run>})`",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "The first accept-escalation resume, `stop`, and blocker and assumption hand-backs behave as before; EN and ZH references are updated",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T15:10:39.416Z",
+        "job": "jd2f72719acc91ea8",
+        "flow": "fd2f72719acc91ea8",
+        "replay_base": "e307fc00f018f1b7fb5919f84efb934697008252",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T14:54:10.149Z",
+      "updated_at": "2026-11-29T15:10:39.416Z"
+    }
+  ]
+}

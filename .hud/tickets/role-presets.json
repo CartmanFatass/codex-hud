@@ -6,7 +6,7 @@
       "number": 20,
       "title": "Model-only save of an inherited preset keeps its effective Pi profile",
       "kind": "impl",
-      "status": "needs-triage",
+      "status": "wontfix",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -49,16 +49,21 @@
           "at": "2026-11-29T13:57:53.500Z",
           "author": "main",
           "text": "Main 2026-11-29: on hold. The owner stopped the local repairs because the scope looks wrong; a structural fix will be decided first."
+        },
+        {
+          "at": "2026-11-29T14:55:39.593Z",
+          "author": "main",
+          "text": "Main 2026-11-29: superseded by place-identity/03 (I5), and its /20.1-3 acceptance is mapped in tmp/tasks/PLACE-IDENTITY/design.md §4."
         }
       ],
       "created_at": "2026-11-29T13:31:56.721Z",
-      "updated_at": "2026-11-29T13:57:53.500Z"
+      "updated_at": "2026-11-29T14:55:39.593Z"
     },
     {
       "number": 21,
       "title": "A switched-off Pi provider stays off across provider-name case variants",
       "kind": "impl",
-      "status": "needs-triage",
+      "status": "wontfix",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -91,10 +96,15 @@
           "at": "2026-11-29T13:57:53.551Z",
           "author": "main",
           "text": "Main 2026-11-29: on hold for the same reason as 20; the run was cancelled and the imp closed before it committed."
+        },
+        {
+          "at": "2026-11-29T14:55:39.621Z",
+          "author": "main",
+          "text": "Main 2026-11-29: superseded by place-identity/01 (I2) and /03 (I6)."
         }
       ],
       "created_at": "2026-11-29T13:55:35.625Z",
-      "updated_at": "2026-11-29T13:57:53.551Z"
+      "updated_at": "2026-11-29T14:55:39.621Z"
     }
   ]
 }

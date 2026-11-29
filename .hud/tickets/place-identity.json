@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "feature": "place-identity",
+  "tickets": [
+    {
+      "number": 1,
+      "title": "Resolve the layered roster once; one typed identity and eligibility view",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Design: `tmp/tasks/PLACE-IDENTITY/design.md` (oracle ja9fdca077e72d6e3; owner D-2026-11-29-06, cut C only). Standard: `docs/ARCHITECTURE.md` §8 Domain modelling. Implement design §4 ticket 1 and the parts of §2 it needs: the `src/roles/resolved-place` module, `readRoster` (one read per snapshot), the slot fold and refusal, the identity contract (provider folded only for comparison, exact local ID, launch spelling kept), switch, quota and pool keys indexed canonically on read with no disk rewrite, and `hud_roster` plus read-only Roles facts projected from it. Cut C: owner `harnesses.json#catalog.pi.models` rows stop feeding the offline picker; the key stays on disk. Move placement code from roster, role-control, exhausted, harness-switches, concurrency and places into the module; do not fork it. Start the boundary guard test (`tests/unit/resolved-place-boundary.test.mjs`) for the surfaces migrated here.\n\nAcceptance properties: I1 (fold/refusal) and I2 (identity/eligibility), exactly as design §4 states them, including the read counters.\n\nSize budget: about 900 source lines moved or added, net growth no more than +300, and up to 25 tests in the existing suites (`tests/unit/role-places.test.mjs`, `role-presets.test.mjs`, `thin-mcp-roster-presets.test.mjs`, `concurrency-cap.test.mjs`, `model-picker.test.mjs`). Stop rule: if the work will not fit, land the module and I1 first, report what remains, and do not expand.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "I1: generated permutations of layer, legacy/run, defined/hidden/shadowed preset, selector state, council seat, refused-slot position and the four placement flags follow the fold; no refused slot runs or uncovers a lower layer; counters show one parse and resolve per slot per read",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "I2: provider case varied independently across role, cache, switches, marks and catalog gives the same switches, quota and availability for the same account and local ID, and distinct keys for distinct local IDs; old mixed-case disabled entries and marks match without any disk rewrite; a switched-off provider stays off across a case-changing refresh and turns on again only through an explicit enable",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Owner catalog.pi.models rows no longer appear in the offline picker (cut C), and hud_roster's external shape is unchanged",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T14:55:37.562Z",
+      "updated_at": "2026-11-29T14:55:37.562Z"
+    },
+    {
+      "number": 2,
+      "title": "Launch, reserve and resume from the resolved attempt",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "place-identity/01"
+      ],
+      "what": "Design: `tmp/tasks/PLACE-IDENTITY/design.md` §2 (Execution and receipts) and §4 ticket 2. Standard: ARCHITECTURE §8. Replace `RolePlace` reconstruction at dispatch, worker, quota/pool, the job codec, diagnostics and the frozen-plan and replay boundaries with `plan(snapshot, intent)` and one finalized attempt value. Persist the versioned placement projection in `job.json`, with one receipt codec at ingress that also reads the legacy shapes. Legacy Pi receipts that carry any placement flag refuse to resume before the native session reopens. Legacy public fields are projected from the same value.\n\nAcceptance properties: I3 (same input gives the same admitted and launched place) and I4 (resume), as design §4 states them.\n\nSize budget: about 700 source lines moved or added, net growth no more than +250, and up to 20 tests. Stop rule: if the work will not fit, land I3 for ordinary dispatch first, report what remains, and do not expand.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "I3: for base/preset/`on`/override × advisor/council/ordinary × eligible fallbacks, the reservation, attempt, argv and receipt agree on the identity tuple, profile, final effort, options and keys; no placement flag reaches argv; derived request keys agree across provider-case variants and differ across accounts or local IDs",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "I4: new and supported old receipts reopen the same native worker with the recorded arguments and identity regardless of current roles or list spelling; any flagged legacy Pi receipt refuses before input; an unset model is never guessed",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T14:55:37.562Z",
+      "updated_at": "2026-11-29T14:55:37.562Z"
+    },
+    {
+      "number": 3,
+      "title": "Every Roles edit round-trips through one writer; close the raw-field boundary",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "place-identity/02"
+      ],
+      "what": "Design: `tmp/tasks/PLACE-IDENTITY/design.md` §2 (One Roles writer, Boundary guard) and §4 ticket 3. Standard: ARCHITECTURE §8 (readback law). Replace the editor's double raw/fact state, the independent picker identity, target generation and the model-only write branches with `beginDraft` / `applyEdit` / `saveRoleEdit`. Before committing, substitute the proposed record into the effective stack, resolve it with the same fold, and commit only if the result equals the draft; stale revisions write nothing. Finish the boundary guard with zero grandfathered raw readers, including its self-tests. Superseded tickets role-presets/20-21: their acceptance is covered here and in ticket 1.\n\nAcceptance properties: I5 (lens law, one save/re-read per path), I6 (offer/commit law) and I7 (ownership guard), as design §4 states them.\n\nSize budget: about 800 source lines moved or added, net growth no more than +250, and up to 25 tests. Stop rule: if the work will not fit, land I5 for the model-only and preset paths first, report what remains, and do not expand.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "I5: for every accepted edit sequence, reading back after the save gives the draft's semantic view (all ordered places and launch fields, chain and next place, refusals, keys, unaffected runs), with one save/re-read test per save path listed in design §4 ticket 3",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "I6: every selectable row (quick pick, sheet, new/copy/previous/pin, offline/live) yields a saveable draft as advertised, and dispatch and preview agree after re-read; refused roles cannot be edited or written; a new off target is never selectable; a stale revision writes nothing",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "I7: the boundary guard passes with zero grandfathered raw place readers, and its positive and negative self-tests pass",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T14:55:37.562Z",
+      "updated_at": "2026-11-29T14:55:37.562Z"
+    }
+  ]
+}

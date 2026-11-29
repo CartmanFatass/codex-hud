@@ -24,7 +24,7 @@ import { BUNDLED_ROOT, jobFiles } from './paths.js';
 import { jobCache } from './store/job-store.js';
 import { ensureJobWatcher } from './watch-pid.js';
 import {
-  blockerHandbackItem, cancelTicketQueue, claimQueueTask, clearItemHold, clearQueueTask, escalatedQuestion, isAcceptEscalation, isTicketQueueId, prepareTicketQueueRepair,
+  blockerHandbackItem, cancelTicketQueue, claimQueueTask, clearItemHold, clearQueueTask, escalatedQuestion, hasMainAcceptResume, isAcceptEscalation, isTicketQueueId, prepareTicketQueueRepair,
   questionReply, QUEUE_TASK_TTL_MS, queueIds, readTicketQueue, recordDecision, syncBlockerHandback, ticketQueueNotice, ticketQueueView,
   writeTicketQueue, type RunDecision, type TicketQueue, type TicketQueueItem,
 } from './ticket-queue-state.js';
@@ -270,6 +270,7 @@ export async function startTicketQueue(home: string, cwd: string, pane: string |
       ...(resumed?.todo?.length && { todo: resumed.todo }),
       ...(resumed?.decisions?.length && { decisions: resumed.decisions }),
       repair_rounds: 0,
+      accept_resumed: false,
       epoch: 0, settled: 0, streak: 0, failures: 0, notices: {},
       steps: Object.fromEntries(Object.keys(graph.steps).map(id => [id, { state: 'waiting' as const }])),
       dispatcher: resumed ? resumed.dispatcher : dispatcher,
@@ -339,14 +340,26 @@ export type HandbackAnswerResult =
   | { ok: true; queue: TicketQueue; resumed: boolean }
   | { ok: false; code: 'flow_not_found' | 'no_pending_handback' | 'invalid_arguments' | 'invalid_choice' | 'no_repair_tickets' | 'superseded_run'; error: string };
 
-function parseHandbackAnswer(raw: string, allowedChoices: readonly string[]): { choice: string; reason?: string } | null {
-  const match = /^\s*([a-z][a-z0-9_-]*)(?:\s*(?::|\r?\n)\s*([\s\S]*))?\s*$/i.exec(raw);
+const ACCEPT_RESUME_LABEL = /^[ \t]*(?:design|waiver):/i;
+const ACCEPT_RESUME_RULE = 'Delegation rule (docs/delegation.md step 5): stop and design the structure after the second escalation for the same kind of finding. To resume instead, include design: <path or job id> or waiver: <reason> after resume or on a following line.';
+
+function parseHandbackAnswer(raw: string, allowedChoices: readonly string[], acceptEscalation = false): { choice: string; reason?: string } | null {
+  const inline = acceptEscalation && /^\s*(resume)[ \t]+(\S[\s\S]*)$/i.exec(raw);
+  const match = inline && ACCEPT_RESUME_LABEL.test(inline[2]) ? inline
+    : /^\s*([a-z][a-z0-9_-]*)(?:\s*(?::|\r?\n)\s*([\s\S]*))?\s*$/i.exec(raw);
   if (!match) return null;
   const choice = match[1].toLowerCase();
   const matched = allowedChoices.find(c => c.toLowerCase() === choice);
   if (!matched) return null;
   const reason = match[2]?.trim() || undefined;
   return { choice: matched, ...(reason && { reason }) };
+}
+
+function hasAcceptResumeJustification(reason?: string): boolean {
+  return reason?.split(/\r?\n/).some(line => {
+    const label = ACCEPT_RESUME_LABEL.exec(line);
+    return label && line.slice(label[0].length).trim();
+  }) ?? false;
 }
 
 function handbackStepKeys(home: string, q: TicketQueue): string[] {
@@ -439,16 +452,19 @@ export async function answerTicketQueueHandback(
     if (opts.requestId !== undefined && opts.requestId !== step) {
       return { ok: false, code: 'invalid_arguments', error: `Ticket queue ${id} pending hand-back is at step ${step}, not ${opts.requestId}` };
     }
-    const parsed = parseHandbackAnswer(answer, cur.handback.choices);
+    const acceptEscalation = isAcceptEscalation(cur);
+    const repeatAccept = acceptEscalation && hasMainAcceptResume(cur);
+    const parsed = parseHandbackAnswer(answer, cur.handback.choices, acceptEscalation);
     if (!parsed) {
-      return {
-        ok: false,
-        code: 'invalid_choice',
-        error: `Invalid choice for ${id} (${step}); expected one of: ${cur.handback.choices.join(', ')} (optional ": <reason>" or newline)`,
-      };
+      const expected = `Invalid choice for ${id} (${step}); expected one of: ${cur.handback.choices.join(', ')}`;
+      return { ok: false, code: 'invalid_choice',
+        error: repeatAccept ? `${expected}. ${ACCEPT_RESUME_RULE}` : `${expected} (optional ": <reason>" or newline)` };
     }
     // Resume at ordinary milestone acceptance starts a repair round or finishes, not a retry of the settled lead.
-    const acceptResume = parsed.choice === 'resume' && isAcceptEscalation(cur);
+    const acceptResume = parsed.choice === 'resume' && acceptEscalation;
+    if (acceptResume && repeatAccept && !hasAcceptResumeJustification(parsed.reason)) {
+      return { ok: false, code: 'invalid_choice', error: ACCEPT_RESUME_RULE };
+    }
     if (parsed.choice === 'resume' && !acceptResume) {
       const at = new Date().toISOString();
       const handback = cur.handback;

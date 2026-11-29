@@ -184,6 +184,7 @@ export interface TicketQueue extends RunScope {
   repair_admitted_base?: number;
   todo?: RunTodoItem[];
   decisions?: RunDecision[];
+  accept_resumed?: boolean;
   reviews?: ReviewRecord[];
   review_job?: string;
   active_lead?: ActiveLead;
@@ -287,7 +288,18 @@ export function prepareTicketQueueRepair(q: TicketQueue, stepKeys: readonly stri
 
 const MAX_RUN_DECISIONS = 100;
 
+function isMainAcceptResume(d: RunDecision): boolean {
+  return d.step === 'accept' && d.kind === 'accept' && d.job === 'main' && d.decision === 'resume';
+}
+
+export function hasMainAcceptResume(q: TicketQueue): boolean {
+  // Legacy receipts may include decisions carried over from before this run started.
+  return q.accept_resumed ?? q.decisions?.some(d => d.at >= q.created_at && isMainAcceptResume(d)) ?? false;
+}
+
 export function recordDecision(q: TicketQueue, entry: RunDecision): void {
+  // Keep this run's resume history even when the bounded decision log rolls over.
+  q.accept_resumed = isMainAcceptResume(entry) || hasMainAcceptResume(q);
   const list = q.decisions ?? [];
   list.push(entry);
   q.decisions = list.length > MAX_RUN_DECISIONS ? list.slice(-MAX_RUN_DECISIONS) : list;

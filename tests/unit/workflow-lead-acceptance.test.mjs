@@ -1486,8 +1486,9 @@ test('hud_respond answers an escalate accept pause even when accept cursor was p
   assert.equal(resumed.verdict, 'finish: Ship current landed work.');
   assert.equal(f.flow('q0000000000000e11').steps.accept.state, 'done');
 
-  // Stop cancels the paused escalate accept run cleanly.
-  seedEscalateAccept('q0000000000000e12');
+  const priorResume = { step: 'accept', kind: 'accept', job: 'main', decision: 'resume', at };
+  // Stop cancels the paused escalate accept run even after an earlier resume.
+  seedEscalateAccept('q0000000000000e12', { decisions: [priorResume] });
   const stopped = await f.call('hud_respond', { job: 'q0000000000000e12', answer: 'stop: Cancel after review.' });
   assert.equal(stopped.ok, true);
   assert.equal(stopped.state, 'cancelled');
@@ -1503,6 +1504,17 @@ test('hud_respond answers an escalate accept pause even when accept cursor was p
   const manualRejected = await f.call('hud_respond', { job: 'q0000000000000e13', answer: 'resume' });
   assert.equal(manualRejected.ok, false);
   assert.equal(manualRejected.code, 'no_pending_handback');
+
+  const waiverFlow = 'q0000000000000e14';
+  seedEscalateAccept(waiverFlow, { decisions: [priorResume] });
+  const plain = await f.call('hud_respond', { job: waiverFlow, answer: 'resume' });
+  assert.equal(plain.code, 'invalid_choice');
+  const reason = 'waiver: The owner accepted the remaining risk.';
+  const waived = await f.call('hud_respond', { job: waiverFlow, answer: `resume\r\n${reason}` });
+  assert.equal(waived.ok, true);
+  assert.equal(waived.state, 'completed');
+  assert.equal(waived.verdict, `finish: ${reason}`);
+  assert.equal((await f.call('hud_read', { job: waiverFlow })).decisions.at(-1).reason, reason);
 });
 
 test('hud_respond answers main hand-back (finish, repair, escalate) and rejects invalid choices or non-asking runs', { timeout: 60_000 }, async t => {
@@ -1795,7 +1807,7 @@ test('failed reviewer citations appear in the report digest and at the top of th
   assert.equal(f.job(lead).citations.failed.length, 1);
 });
 
-test('lead escalates a repeated finding after four repairs and resume admits a new repair in the same run', { timeout: 60_000 }, async t => {
+test('lead escalates after four repairs; another accept resume in the same run needs a design or waiver', { timeout: 60_000 }, async t => {
   const f = await setupWorkflowProject(t, { tickets: { '01-first.md': goodTicket(1) } });
   const { flow } = await f.call('hud_tickets', { op: 'run', feature: 'sample', max_parallel: 1, cwd: f.root });
   let prevReview;
@@ -1858,7 +1870,41 @@ test('lead escalates a repeated finding after four repairs and resume admits a n
   assert.notEqual(nextLead, prevLead);
   assert.match(fs.readFileSync(join(f.dir(nextLead), 'brief.md'), 'utf8'), /Current repair round: 5 /);
   assert.deepEqual(f.flow(flow).reviews.map(r => r.round), [0, 1, 2, 3, 4, 5]);
-  await f.settleLead(nextLead);
+  prevReview = f.flow(flow).review_job;
+  await f.settleLead(nextLead, 'Decision: escalate\nReason: The finding recurred again.\n');
+  const repeated = await f.end(flow);
+  assert.equal(repeated.state, 'paused');
+  await f.call('hud_tickets', {
+    op: 'add', cwd: f.root, feature: 'sample',
+    tickets: [{ title: 'Refactor the structure', blocked_by: [], repairs: ['sample/01'], what: 'Apply the new design.', acceptance: ['Fixed'], live_try: 'none' }],
+  });
+  for (const answer of ['resume', 'resume: Try again.', 'resume design:', 'resume\nwaiver:   ']) {
+    const refused = await f.call('hud_respond', { job: flow, answer });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.code, 'invalid_choice');
+    assert.match(refused.error, /docs\/delegation\.md step 5.*design:.*waiver:/);
+  }
+  const stillPaused = await f.call('hud_read', { job: flow });
+  assert.equal(stillPaused.state, 'paused');
+  assert.equal(stillPaused.repair_rounds, 5);
+  assert.deepEqual(stillPaused.handback, repeated.handback);
+  assert.deepEqual(stillPaused.decisions, repeated.decisions);
+
+  const reason = 'design: docs/design/repair.md';
+  const designed = await f.call('hud_respond', { job: flow, answer: `resume ${reason}` });
+  assert.equal(designed.ok, true);
+  assert.equal(designed.state, 'working');
+  assert.equal(designed.repair_rounds, 6);
+  const decision = (await f.call('hud_read', { job: flow })).decisions.at(-1);
+  assert.deepEqual([decision.job, decision.decision, decision.reason], ['main', 'resume', reason]);
+
+  await f.settle((await f.jobs(flow, 7)).at(-1));
+  await until(() => f.flow(flow).review_job && f.flow(flow).review_job !== prevReview, 15_000);
+  await f.settleReview(f.flow(flow).review_job);
+  await until(() => f.flow(flow).active_lead?.kind === 'accept', 15_000);
+  const finalLead = f.flow(flow).active_lead.job;
+  assert.match(fs.readFileSync(join(f.dir(finalLead), 'brief.md'), 'utf8'), /resume: design: docs\/design\/repair\.md \(main\)/);
+  await f.settleLead(finalLead);
   assert.equal((await f.end(flow)).state, 'completed');
 });
 

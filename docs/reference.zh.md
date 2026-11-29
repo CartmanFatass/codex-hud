@@ -558,6 +558,9 @@ MCP 重启后，同一调用方仍可在任务有效期内查询已有的工作�
 `run` 按 `feature` 派发就绪工单并自动落地符合条件的任务；可用 `cwd` 指定其他项目。新队列的 `max_parallel` 默认使用 imp 的并发上限；`**Role:** frontend-imp` 选择该角色，`**Main review:** yes` 则停止自动落地。worker 提问会让批次停下；用 `hud_respond` 回答该问题后批次自动恢复（`queue_resumed`）。
 处理失败原因后，以同一项目和 `feature` 再次调用 `run`。新一轮队列保留已有任务和已完成的落地，并重试符合条件、在快进前失败的落地，不再重新派发这些工单；除非显式覆盖，沿用原 `max_parallel`。
 以同一 `feature` 和 `cancel: true` 调用 `run` 会停止后续派发与落地，不干预已有任务和正在进行的落地。
+
+普通工单队列在 `accept` 步骤升级给主会话后，可用 `hud_respond({job: <流程 ID>, answer: "resume|stop"})` 作答。[委派流程第 5 步](delegation.md#the-loop-per-milestone) 要求：若同类问题再次升级，应停止本次运行，先设计结构，再添加修复工单。如果主会话已在本次运行中对 `accept` 升级答过 `resume`，再次答 `resume` 时必须在同一行（如 `resume design: docs/design/repair.md`）或后续一行附上 `design: <路径或任务 ID>` 或 `waiver: <理由>`。引用或理由为空时，运行保持暂停。这项声明保存在 `decisions` 中主会话决定的 `reason` 字段里，可通过 `hud_read({job: <流程 ID>})` 查看；若运行继续，下一位 lead 也会在简报中看到。首次 `resume`、`stop`，以及因阻塞或假设而交回主会话的答复，不受此要求限制。
+
 `add` 按 `feature` 和 `tickets` 批量建单（可选 `owner_try` 布尔值，在状态行下写入 `**Owner try:** yes` 或 `no`）；
 `update` 可单条更新（`feature`、`ticket` 及 `status`／`owner_try`／`tick`／`blocked_by`），也可传 `updates: [{feature?, ticket, status?, owner_try?, tick?, blocked_by?}]` 按输入顺序批量更新并返回逐项结果（每项可覆盖 `feature`，单项错误不阻塞其余项）；
 `sync` 执行 `hud tickets sync`。
