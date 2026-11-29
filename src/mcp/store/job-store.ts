@@ -75,8 +75,10 @@ export function save(job: Job, newAttempt = false, collectedStamp?: string | nul
   const file = join(directory(job.job), jobFiles.job);
   // A waiting read can stamp the report while dispatch/send is awaiting a CLI.
   const receipt = findJob(job.job);
-  // A session watch can adopt the receipt while this process awaits a launch or send.
-  const owner = (receipt && jobCallerPane(receipt)) || jobCallerPane(job);
+  // Keep the adopted caller and its cross-project transfer marker together.
+  const receiptOwner = receipt && jobCallerPane(receipt);
+  if (receiptOwner) job.handoff_from = receipt?.handoff_from;
+  const owner = receiptOwner || jobCallerPane(job);
   if (job.headless) {
     if (owner) job.caller_pane = owner;
     delete job.herdr_pane;
