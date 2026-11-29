@@ -19,6 +19,8 @@ separately attested owner decision. Short refs `DD.NN` expand to `D-2026-11-DD-N
   placement flags disagree with its fields is refused, not guessed. Approved removal: placement flags in Pi
   `pi_args`. Cause: a seventh milestone round found dispatch, Roles and resume reading different sources; no owner
   or bundled role uses `pi_args` (role-presets/17).
+  Main, same day, within this decision: `--models` counts as a placement flag; a resume refuses any receipt whose
+  `pi_args` carry placement flags, without comparing (no such receipt existed in `~/.hud/jobs`) (role-presets/18).
 
 ## 2026-11-28
 
