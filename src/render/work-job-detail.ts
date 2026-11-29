@@ -55,11 +55,13 @@ export function workJobDetail(card: WorkJob): string {
   const showQuiet =
     card.worker.settledAt === null || (failed(card) && card.worker.quietDecision?.action === 'fail');
   const quiet = showQuiet ? quietDecisionSummary(card.worker.quietDecision) : '';
+  const reason = card.worker.work?.reason || card.reason || '';
+  const pool = card.state === 'queued' && /^Subscription pool ([\w-]+) is full$/.exec(reason)?.[1];
   const detail =
     card.worker.reportMeta?.summary ||
     card.worker.ask ||
     (card.worker.permissionWaitingMain ? t('Waiting on main') : '') ||
-    (card.worker.work?.reason ? t(card.worker.work.reason) : card.reason ? t(card.reason) : '');
+    (pool ? t('Subscription pool {pool} is full', { pool }) : t(reason));
   return [quiet, detail].filter(Boolean).join(' · ');
 }
 export function workPhaseText(phase: string): string {

@@ -1,6 +1,6 @@
-/** Shared per-role concurrency cap and queue-order helpers. */
+/** Shared concurrency limits and queue-order helpers. */
 import * as fs from 'node:fs';
-import { join } from 'node:path';
+import { join, matchesGlob } from 'node:path';
 import { jobFiles } from '../mcp/paths.js';
 import type { Job, JobStatus } from '../mcp/job-contracts.js';
 import { defaultSettings, loadSettings, type HudSettings } from '../settings.js';
@@ -22,14 +22,35 @@ export function removeQueuedJob(dir: string, state: unknown) {
   return 'cancelled';
 }
 
-export type ConcurrencySettings = Pick<HudSettings, 'roleCaps'>;
+export type ConcurrencySettings = Pick<HudSettings, 'roleCaps' | 'pools' | 'poolModels' | 'machineCap'>;
 
 export function loadConcurrencySettings(env = process.env): ConcurrencySettings {
-  try {
-    return { roleCaps: loadSettings(env).roleCaps };
-  } catch {
-    return { roleCaps: defaultSettings().roleCaps };
-  }
+  try { return loadSettings(env); }
+  catch { return defaultSettings(); }
+}
+
+type SlotPlace = Partial<NonNullable<Job['reserved_place']>>;
+export function subscriptionPool(settings: ConcurrencySettings, { model, place }: SlotPlace): string | undefined {
+  const id = (model ?? place?.model ?? '').toLowerCase();
+  if (id) for (const [pattern, pool] of Object.entries(settings.poolModels))
+    if (matchesGlob(id, pattern.toLowerCase())) return pool;
+  if (place?.agent === 'codex' || place?.provider === 'chatgpt' || /(?:^|\/)gpt-/.test(id)) return 'gpt';
+  if (place?.agent === 'agy' || place?.provider === 'gemini' || /(?:^|\/)gemini-/.test(id)) return 'gemini';
+  if (place?.agent === 'claude' || id.startsWith('anthropic/') || /(?:^|\/)claude-/.test(id)) return 'claude';
+}
+
+export function poolLimit(settings: ConcurrencySettings, working: readonly Job[], target: SlotPlace) {
+  const pool = subscriptionPool(settings, target);
+  const cap = pool && Object.hasOwn(settings.pools, pool) ? settings.pools[pool] : 0;
+  if (cap && working.filter(job => job.role !== 'sonic' && subscriptionPool(settings, job.reserved_place ?? job) === pool).length >= cap)
+    return `Subscription pool ${pool} is full`;
+}
+
+export function workerLimit(settings: ConcurrencySettings, working: readonly Job[], role: string) {
+  const cap = capForRole(settings, role);
+  if (cap && working.filter(job => job.role === role).length >= cap) return `Role ${role} is at capacity`;
+  if (role !== 'sonic' && settings.machineCap && working.filter(job => job.role !== 'sonic').length >= settings.machineCap)
+    return 'Machine worker cap is full';
 }
 
 /** Configured cap for `role`; 0 means uncapped. */

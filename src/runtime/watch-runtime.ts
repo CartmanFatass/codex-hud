@@ -40,7 +40,7 @@ import { jobChangePublisher } from '../collectors/job-changes.js';
 import { createWorkSummaryPublisher } from '../collectors/work-summary-snapshot.js';
 import type { Job, JobSession, JobStatus, WorkerTreeSnapshot } from '../mcp/job-contracts.js';
 import { jobFiles, BUNDLED_ROOT, binScript } from '../mcp/paths.js';
-import { capForRole, isWorkingForCap, loadConcurrencySettings, queueOrderCompare, queuedTimestamp } from '../roles/concurrency.js';
+import { queueOrderCompare, queuedTimestamp } from '../roles/concurrency.js';
 import { settingsPath } from '../settings.js';
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -230,7 +230,9 @@ type Handoff = { version: 1; reapRetries: typeof reapRetries; preflightHold: typ
 const inFlightReaps = new Map<string, ActiveReap>();
 const inFlightWorktrees = new Map<string, Promise<void>>();
 const inFlightAutoLands = new Map<string, Promise<void>>();
-const inFlightStarts = new Map<string, { role: string; promise: Promise<void> }>();
+const inFlightStarts = new Map<string, { promise: Promise<void> }>();
+let queueAdmission = Promise.resolve();
+let admittingQueue = false, rescanQueue = false;
 const permissionChecks = new Map<string, { controller: AbortController; promise: Promise<void> }>();
 const permissionsSeen = new Map<string, { pane: string; key: string; next: number }>();
 const permissionNoticeChecks = new Map<string, { controller: AbortController; promise: Promise<void> }>();
@@ -818,13 +820,22 @@ function startReap(job: ReapInput) {
   inFlightReaps.set(id, entry);
 }
 function startQueued(id: string, role: string) {
-  trackStart(id, role, async () => {
-    const res = await startQueuedJob(id);
-    if (res.started) log(`queue start ${id} role=${role}`);
-    else if (res.failed) warn(`queue ${id}`, `queue start failed ${id}: ${res.reason ?? 'unknown'}`);
-  });
+  if (inFlightStarts.has(id)) return;
+  // Order reservations, not launches: a slow launch or prewalk must not hold up the queue.
+  const wait = queueAdmission;
+  let release!: () => void;
+  queueAdmission = new Promise<void>(resolve => { release = resolve; });
+  trackStart(id, async () => {
+    await wait;
+    try {
+      if (stopped || pauseReady) return;
+      const res = await startQueuedJob(id, release);
+      if (res.started) log(`queue start ${id} role=${role}`);
+      else if (res.failed) warn(`queue ${id}`, `queue start failed ${id}: ${res.reason ?? 'unknown'}`);
+    } finally { release(); }
+  }, false);
 }
-function trackStart(id: string, targetRole: string, launch: () => Promise<void>) {
+function trackStart(id: string, launch: () => Promise<void>, rescan = true) {
   if (inFlightStarts.has(id)) return;
   const promise = Promise.resolve().then(launch).catch((error) => {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !stopped) {
@@ -833,9 +844,9 @@ function trackStart(id: string, targetRole: string, launch: () => Promise<void>)
   }).finally(() => {
     inFlightStarts.delete(id);
     drained();
-    schedule();
+    if (rescan) schedule();
   });
-  inFlightStarts.set(id, { role: targetRole, promise });
+  inFlightStarts.set(id, { promise });
 }
 function scan(retryWatch = false) {
   if (stopped || pauseReady) return;
@@ -858,9 +869,7 @@ function scan(retryWatch = false) {
   const baseHeads = new Map<string, ReturnType<typeof mainHead>>();
   const busyWorktrees = new Set<string>(), knownWorktrees = new Set<string>(), knownWorktreeRoots = new Set<string>();
   const worktreeChecks: { id: string; jobFile: string; job: Job; root: string; sweep: boolean }[] = [];
-  const workingByRole = new Map<string, number>();
   const queuedJobs: { id: string; job: Job; queuedAt: number }[] = [];
-  const countWorking = (role: string) => workingByRole.set(role, (workingByRole.get(role) ?? 0) + 1);
   const markBusy = (job: Job | null) => {
     if (job?.worktree?.root) busyWorktrees.add(job.worktree.root);
     if (job?.cwd) busyWorktrees.add(job.cwd);
@@ -906,9 +915,7 @@ function scan(retryWatch = false) {
   for (const id of listedIds) {
     const dir = join(jobs, id);
     try {
-      const starting = inFlightStarts.get(id);
-      if (starting) {
-        countWorking(starting.role);
+      if (inFlightStarts.has(id)) {
         open = true;
         continue;
       }
@@ -965,8 +972,7 @@ function scan(retryWatch = false) {
           !fs.existsSync(join(dir, jobFiles.stopRequested))) {
         open = true;
         markBusy(job);
-        countWorking(job.role);
-        trackStart(id, job.role, async () => {
+        trackStart(id, async () => {
           try {
             const result = await resumeHeadlessQueue(id);
             if (!result || result.code === 'worker_reopening') await delay(100);
@@ -1030,7 +1036,6 @@ function scan(retryWatch = false) {
       if (job?.headless && status?.pid && (status.state === 'working' ||
           (status.state === 'waiting_orchestrator' && fs.existsSync(join(dir, jobFiles.stopRequested))))) {
         markBusy(job);
-        if (isWorkingForCap(job, status)) countWorking(job.role);
         if (retry?.at === Infinity) continue;
         open = true;
         if (retry && retry.at > Date.now()) nearest = Math.min(nearest, retry.at);
@@ -1107,7 +1112,6 @@ function scan(retryWatch = false) {
             // The marker or tab event can arrive before the PID is gone.
             open = true;
             nearest = Math.min(nearest, Date.now() + cliCheck); // Pi tabs have no HUD runner.
-            if (isWorkingForCap(job, status)) countWorking(job!.role);
             continue;
           }
         } else if (direct && job && !job.bro && !job.jev && !job.headless && !job.reaped_at && paneExit) {
@@ -1198,7 +1202,6 @@ function scan(retryWatch = false) {
           statusAt = null;
         }
       }
-      if (isWorkingForCap(job, status)) countWorking(job!.role);
       // A persisted launch without STATUS is still open until dispatch returns.
       if (!status) {
         if (job && (job.dispatch_exit_code === null || job.dispatch_exit_code === 0)) { open = true; markBusy(job); }
@@ -1466,18 +1469,18 @@ function scan(retryWatch = false) {
       for (const root of roots) if (!worktreeLocks.has(root)) startArchivedSweep(root, archived, exclude);
     } else finishWorktreeSweep();
   }
-  if (queuedJobs.length) {
+  if (admittingQueue) rescanQueue = true;
+  else if (queuedJobs.length) {
     ensureSettingsWatch();
     queuedJobs.sort(queueOrderCompare);
-    const concurrency = loadConcurrencySettings();
-    for (const { id, job } of queuedJobs) {
-      const cap = capForRole(concurrency, job.role);
-      if (cap === 0 || (workingByRole.get(job.role) ?? 0) < cap) {
-        countWorking(job.role);
-        startQueued(id, job.role);
-      }
-    }
-  } else if (settingsWatcher) {
+    admittingQueue = true;
+    for (const { id, job } of queuedJobs) startQueued(id, job.role);
+    void queueAdmission.then(() => {
+      admittingQueue = false;
+      if (rescanQueue) schedule();
+      rescanQueue = false;
+    });
+  } else if (settingsWatcher && !inFlightStarts.size) {
     settingsWatcher.close();
     settingsWatcher = undefined;
   }

@@ -59,10 +59,13 @@ export interface HudSettings extends Omit<HudDisplayConfig, 'density' | 'glyphs'
   icons: IconMode;
   /** Per-role soft caps on concurrently working jobs; 0 or omitted means uncapped. */
   roleCaps: Record<string, number>;
+  pools: Record<string, number>;
+  poolModels: Record<string, string>;
+  machineCap: number;
 }
 
 const DEFAULT_REPAIR_PRESET = 'frontier';
-export const DEFAULT_ROLE_CAPS: Readonly<Record<string, number>> = Object.freeze({ imp: 3 });
+export const DEFAULT_POOLS = { gpt: 5, gemini: 5, claude: 5 } as const;
 
 /** Built-in defaults; callers apply environment or runtime display overrides. */
 export function defaultSettings(): HudSettings {
@@ -102,7 +105,10 @@ export function defaultSettings(): HudSettings {
     notifyDesktop: false,
     openPreviews: true,
     icons: 'nerd',
-    roleCaps: { ...DEFAULT_ROLE_CAPS },
+    roleCaps: {},
+    pools: { ...DEFAULT_POOLS },
+    poolModels: {},
+    machineCap: 6,
   };
 }
 
@@ -117,6 +123,12 @@ const oneOf =
 
 const validPreset = (name: unknown): boolean => typeof name === 'string' && /^[A-Za-z0-9._-]{1,32}$/.test(name);
 const validEvenPool = (value: unknown): boolean => Array.isArray(value) && value.every(validPreset);
+
+const poolName = (value: unknown) => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(value);
+const validMap = (value: unknown, valid: (key: string, value: unknown) => boolean) =>
+  !!value && typeof value === 'object' && !Array.isArray(value) && Object.entries(value).length <= 32 &&
+  Object.entries(value).every(([key, entry]) => valid(key, entry));
+const validCaps = (value: unknown) => validMap(value, (key, cap) => poolName(key) && isIntegerBetween(cap, 0, 100));
 
 const validators: Record<keyof HudSettings, (value: unknown) => boolean> = {
   statusline: isBoolean,
@@ -159,14 +171,10 @@ const validators: Record<keyof HudSettings, (value: unknown) => boolean> = {
   openPreviews: isBoolean,
   decisionCallsPerHour: (value) => isIntegerBetween(value, 0, 2000),
   icons: oneOf('nerd', 'unicode', 'text'),
-  roleCaps: (value) =>
-    !!value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    Object.entries(value as Record<string, unknown>).length <= 32 &&
-    Object.entries(value as Record<string, unknown>).every(
-      ([role, cap]) => /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(role) && isIntegerBetween(cap, 0, 100)
-    ),
+  roleCaps: validCaps,
+  pools: validCaps,
+  poolModels: (value) => validMap(value, (pattern, pool) => pattern.length > 0 && pattern.length <= 256 && poolName(pool)),
+  machineCap: (value) => isIntegerBetween(value, 0, 100),
 };
 
 function mergeValidated(base: HudSettings, raw: unknown): HudSettings {
@@ -181,8 +189,8 @@ function mergeValidated(base: HudSettings, raw: unknown): HudSettings {
     result.impPlacement = values.impRouting ? 'auto' : 'fixed';
   for (const key of Object.keys(validators) as Array<keyof HudSettings>) {
     if (Object.hasOwn(values, key) && validators[key](values[key])) {
-      if (key === 'roleCaps') {
-        result.roleCaps = { ...base.roleCaps, ...(values.roleCaps as Record<string, number>) };
+      if (key === 'roleCaps' || key === 'pools') {
+        result[key] = { ...base[key], ...(values[key] as Record<string, number>) };
       } else if (key === 'advisorSkillDirs') {
         result.advisorSkillDirs = [...(values.advisorSkillDirs as string[])];
       } else {
@@ -246,10 +254,10 @@ export function loadSettings(env = process.env): HudSettings {
 export function settingsPatch(original: HudSettings, draft: HudSettings): Partial<HudSettings> {
   const patch: Partial<HudSettings> = {};
   for (const key of Object.keys(validators) as Array<keyof HudSettings>) {
-    if (key === 'roleCaps') {
+    if (key === 'roleCaps' || key === 'pools') {
       // The page edits individual caps; omitted entries are not deletions.
-      const changed = Object.entries(draft.roleCaps).filter(([role, cap]) => original.roleCaps[role] !== cap);
-      if (changed.length) patch.roleCaps = Object.fromEntries(changed);
+      const changed = Object.entries(draft[key]).filter(([name, cap]) => original[key][name] !== cap);
+      if (changed.length) patch[key] = Object.fromEntries(changed);
     } else if (!isDeepStrictEqual(original[key], draft[key])) {
       Object.assign(patch, { [key]: draft[key] });
     }

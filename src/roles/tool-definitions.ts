@@ -243,7 +243,7 @@ export const ROLE_TOOLS = [
       cwd: text,
       feature: { ...text, pattern: '^[a-z0-9-]+$', description: 'Get/run/add/update: slug.' },
       run: { ...text, pattern: '^q[0-9a-f]{16}$', description: 'Run: cancel ID (incl. unattended).' },
-      max_parallel: { type: 'integer', minimum: 1, description: 'Run: max in-flight; default imp cap.' },
+      max_parallel: { type: 'integer', minimum: 1, description: 'Run: max in-flight; defaults to the imp cap if set.' },
       cancel: { type: 'boolean', description: 'Run: cancel; keeps jobs/lands.' },
       escalation_rule: text,
       handback_to: { ...text, enum: ['lead', 'main'] },

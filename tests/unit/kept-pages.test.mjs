@@ -48,7 +48,7 @@ test("frames: Home, Jobs, Inspector, Settings and Help", (t) => {
       assert.doesNotMatch(text, /Time basis|Source details|Evidence time/);
     }
     if (page === 'settings') {
-      assert.match(text, /Advanced \(6\)/);
+      assert.match(text, /Advanced \(10\)/);
       assert.match(text, /Decision calls this hour.*140\/600/);
       assert.match(text, /\* Models · Decision cap\s+‹ 600\/h ›/);
       assert.doesNotMatch(text, /Model text|Call cap|Summary interval|Test API/);

@@ -17,7 +17,8 @@ import {
   workerFor,
 } from '../helpers/thin-mcp-harness.mjs';
 import { writeFixtureFile } from '../helpers/thin-mcp-files.mjs';
-import { defaultSettings, loadSettings } from '../../dist/settings.js';
+import { defaultSettings, loadSettings, saveSettings, settingsPatch } from '../../dist/settings.js';
+import { collectWorkSummary } from '../../dist/collectors/work-summary-snapshot.js';
 import {
   SETTING_ROWS,
   handleSettingsInput,
@@ -52,7 +53,7 @@ function selectImpPreset(f) {
   }));
 }
 
-test('settings defaults, validation, Settings UI, dirty tracking and group reset for role caps', (t) => {
+test('worker limit defaults, validation, Settings edits and group reset preserve other owner entries', (t) => {
   const saved = { ...process.env };
   const dir = fs.mkdtempSync(join(process.env.HOME || '/tmp', 'hud-cap-settings-'));
   process.env.HUD_SETTINGS_PATH = join(dir, 'hud-settings.json');
@@ -62,8 +63,10 @@ test('settings defaults, validation, Settings UI, dirty tracking and group reset
   });
 
   const defaults = defaultSettings();
-  assert.deepEqual(defaults.roleCaps, { imp: 3 });
-  assert.deepEqual(loadSettings().roleCaps, { imp: 3 });
+  assert.deepEqual(defaults.roleCaps, {});
+  assert.deepEqual(loadSettings().roleCaps, {});
+  assert.deepEqual(defaults.pools, { gpt: 5, gemini: 5, claude: 5 });
+  assert.equal(defaults.machineCap, 6);
   assert.equal(loadSettings().impOverflow, undefined);
 
   // Partial roleCaps keeps other defaults; invalid entries are ignored.
@@ -71,41 +74,130 @@ test('settings defaults, validation, Settings UI, dirty tracking and group reset
   assert.deepEqual(loadSettings().roleCaps, { imp: 5, reviewer: 2 });
   assert.equal(loadSettings().impOverflow, undefined);
 
-  fs.writeFileSync(process.env.HUD_SETTINGS_PATH, JSON.stringify({ roleCaps: { imp: -1 }, impOverflow: 'yes' }));
-  assert.deepEqual(loadSettings().roleCaps, { imp: 3 });
+  fs.writeFileSync(process.env.HUD_SETTINGS_PATH, JSON.stringify({ roleCaps: { imp: -1 }, pools: { gpt: -1 }, machineCap: 1.5, impOverflow: 'yes' }));
+  assert.deepEqual(loadSettings().roleCaps, {});
+  assert.deepEqual(loadSettings().pools, defaults.pools);
+  assert.equal(loadSettings().machineCap, 6);
   assert.equal(loadSettings().impOverflow, undefined);
 
-  const impIdx = SETTING_ROWS.findIndex((r) => r.group === 'Workers' && r.role === 'imp');
-  assert.deepEqual(SETTING_ROWS.filter(r => r.group === 'Workers').map(r => r.label), ['imp cap']);
+  const gptIdx = SETTING_ROWS.findIndex((r) => r.label === 'GPT pool');
+  assert.deepEqual(SETTING_ROWS.filter(r => r.group === 'Workers').map(r => r.label), ['imp cap', 'Machine cap', 'GPT pool', 'Gemini pool', 'Claude pool']);
 
   const original = loadSettings();
-  let state = { draft: { ...original, roleCaps: { ...original.roleCaps } }, original, selected: impIdx, offset: 0, message: '' };
+  let state = { draft: original, original, selected: gptIdx, offset: 0, message: '' };
   assert.equal(settingsDirty(state), false);
 
   const frame1 = renderSettingsPage(state, 80, 48);
   const text1 = frame1.lines.map(stripAnsi).join('\n');
   assert.match(text1, /Workers/);
-  assert.match(text1, /imp cap\s+‹ 3 ›/);
+  assert.match(text1, /imp cap\s+unlimited/);
+  assert.match(text1, /GPT pool\s+‹ 5 ›/);
   assert.doesNotMatch(text1, /general cap|imp→general overflow/);
 
   state = handleSettingsInput(state, { type: 'key', key: 'right' }, frame1).state;
-  assert.equal(state.draft.roleCaps.imp, 4);
+  assert.equal(state.draft.pools.gpt, 6);
   assert.equal(settingsDirty(state), true);
+  saveSettings({ pools: { gemini: 2, other: 7 }, poolModels: { 'fake/gpt-*': 'other' } });
+  const merged = saveSettings(settingsPatch(original, state.draft));
+  assert.deepEqual(merged.pools, { gpt: 6, gemini: 2, claude: 5, other: 7 });
+  assert.deepEqual(merged.poolModels, { 'fake/gpt-*': 'other' });
 
   // Cycling back to original clears dirty state.
   state = handleSettingsInput(state, { type: 'key', key: 'left' }, renderSettingsPage(state, 80, 48)).state;
-  assert.equal(state.draft.roleCaps.imp, 3);
+  assert.equal(state.draft.pools.gpt, 5);
   assert.equal(settingsDirty(state), false);
 
   // Reset Workers group restores defaults.
-  const reset = resetSettingsGroup({ ...state.draft, roleCaps: { imp: 8, reviewer: 1 } }, 'Workers');
-  assert.deepEqual(reset.roleCaps, { imp: 3, reviewer: 1 });
+  const reset = resetSettingsGroup({ ...merged, machineCap: 9, roleCaps: { imp: 8, reviewer: 1 } }, 'Workers');
+  assert.deepEqual(reset.roleCaps, { imp: 0, reviewer: 1 });
+  assert.deepEqual(reset.pools, { ...defaults.pools, other: 7 });
+  assert.equal(reset.machineCap, 6);
+});
+
+test('GPT jobs queue across roles and start oldest-first; Gemini and mapped accounts have independent slots', { timeout: 25000 }, async t => {
+  const f = await fixture(t, { watcherTickMs: 200 });
+  selectImpPreset(f);
+  writeFixtureFile(join(f.env.HUD_HOME, 'roles', 'reviewer.json'), JSON.stringify({
+    role: 'reviewer', run: [{ harness: 'pi', model: 'openai/gpt-fixture' }],
+  }));
+  writeHudSettings(f, { autoPrewalk: false, pools: { gpt: 2, account2: 1 }, poolModels: { 'example/gpt-*': 'account2' } });
+  const create = (task, model, role = 'imp') => f.call('hud_create', { role, task, ...(model && { model }) });
+  const first = await create('GPT one', 'openai/gpt-fixture');
+  assert.equal(first.state, 'working');
+  assert.equal((await create('GPT two', 'gpt-other')).state, 'working');
+  const third = await create('GPT three', 'gpt-fixture');
+  const fourth = await create('GPT four', null, 'reviewer');
+  assert.equal(third.state, 'queued');
+  assert.equal(fourth.state, 'queued');
+  assert.equal((await create('Gemini meanwhile', 'gemini-fixture')).state, 'working');
+  assert.equal((await create('Second account', 'example/gpt-fixture')).state, 'working');
+  assert.match((await create('Second account full', 'example/gpt-other')).reason, /pool account2 is full/);
+  assert.match((await f.call('hud_read', { job: third.job })).reason, /pool gpt is full/);
+  assert.match(workInspectorRows(workerFor(f, third.job), 80, Date.now()).map(r => stripAnsi(r.text)).join('\n'), /pool gpt is full/);
+  assert.equal(collectWorkSummary(f.env.HUD_HOME).global.queued, 3);
+  await publishPiGrace(t, first, null);
+  await until(() => cliState(third.task_dir)?.state === 'working', t.signal);
+  assert.equal(cliState(fourth.task_dir).state, 'queued');
+});
+
+test('machine cap spans model families and unpooled workers; only the Sonic role cap blocks Sonic', { timeout: 25000 }, async t => {
+  const f = await fixture(t, { watcherTickMs: 200 });
+  selectImpPreset(f);
+  sonicTask(f);
+  writeHudSettings(f, { autoPrewalk: false, machineCap: 3, pools: { gpt: 1 }, roleCaps: { sonic: 1 } });
+  const create = (role, model, task = model) => f.call('hud_create', { role, task, model });
+  for (const model of ['gpt-fixture', 'gemini-fixture', 'anthropic/fixture'])
+    assert.equal((await create('imp', model)).state, 'working');
+  const deferred = await create('imp', 'deepseek-fixture');
+  assert.equal(deferred.state, 'queued');
+  assert.match(deferred.reason, /Machine worker cap/);
+  assert.equal((await create('sonic', 'gpt-fixture', 'First Sonic')).state, 'working');
+  const sonic = await create('sonic', 'gpt-fixture', 'Second Sonic');
+  assert.equal(sonic.state, 'queued');
+  assert.match(sonic.reason, /Role sonic is at capacity/);
+});
+
+test('Imp Even skips a full preset; fixed and named presets queue without place fallback', { timeout: 25000 }, async t => {
+  const f = await fixture(t, { watcherTickMs: 200 });
+  const pi = model => ({ harness: 'pi', pi_role: 'implementer', model });
+  fs.mkdirSync(join(f.env.HUD_HOME, 'roles'), { recursive: true });
+  writeFixtureFile(join(f.env.HUD_HOME, 'roles', 'imp.json'), JSON.stringify({
+    role: 'imp', can_continue: true, active_preset: 'gpt', run: [pi('openai/gpt-fixture')], presets: [
+      { name: 'gpt', run: [pi('openai/gpt-fixture'), pi('synthetic/fallback')] },
+      { name: 'gemini', run: [pi('gemini-fixture')] },
+      { name: 'quota-first', run: [pi('gemini-quota'), pi('openai/gpt-fixture'), pi('synthetic/fallback')] },
+    ],
+  }));
+  const create = (task, opts = {}) => f.call('hud_create', { role: 'imp', task, ...opts });
+  writeHudSettings(f, { autoPrewalk: false, pools: { gpt: 1 }, impPlacement: 'fixed' });
+  assert.equal((await create('Fill GPT')).state, 'working');
+  const fixed = await create('Fixed waits');
+  assert.equal(fixed.state, 'queued');
+  assert.match(fixed.reason, /pool gpt is full/);
+  assert.deepEqual(fixed.attempts, []);
+  writeHudSettings(f, { impPlacement: 'even', impEvenPool: ['gpt', 'gemini'] });
+  const even = await create('Even balances');
+  assert.equal(even.state, 'working');
+  assert.equal(even.route.preset, 'gemini');
+  assert.match(even.route.fallback, /pool gpt is full/);
+  const named = await create('Named waits', { preset: 'gpt' });
+  assert.equal(named.state, 'queued');
+  assert.equal(named.route.preset, 'gpt');
+  assert.match(named.reason, /pool gpt is full/);
+
+  // A real pre-input quota refusal may advance to GPT, but not past its full pool.
+  writeFixtureFile(join(f.env.HOME, 'quota-pi-model'), 'gemini-quota');
+  const deferred = await create('Startup fallback waits', { preset: 'quota-first' });
+  assert.equal(deferred.state, 'queued');
+  assert.match(deferred.reason, /pool gpt is full/);
+  assert.equal(deferred.attempts.length, 1);
+  assert.match(deferred.attempts[0].reason, /HTTP 429/);
 });
 
 test('Imp queues at cap even with legacy overflow settings and role definition', { timeout: 25000 }, async (t) => {
   const f = await fixture(t);
   selectImpPreset(f);
-  writeHudSettings(f, { roleCaps: { general: 1 }, impOverflow: true });
+  writeHudSettings(f, { roleCaps: { imp: 3, general: 1 }, impOverflow: true });
   fs.writeFileSync(join(f.env.HUD_HOME, 'roles', 'general.json'), JSON.stringify({ role: 'general', can_continue: true, run: [{ harness: 'pi', pi_role: 'general' }] }));
   for (let i = 1; i <= 3; i++) {
     const job = await f.call('hud_create', { role: 'imp', task: `Synthetic imp ${i}.`, request_key: `imp-${i}` });

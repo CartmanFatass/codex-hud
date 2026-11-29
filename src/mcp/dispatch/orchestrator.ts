@@ -7,7 +7,7 @@ import { isCliDirTrusted, propagateCliTrust } from '../../cli/trust.js';
 import { taskTarget } from '../../collectors/job-supersession.js';
 import { objectiveLink } from '../../collectors/objectives.js';
 import type { JobRow } from '../../collectors/thin-jobs.js';
-import { isWorkingForCap, loadConcurrencySettings, capForRole, QUEUE_START_MARKER } from '../../roles/concurrency.js';
+import { isCountedJob, isWorkingForCap, loadConcurrencySettings, capForRole, poolLimit, workerLimit, QUEUE_START_MARKER } from '../../roles/concurrency.js';
 import { councilGrants } from '../../roles/council-grant.js';
 import { wakeWorkflow } from '../../workflows/wake.js';
 import { isComposedId, SONIC_INPUT_UNKNOWN } from '../../workflows/composed-state.js';
@@ -126,14 +126,31 @@ function created(job: Job, initialRow?: JobRow) {
   return { ...row, ...queued, task_dir, agent: primary(job.job), ...launch, ...thinking, ...watch };
 }
 
-function countWorkingByRole(allJobs = jobs()): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const item of allJobs) {
-    const status = readCachedStatus(item.job).status;
-    if (!isWorkingForCap(item, status)) continue;
-    counts.set(item.role, (counts.get(item.role) ?? 0) + 1);
+const workingJobs = (all = jobs()) => all.filter(job => isWorkingForCap(job, readCachedStatus(job.job).status));
+type LaunchPlan = ReturnType<typeof launchPlan>;
+function slotPlace({ candidate }: LaunchPlan['candidates'][number]): NonNullable<Job['reserved_place']> {
+  const { model, agent, provider } = candidate.place;
+  return { place: { model, agent, provider }, model: candidate.model.value };
+}
+
+async function capacity(plan: LaunchPlan, role: string, even?: ReturnType<typeof evenPlanner>, all = jobs()) {
+  const settings = loadConcurrencySettings(), working = workingJobs(all);
+  const limit = workerLimit(settings, working, role);
+  if (limit || role === 'sonic' || !plan.candidates[0]) return limit;
+  const blocked = (plan: LaunchPlan) => poolLimit(settings, working, slotPlace(plan.candidates[0]));
+  const reason = blocked(plan);
+  if (reason && role === 'imp' && even) {
+    let next = plan, why = reason;
+    while (next.route?.preset) {
+      const alternative = await even(next.route, why);
+      if (!alternative?.candidates.length) break;
+      const full = blocked(alternative);
+      if (!full) { Object.assign(plan, alternative); return undefined; }
+      next = alternative;
+      why = full;
+    }
   }
-  return counts;
+  return reason;
 }
 
 export function batchHasRoom(role: string, all = jobs(), cap = capForRole(loadConcurrencySettings(), role)) {
@@ -149,7 +166,7 @@ export function batchHasRoom(role: string, all = jobs(), cap = capForRole(loadCo
 
 export function workflowSonicHasRoom() {
   const cap = capForRole(loadConcurrencySettings(), 'sonic');
-  return !cap || (countWorkingByRole().get('sonic') ?? 0) < cap;
+  return !cap || workingJobs().filter(job => job.role === 'sonic').length < cap;
 }
 
 function jobOptions(job: Job): Args {
@@ -803,23 +820,12 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
         return { ok: false as const, code: 'flake_ineligible' as const };
       }
     }
-    let shouldQueue = false;
-    if (enforceCap) {
-      const concurrency = loadConcurrencySettings();
-      const cap = capForRole(concurrency, role);
-      const all = jobs();
-      const workingByRole = countWorkingByRole(all);
-      // A fixed batch waits in its manifest, never in the ordinary queue. Check under the
-      // same cross-process lock as normal admission, including other batches of this role.
-      if (member && !batchHasRoom(role, all, cap)) return { ok: false as const, code: 'batch_wait' };
-      if (cap > 0 && (workingByRole.get(role) ?? 0) >= cap) {
-        if (repairPreset) return repairRefusal('role is at capacity');
-        if (advisor || (sonic && workflow?.cheap && isComposedId(workflow.id))) {
-          // Keep cheap Sonic work in the flow so its inputs are remeasured when a slot opens.
-          return { ok: false as const, code: 'role_busy' as const, reason: `Role ${role} is at capacity` };
-        } else shouldQueue = true;
-      }
-    }
+    const all = enforceCap ? jobs() : [];
+    const queueReason = enforceCap ? await capacity(plan, role, even, all) : undefined;
+    // Fixed batches wait in their manifest; cheap composed Sonic remeasures its inputs on retry.
+    if (member && (queueReason || !batchHasRoom(role, all))) return { ok: false as const, code: 'batch_wait' };
+    if (queueReason && (advisor || (sonic && workflow?.cheap && isComposedId(workflow.id))))
+      return { ok: false as const, code: 'role_busy' as const, reason: queueReason };
 
     const first = plan.candidates[0];
     if (!first) {
@@ -829,7 +835,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
         ...(plan.route && { route: plan.route }) };
     }
     if ('code' in first.prepared) return first.prepared;
-    if (shouldQueue) {
+    if (queueReason) {
       const queuedContext = localContext ?? await contextFor(args, false);
       if ('code' in queuedContext) return queuedContext;
       if (stopped()) return { ok: false as const, code: 'queue_stopped' };
@@ -881,7 +887,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       writePrivateFile(join(dir, jobFiles.brief), `${task}\n\n${queuedContext.block}`, { exclusive: true, mkdir: false });
       save(queuedJob);
-      writeCreateStatus(dir, { state: 'queued', role, updated_at: nowIso });
+      writeCreateStatus(dir, { state: 'queued', role, reason: queueReason, updated_at: nowIso });
       const position = queuePositionsForJobs().get(id) ?? 1;
       trackCreatedJob(id);
       const queuedRow = readRow(queuedJob, false, position).row;
@@ -909,6 +915,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
     base = {
       job: id,
       role,
+      reserved_place: slotPlace(first),
       ...(pool && { pool_files: pool.pool_files }),
       ...(initialPrewalk('running') && { prewalk: initialPrewalk('running') }),
       ...(prewalkKind && { prewalk_kind: prewalkKind }),
@@ -960,7 +967,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
   let admissionError: Awaited<ReturnType<typeof admit>>;
   if (slotGate) await slotGate.wait;
   try {
-    // Ticket queues and MCP connections admit against the same on-disk role caps.
+    // Ticket queues and MCP connections admit against the same on-disk worker limits.
     admissionError = enforceCap ? await withAbstractLock('concurrency', hudHome, admit, { timeoutMs: 10_000 }) : await admit();
   } finally {
     slotGate?.release();
@@ -977,7 +984,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
       if (session.taskClient && !parentJob) taskEntry = beginTask(job);
       else if (!job.scout_only && !job.council) void ensureQueueWatcher(pane, hudHome);
     };
-    const { job, result, reason } = await launchAttempts(base, { cwd: landCwd ?? cwd, args, retryInput, chain, plan, worktree }, {
+    const { job, result, reason, queued } = await launchAttempts(base, { cwd: landCwd ?? cwd, args, retryInput, chain, plan, worktree }, {
       even, modelSource: modelOverride !== undefined ? 'hud_create' : onEntry?.model !== undefined ? harnessesSourceFor(onName) : undefined,
       beforeInput: workflow?.beforeInput,
       async prepare(job, browser, first) {
@@ -1018,7 +1025,8 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
       trackCreatedJob(id);
       register(job);
     }
-    const launchRow = finishLaunch(job, dir, result, reason);
+    const launchRow = queued ? readRow(job).row : finishLaunch(job, dir, result, reason);
+    if (queued && taskEntry) taskEntry.view.statusMessage = `${taskLabel(taskEntry, 'queued')} (#${launchRow?.queue_position ?? 1})`;
     if (result.code === 'workflow_input_changed') return { ok: false as const, code: result.code, reason };
     if (batch) {
       registerBatchTask(taskEntry, job, result.exit_code === 0);
@@ -1061,15 +1069,8 @@ function launcherId() {
 }
 
 /** Watcher entry point: claim a queued job atomically and start it on its first available place at start time. */
-export async function startQueuedJob(id: string): Promise<{ started: boolean; failed?: boolean; reason?: string }> {
+export async function startQueuedJob(id: string, admitted: () => void): Promise<{ started: boolean; failed?: boolean; reason?: string }> {
   const dir = directory(id);
-  try {
-    fs.writeFileSync(join(dir, QUEUE_START_MARKER), `${process.pid}\n`, { flag: 'wx', mode: 0o600 });
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'EEXIST' || code === 'ENOENT') return { started: false };
-    throw error;
-  }
   let prewalking: Promise<void> | undefined;
   const result = await keyLock(`job:${id}`, async () => {
     jobCache.invalidateJob(id);
@@ -1123,10 +1124,6 @@ export async function startQueuedJob(id: string): Promise<{ started: boolean; fa
       if (exhausted) plan = await even(existing.route, exhausted.quota_reason) ?? plan;
     }
     const first = plan.candidates[0];
-    if (plan.route) {
-      existing.route = plan.route;
-      existing.headless = plan.route.mode === 'headless' ? true : undefined;
-    }
     if (!first) return plan.error && 'code' in plan.error
       ? failQueued(plan.error.error ?? 'invalid_arguments', 'invalid_arguments')
       : failQueued(plan.effective.reason ?? 'no available place');
@@ -1142,9 +1139,6 @@ export async function startQueuedJob(id: string): Promise<{ started: boolean; fa
     const base: Job = { ...restExisting, role, ...(role === 'sonic' ? { headless: true } : {}), attempts: [], launcher: launcherId() };
     const project = found.project();
     const contextFor = (targetArgs: Args, inline: boolean) => assembleContext(targetArgs, cwd, inline, project, existing.repair_of, existing.pool_files);
-    const inline = first.prepared.place.harness === 'bro';
-    const context = await contextFor(args, inline);
-    if ('code' in context) return failQueued(context.error ?? context.code ?? 'invalid_arguments', context.code === 'invalid_arguments' ? 'invalid_arguments' : undefined);
 
     const scoutSpecs: ScoutSpec[] = queuedScouts?.length
       ? callerScouts(queuedScouts, task)
@@ -1165,30 +1159,44 @@ export async function startQueuedJob(id: string): Promise<{ started: boolean; fa
       jobCache.invalidateFile(join(dir, jobFiles.status));
       save(base);
     };
-    // The watcher's scan is a scheduling hint; another process can admit a create before we launch.
-    const reserved = await withAbstractLock('concurrency', hudHome, () => {
-      if (readCachedStatus(id).status?.state !== 'queued') return false;
-      const cap = capForRole(loadConcurrencySettings(), role);
-      if (cap && (countWorkingByRole().get(role) ?? 0) >= cap) {
-        // A concurrent create took the slot. Leave the queued job claimable on the next scan.
-        fs.unlinkSync(join(dir, QUEUE_START_MARKER));
-        return false;
+    const reservation = await withAbstractLock('concurrency', hudHome, async (): Promise<
+      { context: Awaited<ReturnType<typeof assembleContext>> } | { started: boolean; failed?: boolean; reason?: string }
+    > => {
+      if (readCachedStatus(id).status?.state !== 'queued') return { started: false };
+      const reason = await capacity(plan, role, even);
+      if (reason) {
+        if (status.reason !== reason) writeCreateStatus(dir, { ...status, reason });
+        return { started: false };
+      }
+      const selected = plan.candidates[0];
+      const context = await contextFor(args, selected.candidate.place.harness === 'bro');
+      if ('code' in context) return failQueued(context.error ?? context.code ?? 'invalid_arguments', context.code === 'invalid_arguments' ? 'invalid_arguments' : undefined);
+      try { fs.writeFileSync(join(dir, QUEUE_START_MARKER), `${process.pid}\n`, { flag: 'wx', mode: 0o600 }); }
+      catch (error) {
+        if (['EEXIST', 'ENOENT'].includes((error as NodeJS.ErrnoException).code ?? '')) return { started: false };
+        throw error;
+      }
+      base.reserved_place = slotPlace(selected);
+      if (plan.route) {
+        base.route = plan.route;
+        base.headless = plan.route.mode === 'headless' ? true : undefined;
       }
       if (hasScouts) {
         base.scout_state = 'scouting';
         save(base);
         writeCreateStatus(dir, { state: 'working', role, reason: 'scouting' });
       } else leaveQueue();
-      return true;
+      return { context };
     }, { timeoutMs: 10_000 });
-    if (!reserved) return { started: false };
+    if (!('context' in reservation)) return reservation;
+    admitted();
     const launch = { cwd, args, retryInput, chain, plan, worktree };
     if (hasScouts) {
       // Release the job lock while the driver waits for child reports.
       prewalking = startPrewalk(base, 'watcher', { scouts: scoutSpecs, launch });
       return { started: true };
     }
-    return launchReservedJob(base, launch, undefined, { even, context });
+    return launchReservedJob(base, launch, undefined, { even, context: reservation.context });
   });
   if (!prewalking) return result;
   // Keep this start in the watcher's drain set (including across binary reload).
@@ -1212,7 +1220,7 @@ async function launchReservedJob(base: Job, launch: ReservedLaunch, scoutOutcome
   const onName = typeof args.on === 'string' ? args.on : null;
   const onEntry = onName === null ? undefined : harnessDefaults(hudHome, bundled)[onName];
   const poolEntry = base.prewalk?.find(entry => entry.kind === 'pool');
-  const { job, result, reason } = await launchAttempts(base, launch, {
+  const { job, result, reason, queued: waiting } = await launchAttempts(base, launch, {
     even, callerToken: base.created_at,
     modelSource: typeof args.model === 'string' ? 'hud_create' : onEntry?.model !== undefined ? harnessesSourceFor(onName) : undefined,
     async prepare(job, browser) {
@@ -1240,8 +1248,8 @@ async function launchReservedJob(base: Job, launch: ReservedLaunch, scoutOutcome
       observeRetrySource(job);
     },
   });
-  finishLaunch(job, dir, result, reason, false);
-  return { started: result.exit_code === 0, ...(result.exit_code !== 0 ? { failed: true, reason } : {}) };
+  if (!waiting) finishLaunch(job, dir, result, reason, false);
+  return { started: !waiting && result.exit_code === 0, ...(result.exit_code !== 0 ? { failed: true, reason } : {}) };
 }
 
 function observeRetrySource(job: Job) {
@@ -1257,7 +1265,7 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
   beforeInput?: WorkflowDispatch['beforeInput'];
   onFirst(job: Job): void;
   onUsedPlace?: () => void;
-}) {
+}): Promise<{ job: Job; result: DispatchResult; reason: string; queued?: true }> {
   const { job: id, role } = base, dir = directory(id), task = required(args, 'task');
   const attempts = base.attempts!;
   const candidates = [...plan.candidates];
@@ -1290,15 +1298,16 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
       if (!exhausted.has(job.place_key!)) markExhausted(hudHome, job.place_key!, reason);
     }
     const nextJob: Job = {
-      ...base, ...options, place, place_key: candidate.key,
+      ...base, ...options, place, place_key: candidate.key, reserved_place: undefined,
       ...(route && { route, headless: route.mode === 'headless' || role === 'sonic' ? true : undefined }),
       ...(place.harness === 'bro' || role === 'sonic' ? {} : { resume_s: chain.resume_s ?? DEFAULT_RESUME_S }),
       create_options: {
         cwd, ...Object.fromEntries(replayOptions.filter((key) => launchArgs[key] !== undefined).map((key) => [key, launchArgs[key]])),
       },
       ...(job.worktree ? { worktree: job.worktree, cwd: job.cwd } : {}),
-      ...(place.harness === 'bro' ? { bro: place } : {
-        model: candidate.model.value, thinking: place.thinking ?? candidate.thinking.value,
+      model: candidate.model.value, bro: place.harness === 'bro' ? place : undefined,
+      ...(place.harness === 'bro' ? {} : {
+        thinking: place.thinking ?? candidate.thinking.value,
         model_source: route && route.source !== 'caller' ? candidate.model.source : hooks.modelSource ?? candidate.model.source,
       }),
       ...(place.harness === 'cli' ? { cli: {
@@ -1309,6 +1318,32 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
     };
     if (role === 'imp') nextJob.imp_preset = effective.preset;
     const briefContext = await hooks.prepare(nextJob, place.harness === 'bro', first);
+    // A quota/startup fallback is a new reservation, not permission to use a full pool.
+    const cleanAttempt = () => {
+      for (const file of [jobFiles.session, jobFiles.status, jobFiles.turn]) fs.rmSync(join(dir, file), { force: true });
+      jobCache.invalidateJob(id);
+    };
+    const fallback = (!first || candidate.key !== plan.candidates[0]?.candidate.key) && !base.land_turn && role !== 'sonic' && isCountedJob(base);
+    if (fallback && !('code' in briefContext)) {
+      const blocked = await withAbstractLock('concurrency', hudHome, () => {
+        const settings = loadConcurrencySettings(), working = workingJobs().filter(j => j.job !== id);
+        const full = workerLimit(settings, working, role) || poolLimit(settings, working, nextJob);
+        if (!full) { cleanAttempt(); save(nextJob, !first); }
+        return full;
+      }, { timeoutMs: 10_000 });
+      if (blocked) {
+        const alternative = hooks.even && role === 'imp' && blocked.startsWith('Subscription pool') && route ? await hooks.even(route, blocked) : undefined;
+        if (alternative?.candidates.length) { candidates.splice(index + 1, candidates.length, ...alternative.candidates); continue; }
+        cleanAttempt();
+        nextJob.queued_at ??= new Date().toISOString();
+        writePrivateFile(join(dir, jobFiles.brief), briefContext.brief, { mkdir: false });
+        save(nextJob);
+        if (first) hooks.onFirst(nextJob);
+        fs.rmSync(join(dir, QUEUE_START_MARKER), { force: true });
+        writeCreateStatus(dir, { state: 'queued', role, reason: blocked });
+        return { job: nextJob, result: { exit_code: 0, stdout: '', stderr: '' }, reason: blocked, queued: true };
+      }
+    } else if (!first) cleanAttempt();
     if (hooks.beforeInput && !inputAdmitted && !('code' in briefContext)) {
       // Keep the populated checkout even if placement changes after admission.
       if (worktree && !nextJob.worktree) {
@@ -1334,11 +1369,6 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
         }
         nextJob.thinking_source = picked === undefined ? 'default' : 'decision';
       }
-    }
-    if (!first) {
-      // The previous tab is closed. Don't carry its launch/turn state into a new worker.
-      for (const file of [jobFiles.session, jobFiles.status, jobFiles.turn]) fs.rmSync(join(dir, file), { force: true });
-      jobCache.invalidateJob(id);
     }
     job = nextJob;
     const attempt: LaunchAttempt = { index: candidate.index, place: describePlace(place, candidate.model.value) };

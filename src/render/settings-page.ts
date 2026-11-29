@@ -1,4 +1,4 @@
-import { defaultSettings, settingsPatch, type HudSettings } from '../settings.js';
+import { DEFAULT_POOLS, defaultSettings, settingsPatch, type HudSettings } from '../settings.js';
 import type { WorkbenchInput } from '../utils/workbench-input.js';
 import { truncateAnsi, theme, visualLength, coloredBar } from './colors.js';
 import { t } from './i18n.js';
@@ -35,6 +35,7 @@ export interface SettingRow {
 const seconds = (value: SettingValue) => `${Number(value) / 1000}s`;
 const callCap = (value: SettingValue) => Number(value) === 0 ? t('unlimited') : `${value}/h`;
 const roleCap = (value: SettingValue) => Number(value) === 0 ? t('unlimited') : String(value);
+const CAPS = [1, 2, 3, 4, 5, 6, 8, 10, 0];
 const NOTIFY_WORDS: Record<string, string> = { off: 'off', tmux: 'tmux', desktop: 'tmux + desktop' };
 export const SETTING_ROWS: readonly SettingRow[] = [
   {
@@ -141,13 +142,20 @@ export const SETTING_ROWS: readonly SettingRow[] = [
     role: 'imp',
     group: 'Workers',
     label: 'imp cap',
-    values: [1, 2, 3, 4, 5, 6, 8, 10, 0],
+    values: CAPS,
     help: 'Max concurrently working imp jobs; extra creates queue',
     advanced: true,
     format: roleCap,
     get: (settings) => settings.roleCaps.imp ?? 0,
     set: (value, settings) => ({ roleCaps: { ...settings.roleCaps, imp: Number(value) } }),
   },
+  { key: 'machineCap', group: 'Workers', label: 'Machine cap', values: CAPS, advanced: true, format: roleCap,
+    help: 'Max working jobs on this machine, excluding Sonic' },
+  ...(['gpt', 'gemini', 'claude'] as const).map((pool): SettingRow => ({
+    key: 'pools', group: 'Workers', label: { gpt: 'GPT pool', gemini: 'Gemini pool', claude: 'Claude pool' }[pool],
+    values: CAPS, advanced: true, format: roleCap, help: 'Max working jobs in this subscription pool',
+    get: settings => settings.pools[pool], set: (value, settings) => ({ pools: { ...settings.pools, [pool]: Number(value) } }),
+  })),
   {
     key: 'statusline',
     group: 'Codex',
@@ -228,7 +236,7 @@ const RESET_FIELDS: Record<SettingGroup, readonly (keyof HudSettings)[]> = {
   Display: ['theme', 'barStyle', 'icons', 'language'],
   Panel: ['treeWidth', 'dockHeight', 'dockMode', 'dockSide', 'notify', 'notifyDesktop', 'refreshMs', 'mouse', 'openPreviews'],
   Models: ['decisionCallsPerHour', 'quietJobDecision', 'sonicAutoThinking', 'autoPrewalk', 'poolPick', 'advisorShadow', 'impPlacement', 'impEvenPool', 'repairPreset', 'sonicPlacement', 'sonicEvenPool'],
-  Workers: ['roleCaps'],
+  Workers: ['roleCaps', 'machineCap', 'pools'],
   Codex: ['statusline'],
   'Herdr pane strips': ['claudePaneStrip', 'piPaneStrip', 'agyPaneStrip'],
 };
@@ -238,7 +246,8 @@ export function resetSettingsGroup(draft: HudSettings, group: string): HudSettin
     patch: Partial<HudSettings> = {};
   for (const key of RESET_FIELDS[group as SettingGroup]) {
     // Reset the caps on the page, not custom roles configured outside it.
-    const value = key === 'roleCaps' ? { ...draft.roleCaps, ...defaults.roleCaps } : defaults[key];
+    const value = key === 'roleCaps' ? { ...draft.roleCaps, ...(draft.roleCaps.imp !== undefined && { imp: 0 }) }
+      : key === 'pools' ? { ...draft.pools, ...DEFAULT_POOLS } : defaults[key];
     Object.assign(patch, { [key]: value });
   }
   return { ...draft, ...patch };

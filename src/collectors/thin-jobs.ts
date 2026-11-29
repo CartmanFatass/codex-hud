@@ -1045,7 +1045,7 @@ export function readThinJobs(
       waiting?.fields.question ||
       (state === 'failed' ? row.reason : null) ||
       (report && report.at >= phaseAt ? first(report.text) : lastResult) ||
-      (state === 'working' ? row.reason : null) ||
+      (state === 'working' || state === 'queued' ? row.reason : null) ||
       '';
     addFile('report.md', 'report', report);
     const qd = s.quiet_decision && typeof s.quiet_decision === 'object' && !Array.isArray(s.quiet_decision)
