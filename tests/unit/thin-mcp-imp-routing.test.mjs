@@ -8,7 +8,7 @@ import { markExhausted } from '../../dist/roles/roster.js';
 import { projectJobFacts } from '../../dist/roles/job-archive.js';
 import { defaultSettings, loadSettings } from '../../dist/settings.js';
 import { SETTING_ROWS, handleSettingsInput, renderSettingsPage, resetSettingsGroup } from '../../dist/render/settings-page.js';
-import { cardText, configureFakeDecision, fakeDecisionServer, fallbackRole, fixture, until, waitFixtureJob, workerFor, writeRepairPreset } from '../helpers/thin-mcp-harness.mjs';
+import { cardText, configureFakeDecision, fakeDecisionServer, fallbackRole, fixture, sonicTask, until, waitFixtureJob, workerFor, writeRepairPreset } from '../helpers/thin-mcp-harness.mjs';
 import { writeFixtureFile as write } from '../helpers/thin-mcp-files.mjs';
 import { goodTicket, setupWorkflowProject } from '../helpers/workflow-ticket-project.mjs';
 
@@ -300,6 +300,43 @@ test('queued repair waits for a full pool and falls back on exhaustion or startu
   settings(f, { ...evenPool, pools: { gpt: 2 } });
   await checkFallback(startup, /Keep this startup repair brief/, /Skipped repair preset frontier:.*HTTP 429/);
   assert.match(receipt(startup).attempts[0].reason, /HTTP 429/);
+});
+
+test('queued repair with a caller scout falls back on pre-input quota refusal after scouting', { timeout: 30_000 }, async t => {
+  const f = await setupWorkflowProject(t, { tickets: repairTickets });
+  role(f, undefined);
+  writeRepairPreset(f);
+  sonicTask(f);
+  settings(f, { ...evenPool, pools: { gpt: 1 } });
+  const busy = await create(f, 'Occupy the repair pool.', { model: 'openai/gpt-fixture' });
+  assert.equal(busy.state, 'working');
+  const task = 'Keep this scouted repair brief.';
+  const target = await create(f, task, { ticket: 'sample/02', scouts: [{ kind: 'code', ask: 'Find the synthetic entry point.' }] });
+  assert.equal(target.state, 'queued');
+  assert.equal(target.route.source, 'repair-route');
+
+  settings(f, { ...evenPool, pools: { gpt: 2 } });
+  let scout;
+  await until(() => (scout = f.commands().find(c => c.command === 'pi' && c.dir)), t.signal);
+  const { job: scoutId, parent_job } = read(join(scout.dir, 'job.json'));
+  assert.equal(parent_job, target.job);
+  assert.deepEqual(receipt(target).attempts, []);
+  write(join(f.env.HOME, 'quota-pi-model'), astra);
+  write(join(scout.dir, 'release-sonic'), '');
+
+  await until(() => receipt(target).dispatch_exit_code !== null, t.signal);
+  const ran = receipt(target);
+  assert.equal(ran.dispatch_exit_code, 0, JSON.stringify({ attempts: ran.attempts, stderr: ran.stderr_tail }));
+  assert.equal(ran.model, 'synthetic/small');
+  assert.equal(ran.route.placement, 'even');
+  assert.match(ran.route.fallback, /Skipped repair preset frontier:.*HTTP 429/);
+  assert.equal(ran.attempts.length, 2);
+  assert.deepEqual(ran.from_jobs, [scoutId]);
+  assert.equal(ran.prewalk[0].result, 'attached');
+  const brief = fs.readFileSync(join(target.task_dir, 'brief.md'), 'utf8');
+  assert.ok(brief.startsWith(`${task}\n`));
+  const prompts = f.commands().filter(({ args }) => args[0] === 'agent' && args[1] === 'prompt' && args[2] === `${target.job}-primary`);
+  assert.deepEqual(prompts.map(({ args }) => args[3]), [`Carry out this brief:\n\n${brief}`]);
 });
 
 test('Queued Imp even launch rotates from its pinned preset on quota refusal', async t => {

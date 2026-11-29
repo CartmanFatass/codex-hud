@@ -95,6 +95,26 @@ test('active lists only unsettled jobs under project root; settled and other-roo
   ]);
 });
 
+test('a queued native resume with a reaped prior turn is active and its ticket job is queued', async (t) => {
+  const f = makeTemp(t);
+  putTicketFeature(f.cwd, 'hub', [ticketRecord(1)]);
+  const id = 'j0000000000000001', dir = join(f.hud, 'jobs', id);
+  const created = NOW - 60000, reaped_at = new Date(NOW - 30000).toISOString();
+  f.put(join(dir, 'job.json'), {
+    job: id, cwd: f.cwd, role: 'imp', ticket: 'hub/01', created_at: new Date(created).toISOString(),
+    dispatch_exit_code: 0, reaped_at, queued_at: new Date(NOW).toISOString(),
+    queued_resume: { status: { state: 'closed', settled_at: reaped_at }, message: 'Continue synthetic work.',
+      matchKey: 'synthetic', batch: false, automatic: false },
+  });
+  f.put(join(dir, 'STATUS.json'), { state: 'queued', reason: 'Machine worker cap' });
+  const collector = new ProjectCollector(f.cwd, f.hud, f.env, f.home);
+  const data = await collector.collect(true, EMPTY_BOARD, NOW);
+  assert.deepEqual(data.active, [{ jobId: id, role: 'imp', state: 'queued', at: created, asking: false }]);
+  assert.deepEqual(data.tickets[0].tickets[0].job, { id, role: 'imp', state: 'queued', created, at: created });
+  assert.deepEqual(collector.liveCwds(), [f.cwd]);
+  assert.equal(JSON.parse(fs.readFileSync(join(dir, 'job.json'), 'utf8')).reaped_at, reaped_at);
+});
+
 test('an active job with no workboard description is titled from its brief.md, through the cached bounded read, in full collection only', async (t) => {
   const f = makeTemp(t);
   const add = (n, brief, job = {}, extra = {}) => {

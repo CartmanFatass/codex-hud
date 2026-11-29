@@ -524,6 +524,35 @@ function annotateFallback(plan: LaunchPlan, reason: string, mode?: JobRoute['mod
   return plan;
 }
 
+function reservedPlacement(base: Job, { cwd, args, retryInput }: Pick<ReservedLaunch, 'cwd' | 'args' | 'retryInput'>,
+  found: ReturnType<typeof registry>, admittedChain?: Role, routing?: ReturnType<typeof found.routing>) {
+  if (retryInput) return {};
+  const repairPreset = base.route?.source === 'repair-route' ? base.route.preset : undefined;
+  if (!repairPreset && base.route?.placement !== 'even') return {};
+  // The frozen launch chain lacks the registry's source metadata for resolving other presets.
+  const chain = admittedChain ?? found.roles(true).get(base.role);
+  if (!chain || chain.optionalEnabled === false) return {};
+  const settings = impPlacementSettings(hudHome);
+  const snapshot = routing ?? found.routing(Date.now());
+  const { role } = base;
+  const even = settings && role === 'imp' && (!repairPreset || settings.impPlacement === 'even')
+    ? evenPlanner(found, chain, args, snapshot, 'imp', settings.impEvenPool)
+    : settings && role === 'sonic' ? evenPlanner(found, chain, args, snapshot, 'sonic', settings.sonicEvenPool) : undefined;
+  const repairFallback = repairPreset ? async (reason: string) => {
+    const at = Date.now(), freshRouting = { ...snapshot, exhausted: readExhausted(hudHome, at) };
+    const mode = args.mode as JobRoute['mode'] | undefined;
+    let normal: JobRoute = { ...defaultImpRoute('Imp placement', mode), preset: currentPreset(chain) };
+    if (settings?.impPlacement === 'auto' && chain.routing) {
+      const context = await assembleContext(args, cwd, false, found.project(), base.repair_of, base.pool_files);
+      if (!('code' in context)) normal = await pickImpRoute(hudHome, settings, chain.routing, required(args, 'task'), mode, () => ({
+        ticket: routingTicketText(base.ticket_root ?? sharedRoot(cwd), base.ticket), context_files: context.contextInputs,
+      }));
+    }
+    return annotateFallback(await even?.() ?? launchPlan(found, chain, at, args, freshRouting, undefined, undefined, normal), repairSkipped(repairPreset, reason), mode);
+  } : undefined;
+  return { even, repairFallback };
+}
+
 async function nextEvenLaunch(even: ReturnType<typeof evenPlanner>, job: Job, result: DispatchResult, reason: string) {
   // Only replay startup refusals: a worker that could have taken the brief is never relaunched here.
   if (!job.route || !job.place_key || !result.preInput || result.cleanupFailed || !isQuotaFailure(reason)) return;
@@ -1159,24 +1188,10 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
     const presetName = typeof args.preset === 'string' ? args.preset : undefined;
     if ((!existing.route || existing.route.source === 'caller') && presetName !== undefined && !chain.presets?.some(p => p.name === presetName))
       return failQueued(unknownPreset(chain, presetName), 'invalid_arguments');
-    const repairPreset = !retryInput && existing.route?.source === 'repair-route' ? existing.route.preset : undefined;
-    const settings = (repairPreset || existing.route?.placement === 'even') && !retryInput ? impPlacementSettings(hudHome) : undefined;
-    const even = settings && role === 'imp' && (!repairPreset || settings.impPlacement === 'even') ? evenPlanner(found, chain, args, routing, 'imp', settings.impEvenPool)
-      : settings && role === 'sonic' ? evenPlanner(found, chain, args, routing, 'sonic', settings.sonicEvenPool) : undefined;
+    const reserved = { cwd, args, retryInput, chain };
+    const { even, repairFallback } = reservedPlacement(existing, reserved, found, chain, routing);
     const project = found.project();
     const contextFor = (targetArgs: Args, inline: boolean) => assembleContext(targetArgs, cwd, inline, project, existing.repair_of, existing.pool_files);
-    const repairFallback = repairPreset ? async (reason: string) => {
-      const at = Date.now(), freshRouting = { ...routing, exhausted: readExhausted(hudHome, at) };
-      const mode = args.mode as JobRoute['mode'] | undefined;
-      let normal: JobRoute = { ...defaultImpRoute('Imp placement', mode), preset: currentPreset(chain) };
-      if (settings?.impPlacement === 'auto' && chain.routing) {
-        const context = await contextFor(args, false);
-        if (!('code' in context)) normal = await pickImpRoute(hudHome, settings, chain.routing, task, mode, () => ({
-          ticket: routingTicketText(existing.ticket_root ?? sharedRoot(cwd), args.ticket), context_files: context.contextInputs,
-        }));
-      }
-      return annotateFallback(await even?.() ?? launchPlan(found, chain, at, args, freshRouting, undefined, undefined, normal), repairSkipped(repairPreset, reason), mode);
-    } : undefined;
     let plan = launchPlan(found, chain, now, args, routing, onEntry, retryInput, existing.route);
     const refusal = repairFallback && repairUnavailable(plan, args.isolation === 'worktree' ? sharedRoot(cwd) : cwd);
     if (repairFallback && refusal) {
@@ -1184,7 +1199,7 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
       existing.route = plan.route;
       save(existing); // Freeze the ordinary placement decision if that pool is also full.
     }
-    if (even && !repairPreset && !plan.candidates.length) {
+    if (even && !repairFallback && !plan.candidates.length) {
       const exhausted = plan.effective.places.find(place => place.state === 'exhausted');
       if (exhausted) plan = await even(existing.route, exhausted.quota_reason) ?? plan;
     }
@@ -1251,13 +1266,13 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
     }, { timeoutMs: 10_000 });
     if (!('context' in reservation)) return reservation;
     admitted();
-    const launch = { cwd, args, retryInput, chain, plan, worktree };
+    const launch = { ...reserved, plan, worktree };
     if (hasScouts) {
       // Release the job lock while the driver waits for child reports.
       prewalking = startPrewalk(base, 'watcher', { scouts: scoutSpecs, launch });
       return { started: true };
     }
-    return launchReservedJob(base, launch, undefined, { even, repairFallback, context: reservation.context });
+    return launchReservedJob(base, launch, undefined, { even, context: reservation.context });
   });
   if (!prewalking) return result;
   // Keep this start in the watcher's drain set (including across binary reload).
@@ -1268,21 +1283,20 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
 
 /** Launch the already admitted target at its reserved id and frozen placement. */
 async function launchReservedJob(base: Job, launch: ReservedLaunch, scoutOutcomes?: ScoutOutcome[],
-  queued?: { even?: ReturnType<typeof evenPlanner>; repairFallback?: (reason: string) => Promise<LaunchPlan>; context: Awaited<ReturnType<typeof assembleContext>> }) {
-  const { cwd, args, retryInput, chain, plan } = launch;
+  queued?: { even?: ReturnType<typeof evenPlanner>; context: Awaited<ReturnType<typeof assembleContext>> }) {
+  const { cwd, args, plan } = launch;
   const dir = directory(base.job), task = required(args, 'task');
   const found = registry(cwd), project = found.project();
   const contextFor = (targetArgs: Args, browser: boolean) => assembleContext(targetArgs, cwd, browser, project, base.repair_of, base.pool_files);
-  const launchRoleName = base.role;
-  // A fixed-batch route can say "even", but the manifest already pinned its preset.
-  const settings = !base.batch_flow && !queued && base.route?.placement === 'even' && !retryInput ? impPlacementSettings(hudHome) : undefined;
-  const even = queued?.even ?? (settings && (launchRoleName === 'imp' || launchRoleName === 'sonic')
-    ? evenPlanner(found, chain, args, found.routing(Date.now()), launchRoleName, launchRoleName === 'imp' ? settings.impEvenPool : settings.sonicEvenPool) : undefined);
+  // Rebuild repair policy from the persisted route, including after prewalk recovery.
+  // Keep an ordinary queued job's even planner if admission already used it; a fixed batch pins its own preset.
+  const { even, repairFallback } = !base.batch_flow && (!queued || base.route?.source === 'repair-route')
+    ? reservedPlacement(base, launch, found) : { even: queued?.even, repairFallback: undefined };
   const onName = typeof args.on === 'string' ? args.on : null;
   const onEntry = onName === null ? undefined : harnessDefaults(hudHome, bundled)[onName];
   const poolEntry = base.prewalk?.find(entry => entry.kind === 'pool');
   const { job, result, reason, queued: waiting } = await launchAttempts(base, launch, {
-    even, repairFallback: queued?.repairFallback, callerToken: base.created_at,
+    even, repairFallback, callerToken: base.created_at,
     modelSource: typeof args.model === 'string' ? 'hud_create' : onEntry?.model !== undefined ? harnessesSourceFor(onName) : undefined,
     async prepare(job, browser) {
       let briefContext = queued && browser === (plan.candidates[0].candidate.place.harness === 'bro') ? queued.context : await contextFor(args, browser);

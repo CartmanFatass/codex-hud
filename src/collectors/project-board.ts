@@ -170,6 +170,7 @@ interface JobReceipt {
   started_at?: unknown;
   dispatch_exit_code?: unknown;
   reaped_at?: unknown;
+  queued_resume?: unknown;
   title?: unknown;
   task?: unknown;
   task_length?: unknown;
@@ -187,6 +188,8 @@ interface JobStatus {
   settled_at?: unknown;
   ended_at?: unknown;
 }
+// A queued native continuation keeps the previous turn's reap evidence until it starts.
+const reapedJob = (job: JobReceipt, status: JobStatus) => !!job.reaped_at && !(status.state === 'queued' && job.queued_resume);
 const firstFile = (...paths: string[]) => paths.find((p) => { try { return fs.lstatSync(p).isFile(); } catch { return false; } });
 const lstat = (path: string) => { try { return fs.lstatSync(path, { throwIfNoEntry: false }); } catch { return undefined; } };
 const stampOf = (st: fs.Stats) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
@@ -369,10 +372,10 @@ export class ProjectCollector {
     for (const { id } of this.recentJobs(cache)) {
       const jobRes = cache.readJob<JobReceipt>(id);
       const job = jobRes.status === 'ok' ? jobRes.value : null;
-      if (!job || typeof job.cwd !== 'string' || job.reaped_at) continue;
+      if (!job || typeof job.cwd !== 'string' || (job.reaped_at && !job.queued_resume)) continue;
       const statusRes = cache.readStatus<JobStatus>(id);
       const status = statusRes.status === 'ok' ? statusRes.value : {};
-      if (!SETTLED_JOB_STATES.has(ticketJobState(job, status))) {
+      if (!reapedJob(job, status) && !SETTLED_JOB_STATES.has(ticketJobState(job, status))) {
         const cwd = canonicalPath(job.cwd);
         const wt = job.worktree;
         const root = wt?.root === cwd && typeof wt.main_root === 'string'
@@ -684,8 +687,8 @@ export class ProjectCollector {
       const statusRes = jobCache.readStatus<JobStatus>(id);
       const s = statusRes.status === 'ok' ? statusRes.value : {};
       const state = ticketJobState(job, s);
-      const worker = workersByJob.get(id);
-      if (!SETTLED_JOB_STATES.has(state) && !job.reaped_at) {
+      const worker = workersByJob.get(id), reaped = reapedJob(job, s);
+      if (!SETTLED_JOB_STATES.has(state) && !reaped) {
         const at = Date.parse(String(s.started_at ?? job.created_at ?? ''));
         // The workboard's description, the job's own title or task; a job of another pane has neither, so its brief says.
         const title = [
@@ -717,7 +720,7 @@ export class ProjectCollector {
         const material = job.ticket || job.slice ? '' : job.task ?? job.brief_path ?? this.read(brief, 4096)?.text.slice(0, typeof job.task_length === 'number' ? job.task_length : 4096) ?? worker?.task ?? '';
         const completedAt = state === 'done' || state === 'complete' || state === 'closed' ? jobSettledAt(s) : undefined;
         rollup.link(job, String(material), { id, role: typeof job.role === 'string' ? job.role : '',
-          state: job.reaped_at && !SETTLED_JOB_STATES.has(state) ? 'closed' : state,
+          state: reaped && !SETTLED_JOB_STATES.has(state) ? 'closed' : state,
           created, ...(Number.isFinite(at) ? { at } : {}), ...(completedAt !== undefined ? { completedAt } : {}) });
       }
     }
