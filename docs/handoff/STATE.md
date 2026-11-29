@@ -65,10 +65,10 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
 
 ## Waiting for the owner
 
-Only items that block on an owner decision go here (the bar and panel show each one as waiting); parked work and
-todos go under Later.
-
 ## Later (todo, not waiting)
+
+Parked work and todos go here. Items that block on an owner decision are owner requests, which the bar and panel
+show as waiting.
 
 - Automatic main-session handoff trigger (token threshold, draft detection, wake freeze, mutation fence,
   `autoCompactWindow` setup): deferred by D-2026-11-28-01 until the manual `/handoff` has been used and toktrack
