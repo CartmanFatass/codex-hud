@@ -224,6 +224,42 @@ test('Missing, exhausted or untrusted repair presets fall back to Imp placement 
   await dispatch('trust', /Skipped repair preset frontier:.*trusted/);
 });
 
+test('queued repair waits for a full pool and falls back on exhaustion or startup quota', { timeout: 30_000 }, async t => {
+  const f = await setupWorkflowProject(t, { tickets: repairTickets });
+  role(f, undefined);
+  writeRepairPreset(f);
+  settings(f, { ...evenPool, pools: { gpt: 1 } });
+  const busy = await create(f, 'Occupy the repair pool.', { model: 'openai/gpt-fixture' });
+  assert.equal(busy.state, 'working');
+  const enqueue = task => create(f, task, { ticket: 'sample/02' });
+  const exhausted = await enqueue('Keep this exhausted repair brief.');
+  assert.equal(exhausted.state, 'queued');
+  assert.match(exhausted.reason, /pool gpt is full/);
+  assert.equal(exhausted.route.source, 'repair-route');
+  assert.deepEqual(receipt(exhausted).attempts, []);
+  markExhausted(f.home, `pi:${astra}`, 'HTTP 429 synthetic quota');
+  settings(f, { ...evenPool, pools: { gpt: 1 }, machineCap: 5 });
+  const checkFallback = async (job, task, why) => {
+    await until(() => receipt(job).dispatch_exit_code !== null, 8000,
+      'queued repair did not launch').catch(error => assert.fail(`${error}; ${JSON.stringify(receipt(job))}`));
+    const ran = receipt(job);
+    assert.equal(ran.dispatch_exit_code, 0, JSON.stringify(ran.attempts));
+    assert.equal(ran.model, 'synthetic/small');
+    assert.equal(ran.route.placement, 'even');
+    assert.match(ran.route.fallback, why);
+    assert.match(fs.readFileSync(join(job.task_dir, 'brief.md'), 'utf8'), task);
+  };
+  await checkFallback(exhausted, /Keep this exhausted repair brief/, /Skipped repair preset frontier:.*exhausted/);
+  fs.rmSync(join(f.home, 'exhausted.json'));
+  const startup = await enqueue('Keep this startup repair brief.');
+  assert.equal(startup.state, 'queued');
+  assert.deepEqual(receipt(startup).attempts, []);
+  write(join(f.env.HOME, 'quota-pi-model'), astra);
+  settings(f, { ...evenPool, pools: { gpt: 2 } });
+  await checkFallback(startup, /Keep this startup repair brief/, /Skipped repair preset frontier:.*HTTP 429/);
+  assert.match(receipt(startup).attempts[0].reason, /HTTP 429/);
+});
+
 test('Queued Imp even launch rotates from its pinned preset on quota refusal', async t => {
   const f = await fixture(t);
   role(f, undefined);

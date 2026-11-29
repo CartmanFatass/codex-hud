@@ -682,7 +682,7 @@ export async function resumeQueueAfterAnswer(home: string, jobId: string, reques
       writeTicketQueue(home, cur);
     }
   });
-  try { return (await startTicketQueue(home, q.root, pane ?? (q.pane || null), false, { feature: q.feature, max_parallel: q.max_parallel }))?.flow; }
+  try { return (await startTicketQueue(home, q.root, pane ?? (q.pane || null), false, { feature: q.feature, max_parallel: q.max_parallel || undefined }))?.flow; }
   catch { return undefined; }
 }
 export function ticketQueueTask(home: string, q: TicketQueue, cancel = false) {

@@ -60,9 +60,9 @@ export async function actCommand(args: readonly string[], io: HudIO): Promise<nu
         const status = cache.readStatus(id);
         if (status.status !== 'ok' && status.status !== 'missing') throw new Error('unreadable job status');
         const outcome = removeQueuedJob(join(home, 'jobs', id), status.status === 'ok' ? status.value.state : null);
-        if (outcome === 'cancelled') {
+        if (outcome === 'cancelled' || outcome === 'resume_cancelled') {
           cancelled++;
-          await say(`Cancelled ${id} (never started; no worker)`);
+          await say(outcome === 'resume_cancelled' ? `Cancelled queued resume for ${id}` : `Cancelled ${id} (never started; no worker)`);
         } else {
           skipped++;
           await say(`Skipped ${id}: ${outcome}`);

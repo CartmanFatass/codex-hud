@@ -278,7 +278,7 @@
       "number": 7,
       "title": "Repair admission: council seats and resumes reserve slots; queued repair keeps its fallback; default queue restart",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "Start 6 imp jobs on sol with a small brief and watch the 6th queue (pool 5), then check the statusline queued count",
@@ -294,27 +294,34 @@
         {
           "id": 1,
           "text": "Test: with machineCap/pool full, a council's model seats queue (container not counted); a closed job's native resume queues with its identity kept and starts when a slot frees",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Test: a queued repair whose repair preset becomes exhausted before input runs on normal imp placement with route.fallback; a full pool alone keeps it queued",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Test: answering a handed-back question on a queue run started without max_parallel resumes the run",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "docs/reference.md states the lead and land-repair exemptions; the land gate passes",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T01:35:03.829Z",
+        "job": "jf6104a766cce07e8",
+        "flow": "ff6104a766cce07e8",
+        "replay_base": "a156fc2b43d52d923b2db02458f9ae2c7666745c",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T01:04:00.838Z",
-      "updated_at": "2026-11-29T01:04:00.838Z"
+      "updated_at": "2026-11-29T01:35:03.829Z"
     },
     {
       "number": 8,

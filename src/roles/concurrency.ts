@@ -3,13 +3,16 @@ import * as fs from 'node:fs';
 import { join, matchesGlob } from 'node:path';
 import { jobFiles } from '../mcp/paths.js';
 import type { Job, JobStatus } from '../mcp/job-contracts.js';
+import { clearHeadlessSends } from '../mcp/headless-sends.js';
+import { readJsonFile, writeJsonPrivate } from '../utils/atomic-fs.js';
 import { defaultSettings, loadSettings, type HudSettings } from '../settings.js';
 
 export const QUEUE_START_MARKER = '.queue-start';
 
 /** Compete for the watcher's exclusive start marker. Never stop a worker if promotion won. */
 export function removeQueuedJob(dir: string, state: unknown) {
-  if (state !== 'queued' || fs.existsSync(join(dir, jobFiles.session))) return 'not_queued';
+  if (state !== 'queued') return 'not_queued';
+  const receipt = join(dir, jobFiles.job);
   try {
     fs.writeFileSync(join(dir, QUEUE_START_MARKER), 'closed\n', { flag: 'wx', mode: 0o600 });
   } catch (error) {
@@ -17,6 +20,27 @@ export function removeQueuedJob(dir: string, state: unknown) {
     if (code === 'EEXIST') return 'claimed';
     if (code === 'ENOENT') return 'missing';
     throw error;
+  }
+  let job: Job;
+  try {
+    job = readJsonFile(receipt) as Job;
+    if ((readJsonFile(join(dir, jobFiles.status)) as JobStatus).state !== 'queued' ||
+        (!job.queued_resume && fs.existsSync(join(dir, jobFiles.session)))) {
+      fs.unlinkSync(join(dir, QUEUE_START_MARKER));
+      return 'not_queued';
+    }
+  } catch (error) {
+    fs.rmSync(join(dir, QUEUE_START_MARKER), { force: true });
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
+    throw error;
+  }
+  if (job.queued_resume) {
+    const { queued_resume, ...prior } = job;
+    if (queued_resume.automatic) clearHeadlessSends(dir);
+    writeJsonPrivate(receipt, prior, { mkdir: false }); // Keep the claim until the old status is back.
+    writeJsonPrivate(join(dir, jobFiles.status), queued_resume.status, { mkdir: false });
+    fs.rmSync(join(dir, QUEUE_START_MARKER), { force: true });
+    return 'resume_cancelled';
   }
   fs.rmSync(dir, { recursive: true, force: true });
   return 'cancelled';
@@ -59,10 +83,10 @@ export function capForRole(settings: Pick<HudSettings, 'roleCaps'>, role: string
   return typeof cap === 'number' && Number.isInteger(cap) && cap > 0 ? cap : 0;
 }
 
-/** Helpers, workflow leads and already-reaped jobs do not consume a role slot. */
+/** Model seats count, unlike the council container, Sonic helpers, and recovery/coordinating turns. */
 export function isCountedJob(job: Partial<Job> | null | undefined): boolean {
   if (!job || typeof job !== 'object') return false;
-  if (job.parent_job || job.scout_only === true || job.role === 'lead' || job.reaped_at) return false;
+  if ((job.parent_job && !job.council) || job.scout_only || job.role === 'council' || job.role === 'lead' || job.land_turn || job.reaped_at) return false;
   return typeof job.role === 'string' && job.role.length > 0;
 }
 

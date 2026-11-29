@@ -999,13 +999,13 @@ const cancelledLine = 'Cancelled queued work: never started (no worker).';
 
 function cancelQueued(id: string, state: unknown) {
   const outcome = removeQueuedJob(directory(id), state);
-  if (outcome === 'cancelled' || outcome === 'missing') {
+  if (outcome === 'cancelled' || outcome === 'missing' || outcome === 'resume_cancelled') {
     jobCache.evictJob(id);
     session.cursor.delete(id);
     const active = activeTasks.get(id);
     if (active) {
       batchTasks.delete(id);
-      const msg = `${taskLabel(active, 'stopped')} — ${cancelledLine}`;
+      const msg = `${taskLabel(active, 'stopped')} — ${outcome === 'resume_cancelled' ? 'Queued resume cancelled.' : cancelledLine}`;
       updateTask(active, 'cancelled', msg, msg);
     }
   }
@@ -1035,7 +1035,7 @@ async function cancelBatch(args: Args, scan: JobScan) {
         if (selected && !selected(receipt)) return { job, result: 'skipped', reason: 'no longer matches selector' };
         const state = readCachedStatus(job).status?.state ?? null;
         const outcome = cancelQueued(job, state);
-        if (outcome === 'cancelled') return { job, result: 'cancelled' };
+        if (outcome === 'cancelled' || outcome === 'resume_cancelled') return { job, result: 'cancelled' };
         if (outcome === 'missing') return { job, result: 'error', code: 'job_not_found' };
         return { job, result: 'skipped', state, reason: outcome === 'claimed' ? 'queue already claimed' : 'not an unstarted queued job' };
       });
@@ -1052,7 +1052,7 @@ async function cancelBatch(args: Args, scan: JobScan) {
 
 export async function closeJob(job: Job, stop = false) {
   const dir = directory(job.job);
-  if (!job.headless && findJob(job.job)?.reaped_at) return { exit_code: 0, last_line: 'already reaped' };
+  if (!job.headless && !job.queued_resume && findJob(job.job)?.reaped_at) return { exit_code: 0, last_line: 'already reaped' };
   if (job.scout_state === 'scouting' && await requestPrewalkStop(job.job)) {
     recordStopOrigin(dir, 'mcp', readCachedStatus(job.job).status?.state, undefined, jobCache);
     return { exit_code: 0, last_line: 'stopping scouted dispatch' };
@@ -1112,6 +1112,8 @@ export async function closeJob(job: Job, stop = false) {
   }
   const outcome = cancelQueued(job.job, row.state);
   if (outcome === 'cancelled' || outcome === 'missing') return { exit_code: 0, last_line: cancelledLine, removed: true };
+  if (outcome === 'resume_cancelled') return { exit_code: 0, last_line: 'Cancelled queued resume; prior turn retained.' };
+  if (outcome === 'claimed' && job.queued_resume) return { exit_code: 1, last_line: 'queue already claimed' };
   if (outcome === 'claimed') {
     // Watcher just claimed it to start; wait briefly for launch state before reaping.
     for (let i = 0; i < 40; i++) {

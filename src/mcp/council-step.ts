@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { QUEUE_START_MARKER } from '../roles/concurrency.js';
 import { councilGrants } from '../roles/council-grant.js';
 import { readJsonFile } from '../utils/atomic-fs.js';
 import { waitUntilFs } from '../utils/fs-wait.js';
@@ -45,13 +46,20 @@ async function execute(id: string, brief: string, { plan, grant, composed }: Cou
         // pre-input launch; never re-send a costly brief on an ambiguous outcome.
         const child = jobs().find(j => j.council?.id === id && j.request_key === key);
         if (child?.used_place && part === 'member') spend();
-        if (part === 'member' && (!child || child.dispatch_exit_code === null)) await markUnknown();
+        if (part === 'member' && (!child || (child.dispatch_exit_code === null &&
+            (readCachedStatus(child.job).status?.state !== 'queued' || existsSync(join(directory(child.job), QUEUE_START_MARKER)))))) await markUnknown();
         if (!child || (child.dispatch_exit_code === null && !readCachedStatus(child.job).status))
           return { job: child?.job, failure: 'council launch interrupted without a settled dispatch receipt' };
         return { job: child.job };
       }
       return dispatchCouncilSeat(parent, seat, part, args, key, spend);
-    }, stop.signal, async () => { if (!composed && !readCouncilRun(hudHome, id).input_unknown) await councilGrants.releaseUnused(hudHome, id); });
+    }, stop.signal, async () => {
+      const children = jobs().filter(child => child.council?.id === id && child.council.part === 'member');
+      if (children.some(child => child.used_place)) spend();
+      if (!parent.grant && !composed && !readCouncilRun(hudHome, id).input_unknown &&
+          !children.some(child => child.dispatch_exit_code === null && existsSync(join(directory(child.job), QUEUE_START_MARKER))))
+        await councilGrants.releaseUnused(hudHome, id);
+    }, spend);
   } finally { finished.abort(); await stopping; }
 }
 

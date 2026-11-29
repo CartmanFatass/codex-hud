@@ -114,9 +114,10 @@ export async function stopJob(jobDir: string, env: NodeJS.ProcessEnv): Promise<{
   const status = readJson(join(jobDir, 'STATUS.json'));
   try {
     const job = readJson(join(jobDir, jobFiles.job));
-    if (!job?.headless && job?.reaped_at) return { ok: true };
+    if (!job?.headless && job?.reaped_at && !job.queued_resume) return { ok: true };
     const outcome = removeQueuedJob(jobDir, status?.state);
-    if (outcome === 'cancelled' || outcome === 'missing') return { ok: true };
+    if (outcome === 'cancelled' || outcome === 'missing' || outcome === 'resume_cancelled') return { ok: true };
+    if (outcome === 'claimed' && job?.queued_resume) return { ok: false, reason: 'queue already claimed' };
     recordStopOrigin(jobDir, 'panel', status?.state);
     if (readJson(join(jobDir, jobFiles.job))?.headless) return await stopSonic(jobDir) ? { ok: true } : { ok: false, reason: 'headless worker cleanup pending' };
     const initialSession = readSessionLaunch(jobDir);

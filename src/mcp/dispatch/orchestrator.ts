@@ -8,7 +8,7 @@ import { isCliDirTrusted, propagateCliTrust } from '../../cli/trust.js';
 import { taskTarget } from '../../collectors/job-supersession.js';
 import { objectiveLink } from '../../collectors/objectives.js';
 import type { JobRow } from '../../collectors/thin-jobs.js';
-import { isCountedJob, isWorkingForCap, loadConcurrencySettings, capForRole, poolLimit, subscriptionPool, workerLimit, QUEUE_START_MARKER, type ConcurrencySettings } from '../../roles/concurrency.js';
+import { isCountedJob, isWorkingForCap, loadConcurrencySettings, capForRole, poolLimit, subscriptionPool, workerLimit, removeQueuedJob, QUEUE_START_MARKER, type ConcurrencySettings } from '../../roles/concurrency.js';
 import { councilGrants } from '../../roles/council-grant.js';
 import { wakeWorkflow } from '../../workflows/wake.js';
 import { isComposedId, SONIC_INPUT_UNKNOWN } from '../../workflows/composed-state.js';
@@ -381,7 +381,7 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
     const escalated = await create(target, { preset });
     const fallback = 'repair_refusal' in escalated ? escalated.repair_refusal
       : 'code' in escalated && escalated.code === 'role_unavailable' && 'reason' in escalated ? escalated.reason : undefined;
-    return fallback ? create(target, { fallback: `Skipped repair preset ${preset}: ${fallback}` }) : escalated;
+    return typeof fallback === 'string' && fallback ? create(target, { fallback: repairSkipped(preset, fallback) }) : escalated;
   });
 }
 
@@ -503,6 +503,25 @@ function unknownPreset(role: Role, preset: string) {
 function validExperimentTag(tag: unknown): tag is string | undefined {
   return tag === undefined || (typeof tag === 'string' && tag.length <= 2 * EXPERIMENT_TAG_MAX_LENGTH &&
     [...tag].length <= EXPERIMENT_TAG_MAX_LENGTH); // JSON Schema counts Unicode code points.
+}
+
+const repairSkipped = (preset: string, reason: string) => `Skipped repair preset ${preset}: ${reason}`;
+function repairLaunchRefused(job: Job, result: DispatchResult, reason: string) {
+  return canTryNext(job, result) && (result.code === 'untrusted_cwd' || result.status?.exit_reason === 'untrusted_cwd' ||
+    isQuotaFailure(reason) || (!job.attempts?.length && reason.includes('exhausted places:')));
+}
+function repairUnavailable(plan: LaunchPlan, cwd: string) {
+  if (!plan.candidates.length) return plan.effective.reason ?? 'no compatible place';
+  plan.candidates = plan.candidates.filter(({ candidate: { place } }) => place.harness !== 'cli' || isCliDirTrusted(place.agent!, cwd));
+  if (!plan.candidates.length) return 'no CLI place has trusted the working directory';
+}
+function annotateFallback(plan: LaunchPlan, reason: string, mode?: JobRoute['mode']) {
+  const annotate = (base = defaultImpRoute('Imp placement', mode)): JobRoute =>
+    ({ ...base, fallback: [reason, base.fallback].filter(Boolean).join('; ') });
+  plan.route = annotate(plan.route);
+  if (plan.fallback) plan.fallback = annotate(plan.fallback);
+  for (const candidate of plan.candidates) candidate.route = annotate(candidate.route);
+  return plan;
 }
 
 async function nextEvenLaunch(even: ReturnType<typeof evenPlanner>, job: Job, result: DispatchResult, reason: string) {
@@ -753,22 +772,12 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
   }
   const plan = await even?.() ?? launchPlan(found, chain, now, args, routing, onEntry, retryInput, route, !!landCwd, !!advisor);
   if (repairPreset) {
-    if (!plan.candidates.length) return repairRefusal(plan.effective.reason ?? 'no compatible place');
-    // Match launchPlace's CLI trust check before reserving a slot or creating a worktree.
-    const trustRoot = isolation === 'worktree' ? projectRoot : cwd;
-    plan.candidates = plan.candidates.filter(({ candidate: { place } }) =>
-      place.harness !== 'cli' || isCliDirTrusted(place.agent!, trustRoot));
-    if (!plan.candidates.length) return repairRefusal('no CLI place has trusted the working directory');
+    const refusal = repairUnavailable(plan, isolation === 'worktree' ? projectRoot : cwd);
+    if (refusal) return repairRefusal(refusal);
   }
   if (repairRoute?.fallback) {
-    const annotate = (selected?: JobRoute): JobRoute => {
-      const base = selected ?? defaultImpRoute('Imp placement', mode);
-      return { ...base, fallback: [repairRoute.fallback, base.fallback].filter(Boolean).join('; ') };
-    };
-    plan.route = annotate(plan.route);
-    if (plan.fallback) plan.fallback = annotate(plan.fallback);
-    for (const candidate of plan.candidates) candidate.route = annotate(candidate.route);
-    if (route) route = annotate(route);
+    annotateFallback(plan, repairRoute.fallback, mode);
+    if (route) route = { ...route, fallback: [repairRoute.fallback, route.fallback].filter(Boolean).join('; ') };
   }
   if (advisor) plan.candidates = plan.candidates.filter(({ candidate: { place } }) =>
     place.harness === 'pi' || (place.harness === 'cli' && place.agent === 'claude'));
@@ -804,7 +813,8 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
     ? [...(pool ? [pool.entry] : []), ...scoutSpecs.map(({ kind, source, ask }) => ({ kind, source, ...(ask ? { ask } : {}), result: state, ms: 0 }))]
     : undefined;
 
-  const enforceCap = !parentJob && !scoutContextCwd && !landCwd && role !== 'lead';
+  const enforceCap = isCountedJob({ role, parent_job: parentJob, council, scout_only: scoutContextCwd ? true : undefined,
+    land_turn: landCwd ? request_key : undefined });
   let inline = false;
   let context: Exclude<Awaited<ReturnType<typeof assembleContext>>, { ok: false }> | undefined;
   let base!: Job;
@@ -859,6 +869,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
         ...(ticketQueue && { workflow: ticketQueue, ticket_queue: ticketQueue }),
         ...(autoLand && !ticketQueue && { auto_land: true }),
         ...(workflow && { workflow: workflow.id, workflow_cheap: workflow.cheap }),
+        ...(council && seat && { workflow: council.id, council, parent_job: parentJob, preset: seat.preset, queued_seat: seat.place }),
         ...(queuedRoute && { route: queuedRoute }),
         ...((sonic || first.route?.mode === 'headless' || args.mode === 'headless') && { headless: true }),
         task_length: task.length,
@@ -890,12 +901,12 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
       save(queuedJob);
       writeCreateStatus(dir, { state: 'queued', role, reason: queueReason, updated_at: nowIso });
       const position = queuePositionsForJobs().get(id) ?? 1;
-      trackCreatedJob(id);
+      if (!parentJob) trackCreatedJob(id);
       const queuedRow = readRow(queuedJob, false, position).row;
-      session.cursor.set(id, queuedRow);
+      if (!parentJob) session.cursor.set(id, queuedRow);
       ensureWatcher();
       let taskEntry: HudTask | undefined;
-      if (session.taskClient) {
+      if (session.taskClient && !parentJob) {
         taskEntry = beginTask(queuedJob);
         taskEntry.view.statusMessage = `${taskLabel(taskEntry, 'queued')} (#${position})`;
       } else void ensureQueueWatcher(pane, hudHome);
@@ -1014,8 +1025,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
       },
       onUsedPlace: memberStarted, // Pre-input failures also have job IDs; only a used place spends the grant.
     });
-    if (repairPreset && canTryNext(job, result) && (result.code === 'untrusted_cwd' || result.status?.exit_reason === 'untrusted_cwd' ||
-        isQuotaFailure(reason) || (!job.attempts?.length && reason.includes('exhausted places:')))) {
+    if (repairPreset && repairLaunchRefused(job, result, reason)) {
       // Preserve the refused attempt, but leave the public key for the job that takes the brief.
       job.request_key = derivedKey('repair-refused', request_key, id);
       job.observed_at = new Date().toISOString();
@@ -1075,6 +1085,27 @@ export interface QueueAdmissionPass {
   restart?: true;
 }
 
+function queueCapacity(pass: QueueAdmissionPass | undefined, settings: ConcurrencySettings, working: Job[]) {
+  if (!pass) return true;
+  const occupied = new Map(working.map(job => [job.job, subscriptionPool(settings, job.reserved_place ?? job)]));
+  // Newly freed slots may fit an earlier job we skipped. Restart FIFO before using them.
+  if ((pass.settings && !isDeepStrictEqual(pass.settings, settings)) ||
+      [...pass.occupied].some(([id, pool]) => !occupied.has(id) || occupied.get(id) !== pool)) {
+    pass.restart = true;
+    return false;
+  }
+  Object.assign(pass, { settings, occupied });
+  return true;
+}
+
+function claimQueued(dir: string) {
+  try { fs.writeFileSync(join(dir, QUEUE_START_MARKER), `${process.pid}\n`, { flag: 'wx', mode: 0o600 }); return true; }
+  catch (error) {
+    if (['EEXIST', 'ENOENT'].includes((error as NodeJS.ErrnoException).code ?? '')) return false;
+    throw error;
+  }
+}
+
 /** Watcher entry point: claim a queued job atomically and start it on its first available place at start time. */
 export async function startQueuedJob(id: string, admitted: () => void, pass: QueueAdmissionPass): Promise<{ started: boolean; failed?: boolean; reason?: string }> {
   const dir = directory(id);
@@ -1084,6 +1115,7 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
     const existing = findJobMutable(id);
     const status = readCachedStatus(id).status;
     if (!existing || status?.state !== 'queued') return { started: false };
+    if (existing.queued_resume) return startQueuedResume(id, admitted, pass);
     const { role } = existing;
     const cwd = existing.worktree?.main_root ?? (typeof existing.create_options?.cwd === 'string' ? existing.create_options.cwd : existing.cwd);
     const failQueued = (reason: string, code?: Job['dispatch_code']) => {
@@ -1099,11 +1131,16 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
     try { task = originalTask(existing); }
     catch (error) { return failQueued(`could not read queued brief: ${error instanceof Error ? error.message : String(error)}`); }
     const args: Args = { ...jobOptions(existing), cwd, role, task };
+    if (existing.queued_seat) delete args.preset; // The displayed preset belongs to council, not the seat role.
     const retryInput: Args | undefined = existing.retry_of ? { retry_of: existing.retry_of, ...(existing.create_options ?? {}) } : undefined;
     const found = registry(cwd);
-    const chain = found.roles(true).get(role);
-    if (chain?.optionalEnabled === false) return failQueued(`Optional role ${role} is off`);
-    if (!chain) return failQueued(`Role ${role} is not configured or is hidden in this project`);
+    const roles = found.roles(true), definition = roles.get(role), council = roles.get('council');
+    if (definition?.optionalEnabled === false) return failQueued(`Optional role ${role} is off`);
+    if (!definition) return failQueued(`Role ${role} is not configured or is hidden in this project`);
+    const councilStopped = () => existing.council && fs.existsSync(join(directory(existing.council.id), jobFiles.stopRequested));
+    if (existing.council && (!council || council.optionalEnabled === false || councilStopped())) return failQueued('Council is no longer enabled or was stopped');
+    const seat = existing.queued_seat;
+    const chain = seat && council ? { ...definition, run: [seat], preset: null, presets: [], skills: seat.skills, source_file: council.source_file, can_continue: false } : definition;
     const crossRepoTicket = existing.ticket_queue && existing.ticket_root;
     if (crossRepoTicket && !registeredTicketRepo(hudHome, cwd)) return failQueued(unregisteredRepoReason(cwd), 'invalid_arguments');
     if ((existing.workflow_cheap || crossRepoTicket) && roleHasBrowser(chain)) return failQueued(`Role ${role} now has a browser place; re-plan`);
@@ -1122,11 +1159,32 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
     const presetName = typeof args.preset === 'string' ? args.preset : undefined;
     if ((!existing.route || existing.route.source === 'caller') && presetName !== undefined && !chain.presets?.some(p => p.name === presetName))
       return failQueued(unknownPreset(chain, presetName), 'invalid_arguments');
-    const settings = existing.route?.placement === 'even' && !retryInput ? impPlacementSettings(hudHome) : undefined;
-    const even = settings && role === 'imp' ? evenPlanner(found, chain, args, routing, 'imp', settings.impEvenPool)
+    const repairPreset = !retryInput && existing.route?.source === 'repair-route' ? existing.route.preset : undefined;
+    const settings = (repairPreset || existing.route?.placement === 'even') && !retryInput ? impPlacementSettings(hudHome) : undefined;
+    const even = settings && role === 'imp' && (!repairPreset || settings.impPlacement === 'even') ? evenPlanner(found, chain, args, routing, 'imp', settings.impEvenPool)
       : settings && role === 'sonic' ? evenPlanner(found, chain, args, routing, 'sonic', settings.sonicEvenPool) : undefined;
+    const project = found.project();
+    const contextFor = (targetArgs: Args, inline: boolean) => assembleContext(targetArgs, cwd, inline, project, existing.repair_of, existing.pool_files);
+    const repairFallback = repairPreset ? async (reason: string) => {
+      const at = Date.now(), freshRouting = { ...routing, exhausted: readExhausted(hudHome, at) };
+      const mode = args.mode as JobRoute['mode'] | undefined;
+      let normal: JobRoute = { ...defaultImpRoute('Imp placement', mode), preset: currentPreset(chain) };
+      if (settings?.impPlacement === 'auto' && chain.routing) {
+        const context = await contextFor(args, false);
+        if (!('code' in context)) normal = await pickImpRoute(hudHome, settings, chain.routing, task, mode, () => ({
+          ticket: routingTicketText(existing.ticket_root ?? sharedRoot(cwd), args.ticket), context_files: context.contextInputs,
+        }));
+      }
+      return annotateFallback(await even?.() ?? launchPlan(found, chain, at, args, freshRouting, undefined, undefined, normal), repairSkipped(repairPreset, reason), mode);
+    } : undefined;
     let plan = launchPlan(found, chain, now, args, routing, onEntry, retryInput, existing.route);
-    if (even && !plan.candidates.length) {
+    const refusal = repairFallback && repairUnavailable(plan, args.isolation === 'worktree' ? sharedRoot(cwd) : cwd);
+    if (repairFallback && refusal) {
+      plan = await repairFallback(refusal);
+      existing.route = plan.route;
+      save(existing); // Freeze the ordinary placement decision if that pool is also full.
+    }
+    if (even && !repairPreset && !plan.candidates.length) {
       const exhausted = plan.effective.places.find(place => place.state === 'exhausted');
       if (exhausted) plan = await even(existing.route, exhausted.quota_reason) ?? plan;
     }
@@ -1142,11 +1200,8 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
       catch { return failQueued('worktree isolation requires a Git checkout with a HEAD commit', 'invalid_arguments'); }
     }
 
-    const { queued_scouts: queuedScouts, ...restExisting } = existing;
+    const { queued_scouts: queuedScouts, queued_seat: _seat, ...restExisting } = existing;
     const base: Job = { ...restExisting, role, ...(role === 'sonic' ? { headless: true } : {}), attempts: [], launcher: launcherId() };
-    const project = found.project();
-    const contextFor = (targetArgs: Args, inline: boolean) => assembleContext(targetArgs, cwd, inline, project, existing.repair_of, existing.pool_files);
-
     const scoutSpecs: ScoutSpec[] = queuedScouts?.length
       ? callerScouts(queuedScouts, task)
       : existing.scout_question
@@ -1171,16 +1226,8 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
     > => {
       if (readCachedStatus(id).status?.state !== 'queued') return { started: false };
       const settings = loadConcurrencySettings(), working = workingJobs();
-      const occupied = new Map(working.map(job => [job.job, subscriptionPool(settings, job.reserved_place ?? job)]));
-      // Newly freed slots may fit an earlier job we skipped. Restart FIFO before using them.
-      if ((pass.settings && !isDeepStrictEqual(pass.settings, settings)) ||
-          [...pass.occupied].some(([id, pool]) => !occupied.has(id) || occupied.get(id) !== pool)) {
-        pass.restart = true;
-        return { started: false };
-      }
-      pass.settings = settings;
-      pass.occupied = occupied;
-      const reason = await capacity(plan, role, even, settings, working);
+      if (!queueCapacity(pass, settings, working)) return { started: false };
+      const reason = await capacity(plan, role, plan.route?.source === 'repair-route' ? undefined : even, settings, working);
       if (reason) {
         if (status.reason !== reason) writeCreateStatus(dir, { ...status, reason });
         return { started: false };
@@ -1188,11 +1235,8 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
       const selected = plan.candidates[0];
       const context = await contextFor(args, selected.candidate.place.harness === 'bro');
       if ('code' in context) return failQueued(context.error ?? context.code ?? 'invalid_arguments', context.code === 'invalid_arguments' ? 'invalid_arguments' : undefined);
-      try { fs.writeFileSync(join(dir, QUEUE_START_MARKER), `${process.pid}\n`, { flag: 'wx', mode: 0o600 }); }
-      catch (error) {
-        if (['EEXIST', 'ENOENT'].includes((error as NodeJS.ErrnoException).code ?? '')) return { started: false };
-        throw error;
-      }
+      if (councilStopped()) return { started: false };
+      if (!claimQueued(dir)) return { started: false };
       base.reserved_place = slotPlace(selected);
       if (plan.route) {
         base.route = plan.route;
@@ -1213,7 +1257,7 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
       prewalking = startPrewalk(base, 'watcher', { scouts: scoutSpecs, launch });
       return { started: true };
     }
-    return launchReservedJob(base, launch, undefined, { even, context: reservation.context });
+    return launchReservedJob(base, launch, undefined, { even, repairFallback, context: reservation.context });
   });
   if (!prewalking) return result;
   // Keep this start in the watcher's drain set (including across binary reload).
@@ -1224,7 +1268,7 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
 
 /** Launch the already admitted target at its reserved id and frozen placement. */
 async function launchReservedJob(base: Job, launch: ReservedLaunch, scoutOutcomes?: ScoutOutcome[],
-  queued?: { even?: ReturnType<typeof evenPlanner>; context: Awaited<ReturnType<typeof assembleContext>> }) {
+  queued?: { even?: ReturnType<typeof evenPlanner>; repairFallback?: (reason: string) => Promise<LaunchPlan>; context: Awaited<ReturnType<typeof assembleContext>> }) {
   const { cwd, args, retryInput, chain, plan } = launch;
   const dir = directory(base.job), task = required(args, 'task');
   const found = registry(cwd), project = found.project();
@@ -1238,7 +1282,7 @@ async function launchReservedJob(base: Job, launch: ReservedLaunch, scoutOutcome
   const onEntry = onName === null ? undefined : harnessDefaults(hudHome, bundled)[onName];
   const poolEntry = base.prewalk?.find(entry => entry.kind === 'pool');
   const { job, result, reason, queued: waiting } = await launchAttempts(base, launch, {
-    even, callerToken: base.created_at,
+    even, repairFallback: queued?.repairFallback, callerToken: base.created_at,
     modelSource: typeof args.model === 'string' ? 'hud_create' : onEntry?.model !== undefined ? harnessesSourceFor(onName) : undefined,
     async prepare(job, browser) {
       let briefContext = queued && browser === (plan.candidates[0].candidate.place.harness === 'bro') ? queued.context : await contextFor(args, browser);
@@ -1276,7 +1320,7 @@ function observeRetrySource(job: Job) {
 
 /** Shared place selection and retry/fallback policy for an admitted job. */
 async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, worktree }: ReservedLaunch, hooks: {
-  even?: ReturnType<typeof evenPlanner>; callerToken?: string; modelSource?: string;
+  even?: ReturnType<typeof evenPlanner>; repairFallback?: (reason: string) => Promise<LaunchPlan>; callerToken?: string; modelSource?: string;
   prepare(job: Job, browser: boolean, first: boolean): Promise<Extract<Awaited<ReturnType<typeof assembleContext>>, { code: string }> |
     (DispatchInput & { standing?: StandingBriefRef; exclusive?: boolean })>;
   beforeInput?: WorkflowDispatch['beforeInput'];
@@ -1301,8 +1345,9 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
     const skipExhausted = async (until: string) => {
       skipped.set(candidate.key, until);
       // Try other places in this preset before moving around the even pool.
-      if (hooks.even && route && index === candidates.length - 1) {
-        const next = await hooks.even(route, `${candidate.key} exhausted until ${until}`);
+      if (index === candidates.length - 1) {
+        const why = `${candidate.key} exhausted until ${until}`;
+        const next = route?.source === 'repair-route' ? await hooks.repairFallback?.(why) : route && await hooks.even?.(route, why);
         if (next) candidates.push(...next.candidates);
       }
     };
@@ -1341,7 +1386,7 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
       for (const file of [jobFiles.session, jobFiles.status, jobFiles.turn]) fs.rmSync(join(dir, file), { force: true });
       jobCache.invalidateJob(id);
     };
-    const fallback = (!first || candidate.key !== plan.candidates[0]?.candidate.key) && !base.land_turn && role !== 'sonic' && isCountedJob(base);
+    const fallback = (!first || candidate.key !== plan.candidates[0]?.candidate.key) && role !== 'sonic' && isCountedJob(base);
     if (fallback && !('code' in briefContext)) {
       const blocked = await withAbstractLock('concurrency', hudHome, () => {
         const settings = loadConcurrencySettings(), working = workingJobs().filter(j => j.job !== id);
@@ -1350,7 +1395,7 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
         return full;
       }, { timeoutMs: 10_000 });
       if (blocked) {
-        const alternative = hooks.even && role === 'imp' && blocked.startsWith('Subscription pool') && route ? await hooks.even(route, blocked) : undefined;
+        const alternative = hooks.even && role === 'imp' && blocked.startsWith('Subscription pool') && route && route.source !== 'repair-route' ? await hooks.even(route, blocked) : undefined;
         if (alternative?.candidates.length) { candidates.splice(index + 1, candidates.length, ...alternative.candidates); continue; }
         cleanAttempt();
         nextJob.queued_at ??= new Date().toISOString();
@@ -1406,7 +1451,13 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
       job.used_place = attempt.place;
       hooks.onUsedPlace?.();
     }
-    const next = hooks.even && reason ? await nextEvenLaunch(hooks.even, job, result, reason) : undefined;
+    let next: LaunchPlan | undefined;
+    if (route?.source === 'repair-route') {
+      if (hooks.repairFallback && index === candidates.length - 1 && repairLaunchRefused(job, result, reason)) {
+        if (isQuotaFailure(reason)) markExhausted(hudHome, candidate.key, reason);
+        next = await hooks.repairFallback(reason);
+      }
+    } else if (hooks.even && reason) next = await nextEvenLaunch(hooks.even, job, result, reason);
     if (next) candidates.splice(index + 1, candidates.length, ...next.candidates);
     else if (!canTryNext(job, result)) break;
     save(job);
@@ -1570,18 +1621,38 @@ export async function resumeJob(current: Job, status: JobStatus, row: JobRow, me
     const pending = latest.headless ? readHeadlessSends(dir) : [];
     if (pending.length && !automatic && !answerRequest) return { ok: false, code: 'worker_reopening' };
     if (automatic && !pending.length) return;
-    const result = await reopenJob(latest, fresh, row, message, matchKey, explicitKey, land, batch, answerRequest, automatic, pending, answeredBy);
+    const result = await reopenJob(latest, fresh, row, message, matchKey, explicitKey, land, batch, answerRequest, automatic, answeredBy);
     if (automatic && !result && !fs.existsSync(join(dir, jobFiles.stopRequested)))
       writeCreateStatus(dir, { ...fresh, state: 'failed', exit_reason: 'Could not resume queued headless sends' });
     return result;
   });
 }
 
+async function startQueuedResume(id: string, admitted: () => void, pass: QueueAdmissionPass) {
+  const dir = directory(id);
+  const attempted = await withReopenLock(dir, async () => {
+    const job = findJob(id);
+    if (!job?.queued_resume || readCachedStatus(id).status?.state !== 'queued') return { started: false };
+    const { status, message, matchKey, explicitKey, batch, automatic } = job.queued_resume;
+    const result = await reopenJob(job, status, readRow(job, false).row, message,
+      matchKey, explicitKey, false, batch, undefined, automatic, 'orchestrator', { admitted, pass });
+    if (result && 'queued' in result) return { started: false };
+    if (result && 'ok' in result && result.ok) return { started: true };
+    const reason = 'Could not reopen the queued native session';
+    const restored = removeQueuedJob(dir, readCachedStatus(job.job).status?.state);
+    if (automatic && !result && (restored === 'resume_cancelled' || hasHeadlessSends(dir)))
+      writeCreateStatus(dir, { ...status, state: 'failed', exit_reason: reason });
+    return { started: false, failed: true, reason };
+  });
+  return attempted && 'started' in attempted ? attempted : { started: false };
+}
+
 async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: string,
   matchKey: string, explicitKey: string | undefined, land: boolean, batch: boolean, answerRequest: string | undefined,
-  automatic: boolean, pending: ReturnType<typeof readHeadlessSends>, answeredBy: AnswerActor = 'orchestrator') {
-  const { job: id, place } = current, dir = directory(id);
-  const until = answerRequest || automatic ? Infinity : resumeDeadline(current, status);
+  automatic: boolean, answeredBy: AnswerActor = 'orchestrator', promotion?: { admitted: () => void; pass: QueueAdmissionPass }) {
+  const { job: id, place, queued_resume: _queued, ...prior } = current, dir = directory(id);
+  const pending = current.headless ? readHeadlessSends(dir) : [];
+  const until = answerRequest || automatic || promotion ? Infinity : resumeDeadline(current, status);
   if (!until || Date.now() >= until || !place || (place.harness !== 'cli' && place.harness !== 'pi') ||
       !fs.statSync(current.cwd, { throwIfNoEntry: false })?.isDirectory()) return;
   const identity = resumeIdentity(current, status);
@@ -1603,7 +1674,7 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
   // Answering a headless land repair resumes that repair, not a new independent job turn.
   const answeringLand = answerRequest && current.land_turn?.startsWith('land:');
   const isFlakeAuto = current.auto_land === true;
-  const next: Job = { ...current, reaped_at: undefined, land_turn: land ? key : answeringLand ? current.land_turn : undefined,
+  const next: Job = { ...prior, job: id, place, reaped_at: undefined, land_turn: land ? key : answeringLand ? current.land_turn : undefined,
     ticket_queue: land || automatic || answeringLand ? current.ticket_queue : undefined,
     ...(isFlakeAuto ? {
       auto_land: land || automatic || answerRequest ? current.auto_land : false,
@@ -1634,6 +1705,7 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
     if (jobCache.readQa(dir).allQuestionFiles.length > 1)
       message = `Answer to ${answerRequest}: ${message}\nOther decisions are in ${join(dir, jobFiles.qa)}.`;
   }
+  const queuedMessage = message;
   if (pending.length) message = [message, ...pending.map(({ text }) => text)].filter(Boolean).join('\n\n');
   // A previous runner's in-memory ready watches ended with its turn. Carry the facts,
   // not the report bodies, into the native continuation; hud_sonic wait still collects.
@@ -1643,16 +1715,45 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
       message += `\n\nSonic ${child.id} ${child.state === 'open' ? 'still running' : child.state}${note}. Collect its result with hud_sonic (wait: ["${child.id}"]).`;
     }
   }
-  const taskEntry = session.taskClient && !next.batch_flow && !land && !carryTask ? beginTask(next, row.report_mtime, answerRequest) : undefined;
-  // Retire the reaped turn's tab before publishing the new working status, so a
-  // delayed close can't claim the new turn. Dispatch publishes a fresh receipt.
   const pidFile = join(dir, jobFiles.supervisorPid);
   const tabCli = current.cli && !current.headless;
   const priorPid = tabCli ? jobCache.readPid(pidFile) : null;
-  if (tabCli) fs.rmSync(pidFile, { force: true });
-  if (priorSession) fs.unlinkSync(join(dir, jobFiles.session));
-  writeCreateStatus(dir, { state: 'working' });
-  save(next, true);
+  const reserve = () => {
+    // Retire the old tab before publishing the new working turn.
+    if (tabCli) fs.rmSync(pidFile, { force: true });
+    if (priorSession) fs.unlinkSync(join(dir, jobFiles.session));
+    writeCreateStatus(dir, { state: 'working' });
+    save(next, true);
+  };
+  if (!answerRequest && isCountedJob(next)) {
+    const admitted = await withAbstractLock('concurrency', hudHome, () => {
+      const queuedStatus = promotion && readCachedStatus(id).status;
+      if (promotion && (!queuedStatus || queuedStatus.state !== 'queued')) return false;
+      const settings = loadConcurrencySettings(), working = workingJobs();
+      if (!queueCapacity(promotion?.pass, settings, working)) return false;
+      const reason = workerLimit(settings, working, next.role) || poolLimit(settings, working, next);
+      if (reason) {
+        if (!promotion) {
+          if (Buffer.byteLength(queuedMessage) > 64 * 1024) return 'queue_full';
+          save({ ...current, queued_at: outcome.recorded_at, queued_resume: { status, message: queuedMessage, matchKey, explicitKey, batch, automatic } });
+          fs.rmSync(join(dir, QUEUE_START_MARKER), { force: true }); // Stale marker from the original launch.
+          writeCreateStatus(dir, { state: 'queued', reason });
+        } else if (queuedStatus && queuedStatus.reason !== reason) writeCreateStatus(dir, { ...queuedStatus, reason });
+        return false;
+      }
+      if (promotion && !claimQueued(dir)) return false;
+      reserve();
+      return true;
+    }, { timeoutMs: 10_000 });
+    if (admitted === 'queue_full') return { ok: false, code: admitted };
+    if (!admitted) {
+      ensureWatcher();
+      if (!session.taskClient && !automatic && !promotion) void ensureQueueWatcher(jobCallerPane(current), hudHome);
+      return { ok: true, sent: false, queued: true, job: id, continuation: 'resumed' as const };
+    }
+  } else reserve();
+  promotion?.admitted();
+  const taskEntry = session.taskClient && !next.batch_flow && !land && !carryTask ? beginTask(next, row.report_mtime, answerRequest) : undefined;
   const result = await launchPlace(next, role, place, dir, message, undefined, undefined, { resume: { ...identity, message } });
   if (result.exit_code !== 0 && (result.preInput || result.launchUnknown)) {
     const failure = launchFailure(result);
@@ -1666,7 +1767,7 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
     if (priorTurn) saveTurn(dir, priorTurn);
     const touched = findJob(id);
     save({
-      ...current,
+      ...prior, job: id, place,
       read_at: touched?.read_at ?? current.read_at,
       read_report_stamp: touched?.read_at ? touched.read_report_stamp : current.read_report_stamp,
       observed_at: touched?.observed_at ?? current.observed_at,
@@ -1763,6 +1864,11 @@ export async function sendJob(id: string, message: string, explicitKey: string |
           ...(outcome && { key: outcome.key, exit_code: outcome.exit_code, stderr_tail: outcome.stderr_tail }) };
   }
   let { row, status, statusAt } = readRow(current);
+  if (status?.state === 'queued' && current.queued_resume) {
+    return current.queued_resume.matchKey === matchKey && !workingOnly && !land
+      ? { ok: true, sent: false, queued: true, job: id, continuation: 'resumed' as const }
+      : { ok: false, code: 'worker_reopening' };
+  }
   if (!advisor && !land && current.headless && status?.state === 'working') {
     const job = current;
     const queued = await withReopenLock(dir, () => {

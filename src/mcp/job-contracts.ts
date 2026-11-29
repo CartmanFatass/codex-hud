@@ -70,6 +70,8 @@ export interface Job extends PiOptions {
   handoff_from?: string; // Predecessor of a verified main-session transfer.
   created_at: string;
   queued_at?: string;
+  queued_resume?: { status: JobStatus; message: string; matchKey: string; explicitKey?: string; batch: boolean; automatic: boolean };
+  queued_seat?: RolePlace;
   imp_preset?: string | null;
   route?: JobRoute;
   scout_question?: string; // Legacy queued jobs only.

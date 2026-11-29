@@ -73,12 +73,12 @@ async function publishSynthesis(dir: string, child: string, signal: AbortSignal)
   } finally { await src.close(); await rm(tmp, { force: true }); }
 }
 
-export async function runCouncil(parent: Job, plan: CouncilPlan, task: string, start: Start, signal: AbortSignal, releaseUnused: () => Promise<void>) {
+export async function runCouncil(parent: Job, plan: CouncilPlan, task: string, start: Start, signal: AbortSignal, releaseUnused: () => Promise<void>, spend: () => void) {
   const dir = directory(parent.job), members = parent.council_members!;
-  const wait = (job: string) => waitChildReport(job, async child => {
+  const wait = (job: string, member = false) => waitChildReport(job, async child => {
     const { closeJob } = await import('../mcp/operations.js');
     return closeJob(child, true);
-  }, { signal });
+  }, { signal, observe: child => { if (member && child.used_place) spend(); } });
   try {
     const browser = plan.members.some(s => s.place.harness === 'bro') || (plan.synthesizer !== 'main' && plan.synthesizer.place.harness === 'bro');
     const index = browser ? await councilIndex(parent) : '';
@@ -94,7 +94,7 @@ export async function runCouncil(parent: Job, plan: CouncilPlan, task: string, s
         }, `member-${i}`);
         member.job = result.job;
         save(parent);
-        member.failure = result.failure ?? (result.job && await wait(result.job));
+        member.failure = result.failure ?? (result.job && await wait(result.job, true));
         if (result.job && !member.failure) {
           const dir = directory(result.job);
           member.digest = readReportMeta(dir)?.summary ?? fallbackResultLine(readFileBounded(join(dir, jobFiles.report), RESULT_HEAD_BYTES).bytes.toString('utf8'));

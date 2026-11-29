@@ -125,7 +125,7 @@ export function collectWorkSummary(
     if (job.job !== id || typeof job.role !== 'string' || typeof job.created_at !== 'string' || !Number.isFinite(Date.parse(job.created_at))) {
       complete = false; return;
     }
-    if (typeof job.reaped_at === 'string' && job.reaped_at.length > 0) return;
+    if (typeof job.reaped_at === 'string' && job.reaped_at.length > 0 && !job.queued_resume) return;
     const statusRes = cache.readStatus<JobStatus>(id);
     if (statusRes.status !== 'ok' && statusRes.status !== 'missing') { complete = false; return; }
     const status = statusRes.status === 'ok' ? statusRes.value : null;

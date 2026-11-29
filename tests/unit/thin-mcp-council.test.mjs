@@ -44,6 +44,38 @@ async function outcome(f, job, signalOrLimit = 30000) {
   return f.call('hud_read', { job, mode: 'full' });
 }
 
+test('council seats wait for machine and pool slots; the container occupies neither', { timeout: 30_000 }, async t => {
+  const f = await setup(t);
+  const caps = (machineCap, gpt) => put(f.env.HUD_SETTINGS_PATH, JSON.stringify({ machineCap, pools: { gpt } }));
+  caps(1, 1);
+  const blocker = await f.call('hud_create', { role: 'imp', model: 'openai/gpt-fixture', task: 'Occupy one slot.', prewalk: false });
+  assert.equal(blocker.state, 'working', JSON.stringify(blocker));
+  const { job } = await f.call('hud_create', { role: 'council', members: ['astra', 'astra'], task: 'Compare synthetic approaches.' });
+  const seats = await members(f, job, t.signal);
+  assert.equal(states(f, job).state, 'working');
+  for (const seat of seats) {
+    assert.equal(states(f, seat.job).state, 'queued');
+    assert.match(states(f, seat.job).reason, /Machine worker cap/);
+    assert.equal(receipt(f, seat.job).parent_job, job);
+  }
+  assert.equal(receipt(f, job).grant, undefined);
+  caps(2, 1);
+  await until(() => seats.every(seat => /pool gpt is full/.test(states(f, seat.job).reason)), t.signal);
+  caps(1, 1);
+  finish(f, blocker, 'Slot released.');
+  await until(() => seats.some(seat => receipt(f, seat.job).dispatch_exit_code === 0), t.signal);
+  const first = seats.find(seat => states(f, seat.job).state === 'working');
+  assert.ok(first, 'the working council container must not prevent the first seat from launching');
+  const second = seats.find(seat => seat !== first);
+  assert.equal(states(f, second.job).state, 'queued');
+  assert.equal(receipt(f, first.job).model, 'openai/gpt-6.2-astra');
+  finish(f, first, 'First independent plan.');
+  await until(() => receipt(f, second.job).dispatch_exit_code === 0, t.signal);
+  finish(f, second, 'Second independent plan.');
+  await until(() => states(f, job).state === 'closed', t.signal);
+  assert.deepEqual(receipt(f, job).grant, f.grant);
+});
+
 test('shipped council runs three independent members and one browser synthesis; only the council notifies', async t => {
   const f = await setup(t);
   git(f.root, 'init', '-qb', 'trunk');

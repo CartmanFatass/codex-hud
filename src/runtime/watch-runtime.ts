@@ -958,8 +958,9 @@ function scan(retryWatch = false) {
         warn(`legacy worker ${id}`, `${id}: ${SHELL_WORKER_UNSUPPORTED}`);
         continue;
       }
-      if (status?.state === 'queued' && job && !job.reaped_at) {
+      if (status?.state === 'queued' && job && (!job.reaped_at || job.queued_resume)) {
         open = true;
+        markBusy(job);
         queuedJobs.push({ id, job, queuedAt: queuedTimestamp(job) });
         continue;
       }

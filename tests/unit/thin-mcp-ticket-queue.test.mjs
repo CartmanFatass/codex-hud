@@ -521,6 +521,24 @@ test('ticket queue hands back on a worker question without stopping its peer', {
   assert.equal(station.changedAt, Date.parse(resumed.tickets[0].answered_at));
 });
 
+test('answering a handed-back question restarts an unlimited ticket queue', { timeout: 30_000 }, async t => {
+  const f = await project(t, { done: [2, 3] });
+  const { flow } = await f.start(undefined, 'sample', { handback_to: 'main' });
+  assert.equal(f.flow(flow).max_parallel, 0);
+  const [job] = await f.jobs(flow, 1);
+  const qa = join(f.dir(job), 'qa');
+  fs.mkdirSync(qa, { recursive: true });
+  writeFixtureFile(join(qa, 'q1.md'), 'Choose a synthetic path.');
+  writeFixtureFile(join(f.dir(job), 'STATUS.json'), JSON.stringify({ state: 'waiting_orchestrator' }));
+  assert.match((await f.end(flow)).reason, /worker question q1/);
+  const answered = await f.call('hud_respond', { job, request_id: 'q1', answer: 'Take the synthetic path.' });
+  assert.match(answered.queue_resumed, /^q[0-9a-f]{16}$/);
+  const resumed = f.flow(answered.queue_resumed);
+  assert.equal(resumed.state, 'working');
+  assert.equal(resumed.max_parallel, 0);
+  assert.deepEqual(resumed.tickets.map(item => item.job), [job]);
+});
+
 test('a note sent to a working queue job keeps the job in its queue', async t => {
   const f = await project(t);
   const { flow } = await f.start();

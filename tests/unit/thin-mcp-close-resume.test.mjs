@@ -83,6 +83,36 @@ test('Imp closes without a read, resumes the exact Claude session, and escalates
   assert.equal(starts(f).at(-1).args.includes('--resume'), false);
 });
 
+test('a closed native resume queues at capacity and keeps its job and session', { timeout: 30_000 }, async t => {
+  const { f, job, worker, report } = await cliFixture(t);
+  const dir = job.task_dir, nativeId = cliState(dir).agent_session_id;
+  assert.equal(resultValue(await report('Prior native report.')).path, join(dir, 'report.md'));
+  f.push(job.job, 'done');
+  await until(() => reaped(job) && dead(worker.pid), t.signal);
+  write(f.env.HUD_SETTINGS_PATH, JSON.stringify({ machineCap: 1, autoPrewalk: false }));
+  const blocker = await f.call('hud_create', { role: 'imp', on: 'pi', task: 'Occupy the machine slot.' });
+  assert.equal(blocker.state, 'working');
+  const startCount = starts(f).length;
+  const send = () => f.call('hud_send', { job: job.job, text: 'Continue the original native session.', message_key: 'queued-turn' });
+  const queued = await send();
+  assert.equal(queued.queued, true);
+  assert.equal(queued.continuation, 'resumed');
+  assert.equal(queued.job, job.job);
+  assert.equal((await send()).queued, true, 'the same key must not enqueue again');
+  assert.match((await f.call('hud_read', { job: job.job })).reason, /Machine worker cap/);
+  assert.equal(starts(f).length, startCount);
+  assert.equal(cliState(dir).state, 'queued');
+  assert.equal(fs.readFileSync(join(dir, 'report.md'), 'utf8').trim(), 'Prior native report.');
+  const resumed = fakeCliWithChild(t, f);
+  await publishPiGrace(t, blocker, null);
+  await until(() => cliState(dir)?.pid === resumed.pid && json(dir, 'job.json').send_outcomes?.at(-1)?.exit_code === 0,
+    8000, 'watcher did not start the queued native turn').catch(error => assert.fail(`${error}; ${JSON.stringify(cliState(dir))}`));
+  assert.equal(starts(f).length, startCount + 1);
+  const args = starts(f).at(-1).args;
+  assert.equal(args[args.indexOf('--resume') + 1], nativeId);
+  assert.equal(json(dir, 'job.json').queued_resume, undefined);
+});
+
 test('same-id oracle continuations replace the citation facts in the receipt and digest', { timeout: 60000 }, async t => {
   const { f, job, worker, report } = await cliFixture(t, 'claude', 900, 'oracle');
   write(join(f.root, 'target.ts'), 'export const target = 1;\n');

@@ -7,7 +7,7 @@ import { directory, findJob, readRow, save, settled } from '../store/job-store.j
 
 /** A file alone is not a result: collect a settled report or account for the failure. */
 export async function waitChildReport(id: string, discard: (child: Job) => Promise<unknown>,
-  { signal, retiring, stopping }: { signal?: AbortSignal; retiring?: AbortSignal; stopping?: () => boolean }) {
+  { signal, retiring, stopping, observe }: { signal?: AbortSignal; retiring?: AbortSignal; stopping?: () => boolean; observe?: (child: Job) => void }) {
   const dir = directory(id);
   let child: Job | null = null, abandon = false;
   try {
@@ -18,6 +18,7 @@ export async function waitChildReport(id: string, discard: (child: Job) => Promi
       check: () => {
         child = findJob(id);
         if (!child) return { done: true, value: 'child receipt disappeared' };
+        observe?.(child);
         const { row, reportStamp } = readRow(child);
         if (settled(row.state)) {
           if (row.state === 'failed' || row.state === 'stopped') return { done: true, value: row.reason ?? row.state };
