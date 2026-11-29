@@ -118,7 +118,8 @@ test('GPT jobs queue across roles and start oldest-first; Gemini and mapped acco
   const f = await fixture(t, { watcherTickMs: 200 });
   selectImpPreset(f);
   writeFixtureFile(join(f.env.HUD_HOME, 'roles', 'reviewer.json'), JSON.stringify({
-    role: 'reviewer', run: [{ harness: 'pi', model: 'openai/gpt-fixture' }],
+    role: 'reviewer', instructions: 'reviewer', can_continue: true,
+    run: [{ harness: 'pi', model: 'openai/gpt-fixture' }],
   }));
   writeHudSettings(f, { autoPrewalk: false, pools: { gpt: 2, account2: 1 }, poolModels: { 'example/gpt-*': 'account2' } });
   const create = (task, model, role = 'imp') => f.call('hud_create', { role, task, ...(model && { model }) });
@@ -128,7 +129,10 @@ test('GPT jobs queue across roles and start oldest-first; Gemini and mapped acco
   const third = await create('GPT three', 'gpt-fixture');
   const fourth = await create('GPT four', null, 'reviewer');
   assert.equal(third.state, 'queued');
-  assert.equal(fourth.state, 'queued');
+  assert.equal(fourth.state, 'queued', JSON.stringify(fourth));
+  assert.match(fourth.reason, /pool gpt is full/);
+  const reviewer = (await f.call('hud_roster', { detail: true })).roles.find(r => r.role === 'reviewer');
+  assert.equal(reviewer.model, 'openai/gpt-fixture');
   assert.equal((await create('Gemini meanwhile', 'gemini-fixture')).state, 'working');
   assert.equal((await create('Second account', 'example/gpt-fixture')).state, 'working');
   assert.match((await create('Second account full', 'example/gpt-other')).reason, /pool account2 is full/);

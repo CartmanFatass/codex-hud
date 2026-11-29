@@ -789,6 +789,73 @@
       "comments": [],
       "created_at": "2026-11-29T10:56:18.873Z",
       "updated_at": "2026-11-29T11:15:56.757Z"
+    },
+    {
+      "number": 17,
+      "title": "Pi placement only from model/thinking fields; a refused place never breaks Roles or uncovers a bundled role",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [
+        "`--model`",
+        "`--thinking` and `--provider` in pi place and one-job override pi_args (owner",
+        "d-2026-11-29-01 and d-2026-11-29-02)"
+      ],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets/16"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j0b5954d25ee1bac3, findings 1-6; seventh round. Owner decision D-2026-11-29-02 extends 29.01.\n\nA. One source for Pi placement (findings 1, 2, 6). A Pi place's model comes only from `model` (`provider/local-id`) and its effort only from `thinking`. Refuse, per place, any `pi_args` carrying `--model`, `--thinking` or `--provider` (any spelling, `=` form too) with a hint naming the field to use; a one-job `pi_args` override with those flags is refused at `hud_create`. Non-placement `pi_args` still pass through, and a one-job `pi_args` override replaces only those. Then delete the code that reads placement from argv: the independent argument-source selection in assignment and `placeOptions`, `thinkingFromArgs` / the explicit-effort provenance derived from argv, and flag parsing in `pi-worker-argv.ts` beyond emitting `job.model`/`job.thinking`. Keep today's Sonic auto-thinking semantics for the `thinking` field unchanged. The picker's model-only write is then always effective. Resume: a receipt whose `pi_args` contain placement flags that agree with its `model`/`thinking` resumes; if they disagree, `reopenJob` refuses with a clear reason instead of choosing one. A new receipt with an intentional one-job model override is unaffected.\n\nB. A refused place stays contained (findings 3, 4, 5). Per-place validation errors (including a placement flag without a value, like `--thinking` alone) refuse that candidate only; they never fail the whole owner file and never let the bundled role of the same name take over. A typo in an unused preset does not change the active chain. Roles: an empty chain (all places refused) keeps its role group and its normal add targets, so the owner can add a working place; distinguish empty from browser-only/Flow-only in `role-control.ts`. A council whose first seat is refused still maps editable places from the council's actual source preset, and `controlFacts` never throws; the refused seat shows its diagnostic.\n\nC. docs/reference.md: one or two sentences on placement fields and the refusal; remove any text describing placement via pi_args.\n\nTests: empty one-job `pi_args` override on a place that once had argv placement (now refused at read) and on a clean place: model, key, effort source, receipt and worker argv agree; picker pick -> save -> re-read -> dispatch; both legacy receipt shapes (agree resumes, disagree refuses); council with a refused first seat renders and keeps the valid sibling; all-refused imp chain offers Pi add targets; `--thinking` without value in an owner chain keeps the owner's valid fallback and does not select the shipped imp. Owner role shapes resolve unchanged.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "No dispatch, Roles or resume path reads model, thinking or provider from pi_args",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "A place or one-job override with a placement flag in pi_args is refused alone with a hint",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "Resuming a legacy receipt whose pi_args placement disagrees with its fields is refused with a reason; agreeing receipts resume",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "A refused place never fails the whole owner file or lets a bundled role take over",
+          "done": true
+        },
+        {
+          "id": 5,
+          "text": "Roles renders a council with a refused first seat and an all-refused chain with its normal add targets, without throwing",
+          "done": true
+        },
+        {
+          "id": 6,
+          "text": "Picker model-only save round-trips to dispatch",
+          "done": true
+        },
+        {
+          "id": 7,
+          "text": "The owner's existing roles resolve unchanged",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T12:24:24.050Z",
+        "job": "jcf38d2f4bbe17c47",
+        "flow": "fcf38d2f4bbe17c47-2",
+        "replay_base": "3aab8a3a6d6773f16e0929060c865ac11dd20f00",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T11:52:14.826Z",
+      "updated_at": "2026-11-29T12:24:24.050Z"
     }
   ]
 }
