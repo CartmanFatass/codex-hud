@@ -13,7 +13,8 @@
       "approved_removals": [],
       "blocked_by": [
         "review-process/01",
-        "review-process/02"
+        "review-process/02",
+        "queue-land/04"
       ],
       "what": "Design review, queue-land area (D-2026-11-29-07). Merged from `tmp/tasks/DESIGN-REVIEW/deep/queue-land/oracle.md` (§5 ticket 1) and `carbon.md` (ticket 1, I1-I3). Standard: ARCHITECTURE §8 (one codec per stored format; evidence bound to subject and turn; unknown is not clear).\n\nConsolidate report signature and freshness checks in `src/roles/report-meta.ts` (with `cli-turn.ts`), and all worker and lead declaration parsing in `src/mcp/report-notes.ts`, absorbing `extractRemovalsDeclaration` from `workflow-lead.ts` and the `none` regex in `collectors/ticket-evidence.ts`. Hash and parse one opened regular file, using the single-fd read in `utils/atomic-fs.ts`, instead of an inline `${mtimeMs}:${length}:${sha256}` stamp (`ticket-queue-step.ts` about 157). These consumers use the two authorities unchanged and keep no parser of their own: ticket-queue triage, lead parsing, `job-checks`, flake auto-land, `land`, `land-records`, composed and batch settlement, and `hud_read` digests.\n\nA stopped worker (STATUS `stopped`, even with `output_written`) is never settled. It fails or cancels cleanly in the ticket queue, composed and batch runs, instead of livelocking the queue or passing in composed/batch. A missing, unreadable or over-cap report is a typed non-settled state, and a truncated prefix is never parsed. Changed or replaced data returns to judgement. Keep the current wire signature.\n\nRebase onto review-process/01-02 and do not change accept-escalation resume.\n\nSize: about 260 lines changed or moved (net -80 to +40), and 7 producer-shaped tests driving real `hud_report`/`hud_close`, native Pi, wrapped notes, contradictory declarations and a renamed lead report. Stop rule: stop and report beyond 350 lines, or if this needs changes to runtime settlement writers (notices/03) or a new worker report format.",
       "acceptance": [
@@ -33,9 +34,15 @@
           "done": false
         }
       ],
-      "comments": [],
+      "comments": [
+        {
+          "at": "2026-11-29T16:37:55.115Z",
+          "author": "main",
+          "text": "Main 2026-11-29: attempt j422fc2f8549016a9 stopped correctly at the writer boundary (native Pi tabs persisted no report signature). queue-land/04 adds the signature in `declared_report_sig`; resume this slice against that receipt. Native Pi tabs need the signature match too; a timestamp window alone is not proof."
+        }
+      ],
       "created_at": "2026-11-29T15:43:23.776Z",
-      "updated_at": "2026-11-29T15:43:23.776Z"
+      "updated_at": "2026-11-29T16:37:55.115Z"
     },
     {
       "number": 2,
@@ -105,6 +112,33 @@
       "comments": [],
       "created_at": "2026-11-29T15:43:23.776Z",
       "updated_at": "2026-11-29T15:43:23.776Z"
+    },
+    {
+      "number": 4,
+      "title": "Native Pi tab settlement persists the observed report signature",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Prerequisite for queue-land/01, found by its stopped attempt j422fc2f8549016a9. Headless Pi writes a signed `done.json` (`src/worker/tools.ts:192-204`), but native Pi tabs persist only `output_written` and `settled_at` (`src/harness/pi/worker/tab-lifecycle.ts:202-204,494-507`). `src/mcp/pi-read-settlement.ts:17-34` therefore compares the current file's mtime against a time window and computes a fresh signature from whatever file is there now. A replaced `report.md` with a timestamp inside the turn is accepted (reproduced in that report).\n\nChange: when a native Pi tab settles a declared report, read the report once from a single fd (`utils/atomic-fs.ts`), compute the existing `mtimeMs:size:sha256` signature, and persist it in the existing `declared_report_sig` field together with the settlement. No new report format and no new field. Existing receipts without the field keep today's behaviour. queue-land/01 then makes the verifier require a match.\n\nSize: about 30 source lines, and 2-3 tests using real `finishReport` and `installTabLifecycle` on a synthetic Pi tab. Stop rule: stop and report if this would need a STATUS writer redesign; that belongs to notices/03.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A native Pi tab that settles a declared report records in declared_report_sig the signature of exactly the bytes it observed",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Replacing report.md after settlement leaves the recorded signature unchanged, so a later verifier can detect the mismatch; receipts without the field read as before",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T16:37:53.162Z",
+      "updated_at": "2026-11-29T16:37:53.162Z"
     }
   ]
 }

@@ -1,12 +1,13 @@
 // Strict Bash cases ported from pi-roles.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { writeContract } from '../../dist/harness/pi/worker/contract.js';
 import { bashViolation, installGuard } from '../../dist/harness/pi/worker/guard.js';
+import { installWorker } from '../../dist/harness/pi/worker/index.js';
 import { piPackage } from '../fakes/pi.mjs';
 
 const allowed = [
@@ -215,11 +216,14 @@ for (const mode of ['strict', 'oracle']) test(`${mode} guard checks native file 
     `touch "${listing}" "${source}"`, `echo x > "${listing}"; rm src.ts`,
     `env rm "${source}" && touch "${listing}"`, `npm ci > "${listing}"`,
   ]) assert.ok(bash(command)?.block, command);
-  for (const path of [
-    listing, '/dev/shm/hud-synthetic-scratch', join(job, 'notes.md'),
-    join(projectTmp, 'tasks/X/file.md'), join(worktreeTmp, 'tasks/X/file.md'), join(project, worktreeOnly),
-  ]) {
+  for (const path of [listing, '/dev/shm/hud-synthetic-scratch', join(job, 'notes.md')]) {
     for (const result of scratchWrites(path)) assert.equal(Boolean(result?.block), mode === 'strict', path);
+  }
+  for (const path of [join(projectTmp, 'tasks/X/file.md'), join(worktreeTmp, 'tasks/X/file.md'), join(project, worktreeOnly)]) {
+    const [native, redirect, touch] = scratchWrites(path);
+    assert.equal(Boolean(native?.block), mode === 'strict', path);
+    assert.ok(redirect?.block, path);
+    assert.ok(touch?.block, path);
   }
   for (const path of [
     join(project, 'src.ts'), projectTmp, worktreeTmp, join(projectTmp, 'repo-link/src.ts'),
@@ -237,48 +241,50 @@ for (const mode of ['strict', 'oracle']) test(`${mode} guard checks native file 
   assert.equal(Boolean(write('tmp/tasks/X/file.md')?.block), mode === 'strict');
   assert.ok(invoke('edit', { path: 'tmp/tasks/X/file.md' })?.block);
   if (mode === 'oracle') {
-    assert.match(write(source).reason, /git-ignored, untracked.*project or worktree tmp\/tasks\//);
-    const tasks = join(worktreeTmp, 'tasks'), container = join(tasks, 'container');
-    const checkout = join(container, 'checkout'), nestedTree = join(tasks, 'nested-tree');
-    const cleanTree = join(tasks, 'clean-tree'), targetTree = join(tasks, 'target-tree');
-    for (const dir of [join(checkout, '.git'), nestedTree, cleanTree, join(targetTree, 'clean-tree')])
+    assert.match(write(source).reason, /documents go to tmp\/tasks\/ with the write tool; scripts and scratch go to \/tmp, \/dev\/shm or the job directory/i);
+    const tasks = join(worktreeTmp, 'tasks'), checkout = join(tasks, 'checkout'), nestedTree = join(tasks, 'nested-tree');
+    const cleanTree = join(tasks, 'clean-tree'), externalTree = join(scratch, 'external-tree');
+    const emptyScratch = join(scratch, 'empty');
+    for (const dir of [join(checkout, '.git'), nestedTree, cleanTree, join(externalTree, '.git'), emptyScratch])
       mkdirSync(dir, { recursive: true });
+    symlinkSync(tmpFile, join(job, 'src.ts'));
     writeFileSync(join(nestedTree, '.git'), 'gitdir: synthetic\n');
     symlinkSync(cleanTree, join(checkout, 'out'));
     for (const path of [join(checkout, 'notes.md'), join(checkout, 'out', 'notes.md'), join(nestedTree, 'notes.md')]) {
-      for (const result of scratchWrites(path)) assert.ok(result?.block, path);
+      assert.ok(write(path)?.block, path);
     }
+    const projectTasks = join(projectTmp, 'tasks');
     for (const command of [
-      `rm -r "${container}"`, `rm -r "${checkout}"`, `cp -r "${container}" "${tasks}/new-tree"`,
-      `rmdir -p "${cleanTree}"`, `rmdir --parents "${cleanTree}"`,
-      `cp -r "${cleanTree}" "${targetTree}"`, `mv "${cleanTree}" "${targetTree}"`,
+      `mv "${externalTree}" "${tasks}/new-tree"`, `cp -r "${emptyScratch}" "${projectTasks}/new-tree"`,
+      `rmdir "${cleanTree}"`, `rmdir -p "${cleanTree}"`, `cp -p "${source}" "${cleanTree}"`, `cp "${source}" "${job}"`,
+      `touch "${listing}" && printf x > "${projectTasks}/file.md"`,
+      `printf x > "${scratch}/repo-link/tmp/tasks/file.md"`,
     ]) assert.ok(bash(command)?.block, command);
     for (const command of [
-      `rmdir "${cleanTree}"`, `cp -p "${source}" "${targetTree}"`, `mv "${tmpFile}" "${targetTree}"`,
-      `cp -r "${cleanTree}" "${tasks}/new-tree"`, `mv "${cleanTree}" "${tasks}/new-tree"`,
+      `mv "${externalTree}" "${job}/new-tree"`, `cp -r "${externalTree}" "${scratch}/new-tree"`,
+      `rmdir "${emptyScratch}"`, `cp -p "${source}" "${scratch}"`,
     ]) assert.equal(bash(command), undefined, command);
+    assert.ok(guardTools('oracle', cleanTree, project, cwd).bash(`printf x > "${cleanTree}/report.md"`)?.block);
     writeFileSync(join(project, '.git', 'index'), 'invalid synthetic index');
-    for (const result of scratchWrites(join(projectTmp, 'tasks/X/file.md'))) assert.ok(result?.block, 'Git index read failed');
+    assert.ok(write(join(projectTmp, 'tasks/X/file.md'))?.block, 'Git index read failed');
   }
   assert.equal(existsSync(marker), false, 'guard must not execute the configured fsmonitor');
   assert.equal(Boolean(bash(`mkdir -p "${scratch}/nested" && cp "${source}" "${listing}"`)?.block), mode === 'strict');
   assert.equal(Boolean(bash(`echo x | tee -a "${listing}" >/dev/null`)?.block), mode === 'strict');
 });
 
-test('oracle refuses project tmp scratch writes outside a Git work tree', t => {
+test('oracle refuses native writes to project tmp/tasks outside a Git work tree', t => {
   const root = mkdtempSync('/tmp/hud-guard-');
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const project = join(root, 'non-git'), job = join(root, 'job');
   mkdirSync(join(project, 'tmp', 'tasks'), { recursive: true });
   mkdirSync(job);
   writeFileSync(join(project, '.gitignore'), '/tmp/tasks/\n');
-  const { scratchWrites } = guardTools('oracle', job, project, project);
-  for (const result of scratchWrites(join(project, 'tmp/tasks/file.md'))) assert.ok(result?.block);
+  const { write } = guardTools('oracle', job, project, project);
+  assert.ok(write(join(project, 'tmp/tasks/file.md'))?.block);
 });
 
-test('the installed pi worker refuses altered native write spellings but not Bash literals', async t => {
-  const pkg = piPackage();
-  if (!pkg) return t.skip('pi package not installed');
+function oracleJob(t) {
   const root = mkdtempSync('/tmp/hud-guard-');
   const jobId = 'j1111111111111111', job = join(root, 'jobs', jobId), cwd = join(root, 'repo');
   const previous = process.env.HUD_JOB_DIR;
@@ -296,7 +302,14 @@ test('the installed pi worker refuses altered native write spellings but not Bas
     session: join(job, 'session.jsonl'), explicitTools: true, tps: false,
   });
   process.env.HUD_JOB_DIR = job;
-  const { DefaultResourceLoader } = await import(pathToFileURL(join(pkg.root, 'dist/bundle/index.js')).href);
+  return { root, job, cwd };
+}
+
+test('the installed pi worker accepts native tmp/tasks documents but refuses altered spellings and Bash writes', async t => {
+  const pkg = piPackage();
+  if (!pkg) return t.skip('pi package not installed');
+  const { root, cwd } = oracleJob(t);
+  const { createWriteTool, DefaultResourceLoader } = await import(pathToFileURL(join(pkg.root, 'dist/bundle/index.js')).href);
   const loader = new DefaultResourceLoader({
     cwd, agentDir: join(root, 'pi'), noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
     additionalExtensionPaths: [resolve('integrations/pi/worker/hud-worker.mjs')],
@@ -306,8 +319,31 @@ test('the installed pi worker refuses altered native write spellings but not Bas
   assert.deepEqual(errors, []);
   const [hook] = extensions[0].handlers.get('tool_call');
   const write = path => hook({ toolName: 'write', input: { path } }, { cwd });
-  const nbsp = 'tmp/tasks/X/two\u00a0words.md';
-  assert.equal(write('tmp/tasks/X/two words.md'), undefined);
-  for (const path of [nbsp, '@tmp/tasks/X/file.md', 'tmp/tasks/X/../file.md']) assert.ok(write(path)?.block, path);
-  assert.equal(hook({ toolName: 'bash', input: { command: `printf x > "${join(cwd, nbsp)}"` } }, { cwd }), undefined);
+  const path = 'tmp/tasks/X/two words.md', content = 'Synthetic document\n';
+  assert.equal(write(path), undefined);
+  await createWriteTool(cwd).execute('synthetic-write', { path, content });
+  assert.equal(readFileSync(join(cwd, path), 'utf8'), content);
+  for (const altered of ['tmp/tasks/X/two\u00a0words.md', '@tmp/tasks/X/file.md', 'tmp/tasks/X/../file.md']) {
+    assert.ok(write(altered)?.block, altered);
+  }
+  assert.ok(hook({ toolName: 'bash', input: { command: `printf x > "${join(cwd, path)}"` } }, { cwd })?.block);
+});
+
+test('an unavailable pi write resolver is logged once without affecting hud_report', async t => {
+  const { job, cwd } = oracleJob(t);
+  const diagnostic = t.mock.method(console, 'error', () => {});
+  const handlers = new Map(), tools = new Map();
+  await installWorker({
+    on: (name, handler) => handlers.set(name, handler),
+    registerTool: tool => tools.set(tool.name, tool),
+  }, undefined, async () => { throw new Error('synthetic resolver load failure'); });
+  const hook = handlers.get('tool_call');
+  for (const path of ['tmp/tasks/X/file.md', join(job, 'report.md')]) {
+    assert.ok(hook({ toolName: 'write', input: { path } }, { cwd })?.block);
+  }
+  assert.equal(hook({ toolName: 'bash', input: { command: `touch "${job}/scratch"` } }, { cwd }), undefined);
+  assert.ok(tools.has('hud_report'));
+  assert.equal(hook({ toolName: 'hud_report', input: { text: 'Synthetic report' } }, { cwd }), undefined);
+  assert.equal(diagnostic.mock.callCount(), 1);
+  assert.match(diagnostic.mock.calls[0].arguments[0], /^\[hud-worker\] Pi write path resolver unavailable[^\r\n]*$/);
 });

@@ -139,7 +139,7 @@
       "number": 4,
       "title": "Oracle writes inside the project only through the native write tool; Bash scratch stays outside the project",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -150,19 +150,26 @@
         {
           "id": 1,
           "text": "Any oracle Bash write whose destination resolves inside a project root or worktree (including tmp/tasks, through mv, cp -r, rmdir, redirects or compound commands) is refused; Bash writes to /tmp, /dev/shm and the job directory still work",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "The native write tool can still create <root>/tmp/tasks/X/file.md, and the worker-guard/03 refusals (tracked, nested checkout, unstable spelling, outside tmp/tasks) still hold",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Net source lines go down; the refusal hint and the EN/ZH references describe the split",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T16:42:42.625Z",
+        "job": "j69ee69c7db0fcade",
+        "flow": "f69ee69c7db0fcade",
+        "replay_base": "5f8e3114f828255b6aa1479ecf64a76bbcdade0a",
+        "gates": 5
+      },
       "comments": [
         {
           "at": "2026-11-29T15:53:31.159Z",
@@ -171,7 +178,7 @@
         }
       ],
       "created_at": "2026-11-29T15:53:24.780Z",
-      "updated_at": "2026-11-29T15:53:31.159Z"
+      "updated_at": "2026-11-29T16:42:42.625Z"
     }
   ]
 }

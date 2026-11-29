@@ -19,8 +19,13 @@ export async function installWorker(pi: WorkerPi, agentQueue?: WorkerAgentQueue,
   if (Boolean(job.headless) === isTab || job.cli || job.role !== contract.role) {
     throw Error(`Expected the matching ${isTab ? 'tab' : 'headless'} pi job`);
   }
-  // If the host resolver is unavailable, the guard refuses native writes rather than guessing.
-  if (contract.guard) installGuard(pi, contract.guard, dir, job.project_root, await loadWriteResolver?.().catch(() => undefined));
+  if (contract.guard) {
+    const resolver = await loadWriteResolver?.().catch(() => undefined);
+    if (loadWriteResolver && typeof resolver !== 'function') {
+      console.error('[hud-worker] Pi write path resolver unavailable; native write disabled. Use hud_report to publish findings.');
+    }
+    installGuard(pi, contract.guard, dir, job.project_root, resolver);
+  }
   if (!job.selection_advisor) webSearch(pi, dirname(dirname(dir)));
   roleRuntime(pi, contract, undefined, Boolean(job.selection_advisor));
   if (contract.tps) trackTps(pi);
