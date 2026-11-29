@@ -63,8 +63,6 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
   queue on the engine, main-composed graphs, lead acceptance) is landing. Older holds are in
   [PENDING.md](PENDING.md#in-progress-2026-11-25).
 
-## Waiting for the owner
-
 ## Later (todo, not waiting)
 
 Parked work and todos go here. Items that block on an owner decision are owner requests, which the bar and panel
