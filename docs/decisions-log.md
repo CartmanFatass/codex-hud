@@ -21,6 +21,10 @@ separately attested owner decision. Short refs `DD.NN` expand to `D-2026-11-DD-N
   or bundled role uses `pi_args` (role-presets/17).
   Main, same day, within this decision: `--models` counts as a placement flag; a resume refuses any receipt whose
   `pi_args` carry placement flags, without comparing (no such receipt existed in `~/.hud/jobs`) (role-presets/18).
+- **D-2026-11-29-03** (§2.1 Roles): Owner: in the Roles editor, a role with any refused place is read-only; it shows
+  the diagnostic and the file to fix, and offers no edit or add for that role. Approved removal: the repair targets
+  for refused places (role-presets/17-18). Cause: ninth milestone round found both repair paths unsafe (council save
+  fails; a legacy file save re-activates the refused model) (role-presets/19).
 
 ## 2026-11-28
 
