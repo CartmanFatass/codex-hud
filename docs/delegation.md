@@ -69,7 +69,11 @@ agent proposes.
    owner matters pause without a wake; worker and reviewer questions start a temporary one-decision `lead` that answers
    (verified delivered) and closes. The orchestrator starts the run, receives only the one end notice (with the verdict
    and todo count) or an escalation under the run's configured escalation rule, and stays decoupled — runs keep going
-   even if the dispatching main session closes (D-2026-11-25-07, D-2026-11-26-02).
+   even if the dispatching main session closes (D-2026-11-25-07, D-2026-11-26-02). The second time a run escalates
+   the same kind of finding to main, main does not answer with another repair ticket. It stops the run and holds
+   the open repairs. It then has the structure designed first (an `oracle` inventory of every code path involved, one
+   shared module, and cut candidates for the owner), and writes refactor tickets with invariant acceptance and one
+   bounded review (D-2026-11-29-04).
 6. **Accept.** The orchestrator accepts work after verification; there is no routine ticket-level owner acceptance.
    Ask the owner only for what they must judge themselves (milestone scope, a value trade-off, a visible deletion, an
    irreversible act, or behaviour only they can try) and record it as an owner request in STATE's
@@ -130,7 +134,7 @@ job and the land read the same requirement.
 | --- | --- | --- |
 | orchestrator | Claude Code (this session) | grilling, slicing, briefs, integration, every decision |
 | implementer | role `imp` (Sol high, fixed; skill `hud-delegate`) | one slice each |
-| frontier implementer | role `frontier-imp` (Astra xhigh) | every repair job: repair tickets and repairs after a job closed (D-2026-11-27-06) |
+| frontier implementer | role `frontier-imp` (Astra xhigh) | paused by the owner (D-2026-11-29-04): repairs run on `imp` with `repairPreset` `sol`; earlier rule: every repair job (D-2026-11-27-06) |
 | innovator | role `innovator` (Carbon, oracle instructions, read-only) | weakly constrained divergent work: idea generation, several design directions, alternatives to compare; its output is input to a decision, never a settled sample or spec |
 | prototyper | role `prototyper` (Neon) | throwaway spikes and competing prototypes in scratch or an unlanded worktree, to answer "does this approach work / how does it feel"; never lands |
 | reviewer | role `reviewer`, one per review | milestone reviews and the risky cases above only |

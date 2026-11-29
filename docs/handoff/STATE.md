@@ -41,7 +41,7 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
 - 2026-11-26 (main session handing off): ticket batches run through `hud_tickets run` with lead acceptance
   (`handback_to: "lead"`); unattended trial 3 was clean and unattended/01 is done. Queues `chores` and `home-tidy`
   run on their own and leave one end notice on the run record (`hud_read({job: <flow>})`). imp: fixed `sol`
-  high, cap 3 (owner 2026-11-27); repairs go to `frontier-imp` (Astra xhigh).
+  high, cap 3 (owner 2026-11-27); repairs run on plain `sol` too (`repairPreset`, D-2026-11-29-04).
 - herdr fork (`~/projects/herdr-hud`, branch `hud`): installed 0.9.5-hud.f6236449 on the owner's word 2026-11-26
   (adds 23 dock, 25 collapsed-sidebar icons, 26 sidebar tree groups, 28 select-send via OSC 52, 29 cursor on
   reverse-video cells); live handoff needs `--import-exe ~/.local/bin/herdr --expected-version <v>`; rollback
