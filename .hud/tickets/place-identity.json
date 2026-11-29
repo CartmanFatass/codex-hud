@@ -238,7 +238,7 @@
       "number": 7,
       "title": "Legacy CLI resume uses recorded or defined instructions, never the role name (I4 repair)",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -252,17 +252,24 @@
         {
           "id": 1,
           "text": "A legacy CLI receipt for a role whose name differs from its instructions resumes the recorded native session with the recorded or defined instructions; no instructions filename is derived from the role name",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Versioned receipts and the legacy Pi flagged-receipt refusal behave as before",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T18:45:25.217Z",
+        "job": "j0fe7dc273f077e21",
+        "flow": "f0fe7dc273f077e21",
+        "replay_base": "0d1b983aef57dd27c4560fc840521d731feb2225",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T18:25:59.278Z",
-      "updated_at": "2026-11-29T18:25:59.278Z"
+      "updated_at": "2026-11-29T18:45:25.217Z"
     }
   ]
 }

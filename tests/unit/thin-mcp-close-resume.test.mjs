@@ -85,6 +85,45 @@ test('Imp closes without a read, resumes the exact Claude session, and escalates
   assert.equal(starts(f).at(-1).args.includes('--resume'), false);
 });
 
+for (const source of ['recorded launch', 'role definition', 'neither']) test(`legacy CLI resume: ${source} as a source of instructions`, async (t) => {
+  const { f, job, worker, report } = await cliFixture(t, 'claude', 900);
+  const dir = job.task_dir, id = cliState(dir).agent_session_id;
+  const roles = join(f.env.HUD_HOME, 'roles'), roleFile = join(roles, 'resumable.json');
+  const definition = json(roles, 'resumable.json');
+  assert.equal(definition.instructions, undefined, 'the legacy CLI definition implies implementer');
+  const instructionsArg = args => args[args.indexOf('--append-system-prompt-file') + 1];
+  const originalArgs = starts(f)[0].args;
+  assert.match(instructionsArg(originalArgs), /\/instructions\/implementer\.md$/);
+  resultValue(await report('Synthetic original report.'));
+  f.push(job.job, 'done');
+  await until(() => reaped(job) && dead(worker.pid), t.signal);
+
+  const { placement, launch_agent_args, ...legacy } = json(dir, 'job.json');
+  assert.equal(placement.version, 1);
+  if (source === 'recorded launch') legacy.launch_agent_args = launch_agent_args;
+  if (source === 'neither') fs.unlinkSync(roleFile);
+  else write(roleFile, JSON.stringify({ ...definition, agent: 'codex',
+    ...(source === 'recorded launch' && { instructions: 'oracle' }) }));
+  write(join(dir, 'job.json'), JSON.stringify(legacy));
+
+  const before = starts(f).length;
+  if (source !== 'neither') fakeCliWithChild(t, f);
+  const sent = await f.call('hud_send', { job: job.job, text: 'Synthetic legacy continuation.' });
+  if (source === 'neither') {
+    assert.equal(sent.ok, false);
+    assert.equal(sent.code, 'missing_resume_instructions');
+    assert.match(sent.reason, /no recorded or defined instructions.*resumable/i);
+    assert.equal(starts(f).length, before);
+    assert.deepEqual(json(dir, 'job.json'), legacy);
+    return;
+  }
+  assert.equal(sent.continuation, 'resumed', JSON.stringify(sent));
+  assert.equal(sent.job, job.job);
+  assert.equal(starts(f).length, before + 1);
+  const args = starts(f).at(-1).args;
+  assert.deepEqual(args.slice(args.indexOf('--') + 1), [...originalArgs.slice(originalArgs.indexOf('--') + 1), '--resume', id]);
+});
+
 test('a closed native resume queues at capacity without pinging and keeps its job and session', { timeout: 30_000 }, async t => {
   let responding = true;
   const { f, job, worker, report } = await cliFixture(t, 'claude', 1620, 'imp', { herdrPing: reply => { if (responding) reply(); } });

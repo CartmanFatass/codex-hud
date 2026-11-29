@@ -44,7 +44,7 @@ import { procStat } from '../../utils/proc.js';
 import {
   beginPrompt, cliWorkerTools, endPrompt, readTurn, saveTurn, REPORT_READ_EXIT, withDonePrompt, workerAlive, turnToken,
 } from '../cli-judge.js';
-import type { StandingBriefRef } from '../cli-worker-startup.js';
+import { recordedClaudeInstructions, type StandingBriefRef } from '../cli-worker-startup.js';
 import { defaultImpRoute, impPlacementSettings, repairImpRoute, pickImpRoute } from '../imp-routing.js';
 import { clearHeadlessSends, hasHeadlessSends, headlessFollowupReady, readHeadlessSends, writeHeadlessSends } from '../headless-sends.js';
 import type {
@@ -1695,9 +1695,9 @@ export async function resumeJob(current: Job, status: JobStatus, row: JobRow, me
     if (pending.length && !automatic && !answerRequest) return { ok: false, code: 'worker_reopening' };
     if (automatic && !pending.length) return;
     const result = await reopenJob(latest, fresh, row, message, matchKey, explicitKey, land, batch, answerRequest, automatic, answeredBy);
-    const conflict = result?.code === 'pi_placement_conflict' ? result.reason : undefined;
-    if (automatic && (!result || conflict) && !fs.existsSync(join(dir, jobFiles.stopRequested)))
-      writeCreateStatus(dir, { ...fresh, state: 'failed', exit_reason: conflict ?? 'Could not resume queued headless sends' });
+    const refusal = result?.code === 'pi_placement_conflict' || result?.code === 'missing_resume_instructions' ? result.reason : undefined;
+    if (automatic && (!result || refusal) && !fs.existsSync(join(dir, jobFiles.stopRequested)))
+      writeCreateStatus(dir, { ...fresh, state: 'failed', exit_reason: refusal ?? 'Could not resume queued headless sends' });
     return result;
   });
 }
@@ -1712,7 +1712,7 @@ async function startQueuedResume(id: string, admitted: () => void, pass: QueueAd
       matchKey, explicitKey, false, batch, undefined, automatic, 'orchestrator', { admitted, pass });
     if (result && 'queued' in result) return { started: false };
     if (result && 'ok' in result && result.ok) return { started: true };
-    const reason = result?.code === 'pi_placement_conflict' ? result.reason
+    const reason = result?.code === 'pi_placement_conflict' || result?.code === 'missing_resume_instructions' ? result.reason
       : result && 'error' in result && result.error || 'Could not reopen the queued native session';
     const restored = removeQueuedJob(dir, readCachedStatus(job.job).status?.state);
     if (automatic && !result && (restored === 'resume_cancelled' || hasHeadlessSends(dir)))
@@ -1737,15 +1737,25 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
   if (conflict) return { ok: false, code: 'pi_placement_conflict' as const, reason: conflict };
   const identity = resumeIdentity(current, status);
   if (!identity) return;
-  let role: LaunchRole = current.placement?.role ?? { role: current.role, instructions: current.role === 'imp' ? 'implementer' : current.role };
-  if (!current.placement && place.harness === 'pi') {
+  let role: LaunchRole;
+  if (current.placement) role = current.placement.role;
+  else {
+    let recorded: ReturnType<typeof readContract> | undefined;
     try {
-      const recorded = readContract(dir);
-      if (recorded.role === current.role) {
-        role = { ...role, instructions: recorded.instructions };
-        if (!place.pi_role && recorded.tab) place = { ...place, pi_role: recorded.tab.profile };
-      }
+      const contract = readContract(dir);
+      if (contract.role === current.role) recorded = contract;
     } catch { /* Older workers may not have persisted a contract. */ }
+    if (place.harness === 'pi') {
+      role = { role: current.role, instructions: recorded?.instructions ?? (current.role === 'imp' ? 'implementer' : current.role) };
+      if (!place.pi_role && recorded?.tab) place = { ...place, pi_role: recorded.tab.profile };
+    } else {
+      const fromArgs = place.agent === 'claude' ? recordedClaudeInstructions(current.launch_agent_args?.at(-1)?.args) : undefined;
+      // Use the definition for instructions only; native placement remains the receipt's.
+      const instructions = recorded?.instructions ?? fromArgs ?? registry(roleCwd(current)).roles(true).get(current.role)?.instructions;
+      if (instructions === undefined) return { ok: false, code: 'missing_resume_instructions' as const,
+        reason: `No recorded or defined instructions for legacy CLI role ${current.role}` };
+      role = { role: current.role, instructions };
+    }
   }
   const priorSession = current.headless ? null : slice(join(dir, jobFiles.session), 8192);
   if ((!current.headless && (!priorSession || priorSession.truncated)) || fs.existsSync(join(dir, jobFiles.stopRequested)) ||

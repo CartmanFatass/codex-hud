@@ -1,12 +1,26 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { writePrivateFile } from '../utils/atomic-fs.js';
 import type { RolePlace } from '../roles/roster.js';
 import { selectionAdvisorInstructions } from '../roles/selection-advisor-prompt.js';
 import { jobFiles } from './paths.js';
 import { briefPrompt, readInlineText } from './brief-prompt.js';
 import { codexWorkerMcp } from './codex-worker-mcp.js';
+
+const claudeInstructionsFlag = '--append-system-prompt-file';
+
+/** Recover the bundled name, not the old installation path, from complete Claude startup arguments. */
+export function recordedClaudeInstructions(args: readonly string[] | undefined): string | undefined {
+  if (!Array.isArray(args)) return;
+  // Claude appends the resume pair after startup args. Inspect the startup tail so a caller's earlier flags
+  // and a truncated launch history are not mistaken for HUD's instructions.
+  const end = args.at(-2) === '--resume' ? args.length - 2 : args.length;
+  const path = args[end - 1];
+  if (args[end - 2] === claudeInstructionsFlag && typeof path === 'string' && isAbsolute(path) &&
+      basename(dirname(path)) === 'instructions' && path.endsWith('.md'))
+    return basename(path).slice(0, -3) || undefined;
+}
 
 export interface StandingBriefRef {
   path: string;
@@ -93,7 +107,7 @@ export function cliWorkerStartup(place: RolePlace, cwd: string, dir: string, ins
     const args = ['--strict-mcp-config', '--mcp-config', file];
     if (advisor) return { args: [...args, '--tools', '', '--setting-sources', '', '--system-prompt', selectionAdvisorInstructions], prompt };
     return isHerdrAgentArg(instructions)
-      ? { args: [...args, '--append-system-prompt-file', instructions], prompt }
+      ? { args: [...args, claudeInstructionsFlag, instructions], prompt }
       : { args, prompt: firstPromptWithRole(briefPath, instructions) };
   }
 
