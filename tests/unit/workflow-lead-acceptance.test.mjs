@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { ProjectCollector } from '../../dist/collectors/project-board.js';
 import { answerTicketQueueHandback, cancelTicketQueueRun, startTicketQueue } from '../../dist/mcp/ticket-queue.js';
-import { writeTicketQueue } from '../../dist/mcp/ticket-queue-state.js';
+import { readTicketQueue, writeTicketQueue } from '../../dist/mcp/ticket-queue-state.js';
 import { countProjectWaitingRuns, executionSnapshot } from '../../dist/collectors/execution.js';
 import { stripAnsi } from '../../dist/render/colors.js';
 import { executionRows } from '../../dist/render/execution-view.js';
@@ -1315,20 +1315,28 @@ test('refused acceptance lead closes do not stop same-run repair and finish or s
   f.git(f.root, 'commit', '-qm', 'Land another feature');
   const unrelated = f.git(f.root, 'rev-parse', 'HEAD');
 
+  const repairRoot = f.job(repairTicketJob).worktree.root;
+  writeFixtureFile(join(repairRoot, 'repair-code.txt'), 'Synthetic first repair patch.\n');
+  f.git(repairRoot, 'add', 'repair-code.txt');
+  f.git(repairRoot, 'commit', '-qm', 'First repair patch');
+  const source = f.git(repairRoot, 'rev-parse', 'HEAD');
   await f.settle(repairTicketJob);
   await until(() => f.flow(flow).review_job && f.flow(flow).review_job !== review1, 15_000);
-  const q = f.flow(flow), review2 = q.review_job;
+  const q = readTicketQueue(f.home, flow), review2 = q.review_job;
   const repairLand = f.flow(q.tickets[1].land).landed_sha;
+  const repairFirst = f.git(f.root, 'rev-parse', `${repairLand}^`);
+  assert.notEqual(repairFirst, source, 'review uses the published cherry-pick, not the worker SHA');
+  assert.deepEqual(q.tickets[1].land_commit.shas, [repairFirst, repairLand]);
   assert.ok(f.git(f.root, 'log', '--format=%H', `${q.start_head}..HEAD`).split('\n').includes(unrelated));
   const brief = fs.readFileSync(join(f.dir(review2), 'brief.md'), 'utf8');
   assert.ok(!brief.includes(unrelated));
   assert.deepEqual(brief.split('\n').filter(line => line.includes(`${q.start_head}..HEAD`)), [
     `Context range (includes other features' commits): ${q.start_head}..HEAD`,
   ]);
-  const combined = `git show ${firstLand} ${repairLand} --`;
+  const combined = `git show ${firstLand} ${repairFirst} ${repairLand} --`;
   const commands = [
     `- sample/01: \`git show --stat ${firstLand}\``,
-    `- sample/02: \`git show --stat ${repairLand}\` (new since previous review)`,
+    `- sample/02: \`git show --stat ${repairFirst} ${repairLand}\` (new since previous review)`,
     `Combined file-scoped diff (append paths after \`--\` to narrow): \`${combined}\``,
   ];
   const gitShows = text => text.split('\n').filter(line => line.includes('git show'));
@@ -1345,6 +1353,8 @@ test('refused acceptance lead closes do not stop same-run repair and finish or s
   const patch = f.git(f.root, ...combined.split(' ').slice(1), 'sample-02.txt');
   assert.match(patch, /\+Synthetic implementation\./);
   assert.doesNotMatch(patch, /sample-01\.txt|other-feature\.txt/);
+  const codePatch = f.git(f.root, ...combined.split(' ').slice(1), 'repair-code.txt');
+  assert.match(codePatch, /\+Synthetic first repair patch\./);
   await f.settleReview(review2);
 
   await until(() => f.flow(flow).active_lead?.kind === 'accept', 15_000);
@@ -1367,6 +1377,23 @@ test('refused acceptance lead closes do not stop same-run repair and finish or s
   assert.equal(read1.changes.length, 1);
   assert.match(read1.changes[0], /Verdict: finish: Repair verified and clean\. Todo: 1\. Unclosed leads: 2\./);
   assert.equal((await f.call('hud_read', { job: flow })).changes, undefined);
+});
+
+test('legacy review scope uses the stored land tip or says it is unavailable', () => {
+  const sha = 'a'.repeat(40);
+  const q = {
+    flow: 'q0000000000000009', root: '/tmp/synthetic', feature: 'sample', start_head: 'b'.repeat(40),
+    tickets: [
+      { ticket: 'sample/01', landed: true, land_commit: { sha, flow: 'f0000000000000009', created_at: '', round: 0 } },
+      { ticket: 'sample/02', landed: true },
+    ].map(item => ({ ...item, path: `/tmp/synthetic/${item.ticket}` })),
+  };
+  const { task } = buildReviewBrief(q, 'Synthetic review');
+  assert.deepEqual(task.split('\n').filter(line => /git show|land commit unavailable/.test(line)), [
+    `- sample/01: \`git show --stat ${sha}\``,
+    '- sample/02: land commit unavailable',
+    `Combined file-scoped diff (append paths after \`--\` to narrow): \`git show ${sha} --\``,
+  ]);
 });
 
 for (const [choice, decision, reason] of [

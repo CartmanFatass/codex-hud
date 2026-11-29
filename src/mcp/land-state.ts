@@ -42,6 +42,8 @@ export interface LandFlow {
   state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'; step: string;
   pid: number; start: string; created_at: string; updated_at: string; step_started_at?: string;
   base_sha?: string; source_sha: string; tested_sha?: string; landed_sha?: string; records_sha?: string; replayed_onto?: string; cleanup_note?: string; error?: string; tail?: string[];
+  /** This job's published commits in order, excluding other train passengers. */
+  landed_commits?: string[];
   tested_tree?: string; published_tree?: string; base_moves?: number;
   train?: string; published_sha?: string; single?: true;
   boarded?: { flow: string; pid: number; start: string };

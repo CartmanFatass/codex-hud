@@ -470,6 +470,14 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
       current = await mainTip();
       if (current === target) break;
     }
+    // Use the final replay base and each passenger's own boundary, not the shared train tip.
+    const publishedCommits = new Map<LandFlow, string[]>();
+    let previous = target;
+    for (const row of members) {
+      const tip = trainTips?.get(row) ?? landed;
+      publishedCommits.set(row, await picksFor(previous, tip));
+      previous = tip;
+    }
     const mainRoot = fs.realpathSync(main);
     const groups = prepareLandRecords(mainRoot, home, members);
     const trackerFilters = new Map([[mainRoot, filters]]);
@@ -550,6 +558,8 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
         if (trainTips) row.published_sha = landed;
         const tip = trainTips?.get(row);
         row.landed_sha = !tip || tip === preAmend ? landed : tip;
+        // Landing records amend the last commit; only that passenger's SHA changes.
+        row.landed_commits = publishedCommits.get(row)!.map(sha => sha === preAmend ? landed : sha);
         row.landed_at = at;
         delete row.publish_pending;
         writeLand(home, row);

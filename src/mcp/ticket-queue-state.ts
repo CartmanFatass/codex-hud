@@ -152,7 +152,7 @@ export interface TicketQueueItem {
   /** ISO timestamp when this ticket landed. */
   landed_at?: string;
   /** Published commit evidence kept even if the land receipt ages out. */
-  land_commit?: { sha: string; flow: string; created_at: string; round: number };
+  land_commit?: { sha: string; shas?: string[]; flow: string; created_at: string; round: number };
   /** ISO timestamp when a worker question for this ticket was answered. */
   answered_at?: string;
   /** ISO timestamp of the latest station transition (landed, failed, held, unheld, answered). */
@@ -168,7 +168,8 @@ export interface TicketQueueItem {
   failed?: TicketItemFailure;
 }
 export function queueLandCommit(land: LandFlow, round: number): TicketQueueItem['land_commit'] {
-  return land.landed_sha ? { sha: land.landed_sha, flow: land.flow, created_at: land.created_at, round } : undefined;
+  if (!land.landed_sha) return undefined;
+  return { sha: land.landed_sha, shas: land.landed_commits, flow: land.flow, created_at: land.created_at, round };
 }
 
 export function recordCompletedLand(item: TicketQueueItem, land: LandFlow, round: number, now = new Date().toISOString()) {

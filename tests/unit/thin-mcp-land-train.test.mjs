@@ -4,6 +4,8 @@ import { once } from 'node:events';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { recordCompletedLand } from '../../dist/mcp/ticket-queue-state.js';
+import { buildReviewBrief } from '../../dist/mcp/workflow-lead.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { tryAbstractLock, withAbstractLock } from '../../dist/utils/abstract-lock.js';
 import { stopChild } from '../helpers/process-cleanup.mjs';
@@ -20,7 +22,7 @@ async function trainCheckout(t, gate = 'true') {
   ${gate}`], { after: ['git rev-parse HEAD >> "$HOME/after-heads"'] });
   const log = file => fs.readFileSync(join(f.env.HOME, file), 'utf8').trim().split('\n');
   const rows = [];
-  const add = (name, { ticket, conflict, start = f.base_head } = {}) => {
+  const add = (name, { ticket, conflict, second, start = f.base_head } = {}) => {
     const suffix = (0x345 - rows.length).toString(16).padStart(6, '0'), id = `j${suffix.padStart(16, '0')}`;
     const label = `train-${suffix}`, root = join(`${f.main}-wt`, label), branch = `wt/${label}`;
     f.git(f.main, 'worktree', 'add', '-qb', branch, root, start);
@@ -29,6 +31,9 @@ async function trainCheckout(t, gate = 'true') {
     if (conflict) {
       fs.writeFileSync(join(root, 'overlap'), `${name}\n`);
       f.git(root, 'commit', '-qam', `overlap ${name}`);
+    } else if (second) {
+      fs.appendFileSync(join(root, name), 'Second patch.\n');
+      f.git(root, 'commit', '-qam', `${name} part 2`);
     }
     const dir = jobDir(f, id); fs.mkdirSync(dir, { recursive: true });
     const receipt = JSON.parse(fs.readFileSync(join(jobDir(f), 'job.json')));
@@ -67,15 +72,25 @@ test('land train gates and pushes two queued jobs once, with a ticket record and
     { number: 2, title: 'Sample 2', status: 'ready-for-agent', owner_try: false },
   ]);
   f.git(f.main, 'add', ticketFile); f.git(f.main, 'commit', '-qm', 'seed tickets');
-  const jobs = ['alpha', 'beta'].map((name, i) => f.add(name, { ticket: `train/0${i + 1}` }));
+  const jobs = ['alpha', 'beta'].map((name, i) => f.add(name, { ticket: `train/0${i + 1}`, second: true }));
   const { blocker, flows } = await f.release(jobs);
   const [first, ...rows] = await f.complete([blocker, ...flows]);
   const tip = f.git(f.remote, 'rev-parse', 'base');
   assert.deepEqual(f.log('gate-heads'), [first.landed_sha, rows[0].tested_sha]);
   assert.deepEqual(f.log('after-heads'), [first.landed_sha, tip]);
   assert.equal(f.git(f.main, 'rev-parse', 'base'), tip);
-  assert.equal(f.git(f.main, 'log', '--format=%s', '--reverse', `${first.landed_sha}..base`), 'alpha\nbeta');
+  assert.equal(f.git(f.main, 'log', '--format=%s', '--reverse', `${first.landed_sha}..base`), 'alpha\nalpha part 2\nbeta\nbeta part 2');
+  const published = f.git(f.main, 'log', '--format=%H', '--reverse', `${first.landed_sha}..base`).split('\n');
   for (const [i, row] of rows.entries()) {
+    const own = published.slice(i * 2, i * 2 + 2);
+    assert.deepEqual(row.landed_commits, own);
+    const item = { ticket: `train/0${i + 1}`, path: join(f.main, ticketFile), job: row.job };
+    recordCompletedLand(item, row, 0);
+    const { task } = buildReviewBrief({ flow: 'q0000000000000001', root: f.main, feature: 'train', tickets: [item] }, 'Synthetic review');
+    assert.deepEqual(task.split('\n').filter(line => line.includes('git show')), [
+      `- ${item.ticket}: \`git show --stat ${own.join(' ')}\``,
+      `Combined file-scoped diff (append paths after \`--\` to narrow): \`git show ${own.join(' ')} --\``,
+    ]);
     assert.equal(row.train, flows[0]); assert.equal(row.job, jobs[i].id); assert.equal(row.source_sha, jobs[i].source);
     assert.equal(row.tested_sha, rows[0].tested_sha); assert.equal(row.published_sha, tip);
     assert.equal(row.tested_tree, f.git(f.main, 'rev-parse', `${row.tested_sha}^{tree}`));

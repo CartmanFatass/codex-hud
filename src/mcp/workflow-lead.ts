@@ -162,16 +162,19 @@ export function buildReviewBrief(q: TicketQueue, stepTask: string) {
   const evidence = landed.map(item => ({ item, ...landedEvidence(item) }));
   const round = q.repair_rounds ?? 0;
   const previousRound = q.reviews?.filter(review => review.round < round).at(-1)?.round ?? round - 1;
-  const commits = crossRepo ? [] : evidence.map(({ item, land }) => ({
-    item,
-    commit: item.land_commit ?? (land && queueLandCommit(land, item.round ?? 0)),
-    at: item.landed_at ?? land?.landed_at ?? land?.updated_at ?? '',
-  })).sort((a, b) => {
+  const commits = crossRepo ? [] : evidence.map(({ item, land }) => {
+    const commit = item.land_commit ?? (land && queueLandCommit(land, item.round ?? 0));
+    return {
+      item, commit,
+      shas: commit ? commit.shas ?? [commit.sha] : [],
+      at: item.landed_at ?? land?.landed_at ?? land?.updated_at ?? '',
+    };
+  }).sort((a, b) => {
     if (!a.commit || !b.commit) return Number(!a.commit) - Number(!b.commit);
     // Train passengers publish at the same time, in land admission order.
     return a.at.localeCompare(b.at) || compareLandAdmission(a.commit, b.commit);
   });
-  const shas = commits.flatMap(({ commit }) => commit ? [commit.sha] : []);
+  const shas = commits.flatMap(entry => entry.shas);
   const fromJobs: string[] = [];
   const lines = [
     stepTask,
@@ -179,8 +182,8 @@ export function buildReviewBrief(q: TicketQueue, stepTask: string) {
     `Feature: ${q.feature} (run ${q.flow}, round ${round + 1})`,
     ...(!crossRepo ? [
       'Review scope (landed commits in landing order):',
-      ...commits.map(({ item, commit }) => `- ${item.ticket}: ${commit
-        ? `\`git show --stat ${commit.sha}\`${round > 0 && commit.round > previousRound ? ' (new since previous review)' : ''}`
+      ...commits.map(({ item, commit, shas }) => `- ${item.ticket}: ${commit
+        ? `\`git show --stat ${shas.join(' ')}\`${round > 0 && commit.round > previousRound ? ' (new since previous review)' : ''}`
         : 'land commit unavailable'}`),
       ...(shas.length ? [`Combined file-scoped diff (append paths after \`--\` to narrow): \`git show ${shas.join(' ')} --\``] : []),
     ] : []),

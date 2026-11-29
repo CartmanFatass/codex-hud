@@ -341,7 +341,9 @@ test('a main commit on unrelated paths including STATE.md during the gate replay
   assert.match(done.result.content[0].text, new RegExp(`Replayed onto ${movedBase} \\(base moved from ${beforeBase}\\)`));
   assert.equal(f.git(f.remote, 'rev-parse', 'base'), state.landed_sha);
   assert.equal(f.git(f.main, 'rev-parse', 'base'), state.landed_sha);
-  assert.equal(f.git(f.remote, 'rev-list', '--count', `${movedBase}..base`), '2');
+  const published = f.git(f.remote, 'rev-list', '--reverse', `${movedBase}..base`).split('\n');
+  assert.equal(published.length, 2);
+  assert.deepEqual(state.landed_commits, published);
   assert.equal(f.git(f.main, 'merge-base', movedBase, state.landed_sha), movedBase);
   assert.match(f.git(f.remote, 'show', `base:${other}`), /Unrelated/);
   assertLandingRecord(f, ticket, movedBase, state.landed_sha);
