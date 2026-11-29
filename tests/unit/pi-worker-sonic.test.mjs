@@ -63,6 +63,19 @@ test('headless role section, active tools, model and thinking match the legacy p
   pi.getThinkingLevel = () => 'off'; assert.throws(() => pi.hooks.session_start({}, ctx), /Requested thinking/);
 });
 
+test('the native worker folds provider spelling but compares the full local ID exactly', () => {
+  const local = 'Family/A:High';
+  for (const authored of ['Lab', 'lAb']) {
+    const pi = host();
+    roleRuntime(pi, { ...job, instructions: 'sonic', model: `${authored}/${local}` }, reason => { throw Error(reason); });
+    for (const provider of ['LAB', 'lab', 'Other']) for (const id of [local, 'family/A:High', 'Family/A:high', 'A:High']) {
+      const start = () => pi.hooks.session_start({}, { model: { provider, id } });
+      if (provider !== 'Other' && id === local) assert.doesNotThrow(start);
+      else assert.throws(start, /Requested model/);
+    }
+  }
+});
+
 test('explicit private key import and DeepSeek search/fetch: only public tool inputs leave; errors do not quote upstream bodies', async t => {
   const home = temp(t), old = join(home, 'old-key'), dest = join(home, 'credentials.env'), output = [];
   fs.writeFileSync(old, 'synthetic-key\n');

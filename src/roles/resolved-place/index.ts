@@ -492,9 +492,7 @@ export const switchRevision = (disabled: ReadonlySet<string>) => JSON.stringify(
 export type PresetChange =
   | { op: 'select'; name: string | null }
   | { op: 'rename'; name: string }
-  | { op: 'create'; name: string; run: RolePlace[] }
   | { op: 'delete' }
-  | { op: 'run'; run: RolePlace[] }
   | { op: 'model'; index: number; model?: string };
 function namedRole(value: unknown): string | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
@@ -1060,7 +1058,7 @@ export function roleRegistry(
     const refused = roleRefusals(role);
     if (refused.length) throw new RefusedRoleEdit(refused);
   }
-  /** Preserve authored launch fields for valid chains. */
+  /** Private originals for encoding; draftRun only projects editable fields and handles. */
   function editableRun(role: Role): RolePlace[] {
     const { layers, presets } = sources.get(role)!;
     const layer = layers.at(-1)!;
@@ -1158,7 +1156,8 @@ export function roleRegistry(
         return { draft, next };
       }
     }
-    const creating = change.op === 'create' || (change.op === 'draft' && change.name !== undefined);
+    if (change.op !== 'draft' && change.op !== 'model' && change.op !== 'rename') throw new Error('Unsupported role edit');
+    const creating = change.op === 'draft' && change.name !== undefined;
     const patch = change.op !== 'rename' && !creating;
     const named = saved?.preset.run === role.run;
     const definition = change.op === 'rename' || (patch && named) ? saved : undefined;
@@ -1183,8 +1182,7 @@ export function roleRegistry(
         return place;
       });
     };
-    const input = change.op === 'run' || change.op === 'create' ? change.run :
-      change.op === 'draft' && !fieldsOnly ? draftInput(change.slots) : records;
+    const input = change.op === 'draft' && !fieldsOnly ? draftInput(change.slots) : records;
     if (!input.length) throw new Error('invalid role places: bad run places');
     if (change.op === 'model' && !original[change.index]) throw new Error('place not found');
     const instructions = reuse && definition

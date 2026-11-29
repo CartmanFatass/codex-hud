@@ -13,9 +13,11 @@ import {
   placeCatalog,
   placeKey,
   readExhausted,
+  readRoster,
   roleRegistry,
+  switchRevision,
 } from '../../dist/roles/roster.js';
-import { editPreset } from '../../dist/roles/role-control.js';
+import { controlFacts, editPreset } from '../../dist/roles/role-control.js';
 import { cleanupFixture, stopChild } from '../helpers/process-cleanup.mjs';
 
 const bundled = resolve('packages/hud-mcp');
@@ -150,8 +152,18 @@ test('chain saves seed from the shipped role, preserve existing fields, set 0600
   ];
   const otherCwd = join(s.root, 'plain-cwd');
   fs.mkdirSync(otherCwd);
-  const create = { role: 'imp', op: 'create', name: 'daily', run };
-  assert.equal(editPreset(s.hud, s.cwd, s.env, create, bundled).ok, false);
+  const open = () => {
+    const now = Date.now(), snapshot = readRoster(s.hud, otherCwd, now, { bundled, env: s.env });
+    const { revision, switches, editor } = controlFacts(snapshot.registry, s.hud, now, snapshot).roles.find(r => r.role === 'imp');
+    const target = (id, fields) => ({ ...editor.targets.find(t => t.target === id).intent, fields });
+    return { revision, switches, target };
+  };
+  const { target, ...evidence } = open();
+  const create = { role: 'imp', op: 'draft', name: 'daily', ...evidence, slots: [
+    target('cli:agy', { model: run[0].model, thinking: run[0].thinking }),
+    target('pi', { model: run[1].model }),
+  ] };
+  assert.equal(editPreset(s.hud, s.cwd, s.env, create, bundled).message, 'the project file is in force: o opens it');
   assert.deepEqual(editPreset(s.hud, otherCwd, s.env, create, bundled), { ok: true, preset: 'daily' });
   const writtenPath = join(s.hud, 'roles', 'imp.json');
   assert.equal(fs.statSync(writtenPath).mode & 0o777, 0o600);
@@ -179,7 +191,9 @@ test('chain saves seed from the shipped role, preserve existing fields, set 0600
     JSON.stringify({ ...written1, idle_grace_s: 1200, custom_note: 'keep-me', nested: { a: 1 } }, null, 2)
   );
   const updated = [{ harness: 'cli', agent: 'claude', model: 'sonnet', thinking: 'medium' }];
-  assert.equal(editPreset(s.hud, otherCwd, s.env, { role: 'imp', op: 'run', run: updated }, bundled).ok, true);
+  const { revision, switches, target: nextTarget } = open();
+  assert.equal(editPreset(s.hud, otherCwd, s.env, { role: 'imp', op: 'draft', revision, switches,
+    slots: [nextTarget('cli:claude', { model: updated[0].model, thinking: updated[0].thinking })] }, bundled).ok, true);
   const written2 = JSON.parse(fs.readFileSync(writtenPath, 'utf8'));
   assert.equal(written2.idle_grace_s, 1200);
   assert.equal(written2.custom_note, 'keep-me');
@@ -209,11 +223,13 @@ test('chain saves seed from the shipped role, preserve existing fields, set 0600
   assert.equal(imp.source_file, writtenPath);
 });
 
-test('chain save refuses symlinks, non-files, bad role names, and invalid run lists', (t) => {
+test('chain save refuses symlinks, non-files, bad role names, and invalid slot lists', (t) => {
   const s = makeSandbox(t);
   const registry = roleRegistry(s.hud, s.cwd, s.env, undefined, undefined, bundled);
   const opened = registry.roles().get('imp');
-  const save = (run = [{ harness: 'cli', agent: 'agy' }]) => registry.saveRoleEdit(opened, registry.revision(opened), { op: 'run', run });
+  const switches = switchRevision(registry.routing().disabled);
+  const save = (slots = [{ index: 0, fields: { model: 'Lab/Synthetic' } }]) =>
+    registry.saveRoleEdit(opened, registry.revision(opened), { op: 'draft', slots }, Date.now(), switches);
   const rolesDir = join(s.hud, 'roles');
   fs.mkdirSync(rolesDir, { recursive: true });
   const decoy = join(s.root, 'decoy.json');
@@ -243,12 +259,12 @@ test('chain save refuses symlinks, non-files, bad role names, and invalid run li
   assert.throws(() => save(), /symlink/);
   fs.unlinkSync(rolesDir);
 
-  // Bad role names and invalid run arrays.
+  // Bad role names and invalid slot lists.
   for (const badRole of ['', '.', '..', '../imp', 'a/b']) {
-    assert.equal(editPreset(s.hud, s.cwd, s.env, { role: badRole, op: 'run', run: [] }, bundled).ok, false);
+    assert.equal(editPreset(s.hud, s.cwd, s.env, { role: badRole, op: 'draft', slots: [] }, bundled).ok, false);
   }
   assert.throws(() => save([]), /invalid role places/);
-  assert.throws(() => save([{ harness: 'cli' }]), /invalid role places/);
+  assert.throws(() => save([{ index: 99 }]), /place not found/);
   assert.equal(fs.existsSync(rolesDir), false);
 });
 
@@ -258,10 +274,11 @@ test('clearExhausted removes the mark, keeps other marks, makes the place availa
   assert.equal(clearExhausted(s.hud, 'pi:gpt-6.1-sol', now), false);
   assert.equal(fs.existsSync(join(s.hud, 'exhausted.json')), false);
 
-  assert.equal(editPreset(s.hud, s.cwd, s.env, { role: 'imp', op: 'run', run: [
+  fs.mkdirSync(join(s.hud, 'roles'));
+  fs.writeFileSync(join(s.hud, 'roles', 'imp.json'), JSON.stringify({ role: 'imp', can_continue: true, run: [
     { harness: 'pi', pi_role: 'implementer', split: false, model: 'openai/gpt-6.1-sol' },
     { harness: 'cli', agent: 'agy', model: 'gemini-4-hydrogen-high' },
-  ] }, bundled).ok, true);
+  ] }));
   const piKey = placeKey({ harness: 'pi', model: 'openai/gpt-6.1-sol' });
   const agyKey = placeKey({ harness: 'cli', agent: 'agy', model: 'gemini-4-hydrogen-high' });
   markExhausted(s.hud, piKey, 'HTTP 429 rate limit', now);

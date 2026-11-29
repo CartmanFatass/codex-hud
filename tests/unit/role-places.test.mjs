@@ -309,9 +309,10 @@ test('a refused legacy single place cannot be converted on Save; a sibling role 
   assert.deepEqual(role.refused.map(({ reason, path }) => [reason, path]), [['bad pi fields', file]]);
   const reg = roleRegistry(home, f.root, f.env);
   const opened = reg.roles().get('imp');
-  assert.throws(() => reg.saveRoleEdit(opened, reg.revision(opened), { op: 'run', run: [{ ...place, split: false }] }),
+  const edit = { op: 'draft', slots: [{ index: 0 }] };
+  assert.throws(() => reg.saveRoleEdit(opened, reg.revision(opened), edit),
     error => error.message.includes('bad pi fields') && error.message.includes(file));
-  const blocked = editPreset(home, f.root, f.env, { role: 'imp', op: 'run', run: [{ ...place, split: false }], revision: 'stale' });
+  const blocked = editPreset(home, f.root, f.env, { role: 'imp', ...edit, revision: 'stale' });
   assert.equal(blocked.ok, false);
   assert.deepEqual(blocked.refused, role.refused);
 
@@ -432,7 +433,7 @@ test('Roles renders a council override with a refused inherited first seat as re
   assert.match(notice[0], /--model.*bad run places/);
   assert.ok(notice[0].includes(file));
   const changes = [{ op: 'select', name: 'sibling' }, { op: 'rename', name: 'other' }, { op: 'delete' },
-    { op: 'create', name: 'other', run: [sibling] }, { op: 'run', run: [sibling] }];
+    { op: 'draft', name: 'other', slots: [{ index: 0 }] }, { op: 'draft', slots: [{ index: 0 }] }];
   for (const edit of changes) assert.deepEqual(editPreset(home, f.root, f.env, { role: 'council', ...edit }).refused, council.refused);
   for (const op of ['preset', 'clear'])
     assert.deepEqual(editPlaces(home, f.root, f.env, { role: 'council', index: 0, op }, now).refused, council.refused);

@@ -21,7 +21,11 @@ import { markExhausted, placeKey, roleRegistry } from '../../dist/roles/roster.j
 import { createPanelActions } from '../../dist/panel/actions.js';
 import { cleanupFixture, stopChild } from '../helpers/process-cleanup.mjs';
 
-const saveRun = (s, role, run) => assert.equal(editPreset(s.hud, s.cwd, s.env, { role, op: 'run', run }).ok, true);
+const seedRun = (s, role, run) => {
+  const file = join('roles', `${role}.json`), owner = join(s.hud, file);
+  const { presets, ...shipped } = JSON.parse(fs.readFileSync(resolve('packages/hud-mcp', file), 'utf8'));
+  s.put(owner, { ...shipped, ...(fs.existsSync(owner) ? stored(s, role) : {}), run });
+};
 
 function select(state, item) {
   const { control } = state, { roles } = control;
@@ -93,7 +97,7 @@ const discover = (s, pi = MODEL_LISTS.pi) => {
 test('Control plane: what needs the owner first with the place the next job uses; healthy roles fold to names', async (t) => {
   const s = await setup(t, { healthyOpen: false, browserRoles: true });
   // reviewer gets a fallback; pro's first place is exhausted, so its next one is the one in use.
-  saveRun(s, 'reviewer', [{ harness: 'pi', pi_role: 'reviewer', split: false }, { harness: 'cli', agent: 'claude', model: 'opus', thinking: 'high' }]);
+  seedRun(s, 'reviewer', [{ harness: 'pi', pi_role: 'reviewer', split: false }, { harness: 'cli', agent: 'claude', model: 'opus', thinking: 'high' }]);
   markExhausted(s.hud, placeKey({ harness: 'bro', tool: 'jev-ask', provider: 'chatgpt', model: '6 Pro' }), 'quota exceeded', NOW);
   s.session.snap = await s.collector.collect(true, s.board, NOW);
   // Folded: a place at its limit (and where the next job goes), a role with nowhere to run, a role file that does not load; the rest are names.
@@ -176,7 +180,7 @@ test('Control plane keeps the long model field usable when the role list scrolls
   const s = await setup(t);
   const model = 'synthetic-provider/very-long-model-identifier-for-place-preview-20261117';
   const exhausted = { harness: 'cli', agent: 'claude', model, thinking: 'high' };
-  saveRun(s, 'reviewer', [exhausted, { harness: 'pi', pi_role: 'reviewer', split: false },
+  seedRun(s, 'reviewer', [exhausted, { harness: 'pi', pi_role: 'reviewer', split: false },
     { harness: 'cli', agent: 'agy', model: 'synthetic-fallback', thinking: 'low' }]);
   markExhausted(s.hud, placeKey(exhausted), 'quota exceeded', NOW);
   s.collector.refreshRoles(s.session.snap, NOW);
@@ -221,7 +225,7 @@ test('Classic expands only the selected role’s numbered chain; o opens a role�
   assert.match(s.text(), /imp → openai\/gpt-6\.2-sol/);
   assert.doesNotMatch(s.text(), /^› 1 ◉/m);
   assert.deepEqual((await s.press('o')).action, { type: 'open-files', files: [resolve('packages/hud-mcp/roles/imp.json')] });
-  saveRun(s, 'imp', [{ harness: 'pi', pi_role: 'implementer' }, { harness: 'pi', model: 'synthetic/backup' }]);
+  seedRun(s, 'imp', [{ harness: 'pi', pi_role: 'implementer' }, { harness: 'pi', model: 'synthetic/backup' }]);
   discover(s, ['openai/gpt-6.2-sol', 'synthetic/backup']);
   s.collector.refreshRoles(s.session.snap, NOW);
   await s.press(ENTER);
@@ -236,7 +240,7 @@ test('focused editable and project-pinned chains report unknown providers withou
   const model = 'ambiguous-model';
   discover(s, [`alpha/${model}`, `beta/${model}`]);
   const role = { role: 'imp', can_continue: true, run: [{ harness: 'pi', pi_role: 'implementer', model }] };
-  saveRun(s, 'imp', role.run);
+  seedRun(s, 'imp', role.run);
   for (const pinned of [false, true]) {
     if (pinned) {
       s.put(join(s.hud, 'projects.json'), { version: 1, projects: [{ root: fs.realpathSync(s.cwd) }] });
@@ -266,7 +270,7 @@ test('focused editable and project-pinned chains report unknown providers withou
 test('x clears a real quota mark immediately, but never from a draft index', async (t) => {
   const s = await setup(t);
   const first = { harness: 'cli', agent: 'agy', model: 'demo/cli' };
-  saveRun(s, 'imp', [first, { harness: 'pi', pi_role: 'implementer', model: 'demo/pi' }]);
+  seedRun(s, 'imp', [first, { harness: 'pi', pi_role: 'implementer', model: 'demo/pi' }]);
   markExhausted(s.hud, placeKey(first), 'HTTP 429', NOW);
   s.collector.refreshRoles(s.session.snap, NOW);
   focus(s);
@@ -341,7 +345,7 @@ const lines40 = (s, lang = 'en', height = 20) => plain(s.frame(40, lang, height)
 test('Control uses inherited model and thinking when known and a clickable arrow when unknown', async (t) => {
   const s = await setup(t, { shippedImp: false });
   for (const known of [true, false]) {
-    saveRun(s, 'imp', [{ harness: 'pi', pi_role: known ? 'implementer' : 'general' }]);
+    seedRun(s, 'imp', [{ harness: 'pi', pi_role: known ? 'implementer' : 'general' }]);
     s.collector.refreshRoles(s.session.snap, NOW);
     for (const panelLayout of ['classic']) for (const lang of ['en', 'zh']) {
       s.session.state = onControl(undefined, { prefs: { panelLayout } });
@@ -583,7 +587,7 @@ test('m on oracle → claude opens the flat picker and Enter saves the active pr
 
 test('CLI quick picker merges catalog and discovery; Edit place keeps inline Model and Thinking', async (t) => {
   const s = await setup(t);
-  saveRun(s, 'imp', [{ harness: 'cli', agent: 'agy', model: 'gemini-4-argon-high' }]);
+  seedRun(s, 'imp', [{ harness: 'cli', agent: 'agy', model: 'gemini-4-argon-high' }]);
   s.put(join(s.hud, 'display/model-lists.json'), { version: 1, fetchedAt: NOW, pi: MODEL_LISTS.pi,
     cli: { agy: ['gemini-synthetic-mid', 'gemini-4-argon-high'] } });
   s.collector.refreshRoles(s.session.snap, NOW);
@@ -612,7 +616,7 @@ test('CLI quick picker merges catalog and discovery; Edit place keeps inline Mod
   const inputs = ['', '探'.repeat(90), 'maverick', 'openai'];
   for (const pi of [false, true]) {
     if (pi) {
-      saveRun(s, 'imp', [{ harness: 'pi', pi_role: 'implementer', split: false, model: 'openai/gpt-6.1-sol' }]);
+      seedRun(s, 'imp', [{ harness: 'pi', pi_role: 'implementer', split: false, model: 'openai/gpt-6.1-sol' }]);
       s.collector.refreshRoles(s.session.snap, NOW);
       assert.equal(s.assignment('imp').harness, 'pi');
     }
@@ -762,11 +766,11 @@ test('an empty, stale or invalid run never writes half a chain, and a failed Sav
   assert.deepEqual(s.session.state.overlay.draft.run, []);
   assert.equal(fs.readFileSync(file, 'utf8'), original);
   await s.keys(ESC, ENTER, 'Nnightly', ENTER);
-  const revision = s.session.state.overlay.role.revision;
-  const invalid = editPreset(s.hud, s.cwd, s.env, { role: 'imp', revision, op: 'create', name: 'nightly', run: [
-    { harness: 'pi', pi_role: 'implementer' }, { harness: 'cli', agent: 'not-a-supported-target' },
+  const { revision, switches } = s.session.state.overlay.role;
+  const invalid = editPreset(s.hud, s.cwd, s.env, { role: 'imp', revision, switches, op: 'draft', name: 'nightly', slots: [
+    { target: 'cli:not-a-supported-target', offer: 'forged' },
   ] });
-  assert.match(invalid.reason, /bad cli fields/);
+  assert.equal(invalid.message, 'Target offer changed; reopen the action');
   assert.equal(fs.readFileSync(file, 'utf8'), original);
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(original), ownerChange: true }));
   const changed = fs.readFileSync(file, 'utf8'), inode = fs.statSync(file).ino;

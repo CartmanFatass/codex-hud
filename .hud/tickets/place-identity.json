@@ -426,10 +426,10 @@
         }
       ],
       "landing": {
-        "at": "2026-11-29T20:53:19.397Z",
-        "job": "jab7ad95dde7e453f",
-        "flow": "fab7ad95dde7e453f",
-        "replay_base": "7952411fbc783a33a70429da472a13e43c3da377",
+        "at": "2026-11-29T21:18:15.842Z",
+        "job": "j2b63863db5d77ffd",
+        "flow": "f2b63863db5d77ffd",
+        "replay_base": "2abfd5baa5e233a982e667f695eeea7a11c738bf",
         "gates": 5
       },
       "comments": [
@@ -442,10 +442,15 @@
           "at": "2026-11-29T20:53:19.397Z",
           "author": "land",
           "text": "Partial landing (fab7ad95dde7e453f, job jab7ad95dde7e453f): acceptance left unticked: #3 No public accessor returns authored raw role records (editableRun is private); the whole-run compatibility arm of editPreset is removed or its remaining caller is named in the report"
+        },
+        {
+          "at": "2026-11-29T21:18:15.842Z",
+          "author": "land",
+          "text": "Partial landing (f2b63863db5d77ffd, job j2b63863db5d77ffd): acceptance left unticked: #3 No public accessor returns authored raw role records (editableRun is private); the whole-run compatibility arm of editPreset is removed or its remaining caller is named in the report"
         }
       ],
       "created_at": "2026-11-29T20:20:42.711Z",
-      "updated_at": "2026-11-29T20:53:19.397Z"
+      "updated_at": "2026-11-29T21:18:15.842Z"
     },
     {
       "number": 11,

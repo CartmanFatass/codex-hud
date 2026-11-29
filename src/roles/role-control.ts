@@ -334,9 +334,8 @@ const editFailure = (error: unknown): EditOutcome => error instanceof RefusedRol
     error.message === 'Target offer changed; reopen the action')
     ? { ok: false, message: error.message }
     : { ok: false, message: 'could not save the change', reason: error instanceof Error ? error.message : String(error) };
-export type PresetEdit = { role: string } & EditEvidence & (Exclude<PresetChange, { op: 'run' | 'create' }> | ChainIntent);
-export function editPreset(hudHome: string, cwd: string, env: NodeJS.ProcessEnv,
-  edit: PresetEdit | ({ role: string } & EditEvidence & PresetChange), bundled = BUNDLED): EditOutcome {
+export type PresetEdit = { role: string } & EditEvidence & (PresetChange | ChainIntent);
+export function editPreset(hudHome: string, cwd: string, env: NodeJS.ProcessEnv, edit: PresetEdit, bundled = BUNDLED): EditOutcome {
   try {
     const now = Date.now(), { registry, configured } = readRoster(hudHome, cwd, now, { env, bundled });
     const role = configured.get(edit.role);
@@ -346,13 +345,13 @@ export function editPreset(hudHome: string, cwd: string, env: NodeJS.ProcessEnv,
     if (projectPinned(registry, role)) return { ok: false, message: 'the project file is in force: o opens it' };
     if ((edit.op === 'draft' || edit.revision !== undefined) && edit.revision !== registry.revision(role))
       return { ok: false, message: 'Role changed on disk; reopen the action' };
-    if (edit.op === 'create' || edit.op === 'rename') {
+    if (edit.op === 'rename') {
       if (!validPresetName(edit.name)) return { ok: false, message: 'bad preset name' };
       if (role.presets?.some((p) => p.name === edit.name)) return { ok: false, message: 'preset name already exists' };
     }
     registry.saveRoleEdit(role, edit.revision ?? registry.revision(role), edit, now, edit.switches,
       (context, catalog) => harnessOptions(role, context.table, catalog, bundled));
-    return { ok: true, preset: edit.op === 'run' || edit.op === 'model' ? undefined : edit.op === 'delete' ? null : edit.name };
+    return { ok: true, preset: edit.op === 'model' ? undefined : edit.op === 'delete' ? null : edit.name };
   } catch (error) {
     return editFailure(error);
   }

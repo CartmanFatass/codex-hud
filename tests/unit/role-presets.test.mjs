@@ -303,10 +303,10 @@ test('create and whole-chain saves only materialize the changed named chain and 
   const authored = { name: 'own', run: [{ harness: 'pi', pi_args: ['--verbose'], vendor_meta: { nested: true } }] };
   f.put(f.file, { ...f.own, presets: [authored], active_preset: 'own' });
   const evidence = () => {
-    const registry = f.registry(), role = registry.roles().get('imp');
-    const context = registry.routing();
+    const { registry, context, configured, view } = readRoster(f.hud, f.cwd, 0, { bundled, env: { PATH: '' } });
+    const role = configured.get('imp'), { fileChain, namedChains } = view.get('imp');
     assert.equal('editableRun' in registry, false);
-    assert.doesNotMatch(JSON.stringify(registry.draftRun(role, context)), /vendor_meta/);
+    assert.doesNotMatch(JSON.stringify([role, fileChain, [...namedChains], registry.draftRun(role, context)]), /vendor_meta/);
     return { revision: registry.revision(role), switches: switchRevision(context.disabled) };
   };
   const opened = evidence();
@@ -327,10 +327,12 @@ const readEdit = (f, role = 'imp', root = bundled) => {
   const snapshot = readRoster(f.hud, f.cwd, editClock, { bundled: root, env: { PATH: f.cwd } });
   const configured = snapshot.configured.get(role);
   const view = snapshot.view.get(role);
-  const save = (change, revision = snapshot.registry.revision(configured)) =>
+  const save = (change, revision = snapshot.registry.revision(configured), templates = []) =>
     snapshot.registry.saveRoleEdit(configured, revision, change, editClock,
-      change.op === 'draft' ? switchRevision(snapshot.context.disabled) : undefined);
-  return { ...view, configured, save, semanticView: () => snapshot.semanticView(configured),
+      change.op === 'draft' ? switchRevision(snapshot.context.disabled) : undefined, () => templates);
+  const saveOffers = (templates, name) => save({ op: 'draft', name, slots: templates.map(record =>
+    snapshot.registry.draftTarget(configured, snapshot.context, record).intent) }, undefined, templates);
+  return { ...view, configured, save, saveOffers, semanticView: () => snapshot.semanticView(configured),
     dispatch: () => plan({ registry: snapshot.registry, role: configured, now: editClock, context: snapshot.context }, { args: {} }) };
 };
 const launch = ({ origin, model, thinking, ...slot }) => ({ ...slot, model: model.value, thinking: thinking.value });
@@ -434,13 +436,13 @@ const replacement = [{ harness: 'cli', agent: 'agy', model: 'synthetic', args: [
 const moved = { ...lower, run: [{ ...lower.run[0], pi_role: 'architect' }] };
 
 for (const [label, initial, command, expected, selected] of [
-  ['replace a legacy single with a whole run', () => legacy, { op: 'run', run: replacement },
+  ['replace a legacy single with a whole run', () => legacy, before => before.saveOffers(replacement),
     () => ({ role: 'imp', can_continue: true, extra: 'legacy', idle_grace_s: 321, instructions: 'oracle', run: replacement }), null],
   ['reorder a file run', owner => ({ ...owner, run }), { op: 'draft', slots: [{ index: 1 }, { index: 0 }] },
     owner => ({ ...owner, run: [...run].reverse() }), null],
   ['rename an inherited chain', owner => ({ ...owner, active_preset: 'lower' }), { op: 'rename', name: 'renamed' },
     owner => ({ ...owner, active_preset: 'renamed', hidden_presets: ['lower'], presets: [local, { ...moved, name: 'renamed' }] }), 'renamed'],
-  ['create from an empty draft', owner => owner, { op: 'create', name: 'new', run: replacement },
+  ['create from an empty draft', owner => owner, before => before.saveOffers(replacement, 'new'),
     owner => ({ ...owner, active_preset: 'new', presets: [local, { name: 'new', run: replacement }] }), 'new'],
   ['copy an inherited chain', owner => ({ ...owner, active_preset: 'lower' }),
     { op: 'draft', name: 'copy', slots: [{ index: 0 }] },
@@ -471,7 +473,7 @@ for (const [label, initial, command, expected, selected] of [
   ].map(([path, value]) => { f.put(path, value); return [path, fs.readFileSync(path)]; });
   for (const bin of ['pi', 'agy', 'herdr', 'jev-flow']) fs.writeFileSync(join(f.cwd, bin), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
   const before = readEdit(f, 'imp', root);
-  const draft = before.save(typeof command === 'function' ? command(before) : command);
+  const draft = typeof command === 'function' ? command(before) : before.save(command);
   const after = readEdit(f, 'imp', root), actual = after.semanticView();
   assert.deepEqual(actual, draft.semanticView);
   assert.equal(actual.selected, selected);
@@ -490,7 +492,11 @@ test('stale revisions, newly off targets and mismatched serialized drafts write 
   assert.throws(() => before.save({ op: 'model', index: 0, model: 'Lab/Off' }), /Off targets/);
   assert.throws(() => before.save({ op: 'model', index: 0, model: 'Live/One' }, 'stale'), /changed on disk/);
   const run = [{ ...pi, model: 'Live/One', toJSON: () => ({ ...pi, model: 'Live/Two' }) }];
-  assert.throws(() => before.save({ op: 'run', run }), /differ from the draft/);
+  assert.throws(() => readEdit(f).saveOffers(run), /differ from the draft/);
+  for (const op of ['run', 'create']) {
+    assert.match(edit(f, { op, name: 'forged', run }).reason, /Unsupported role edit/);
+    assert.throws(() => before.save({ op, name: 'forged', run }), /Unsupported role edit/);
+  }
   assert.equal(fs.statSync(f.file).ino, inode);
   assert.deepEqual(fs.readFileSync(f.file), bytes);
   f.put(f.file, { ...f.own, note: 'edited externally' });
