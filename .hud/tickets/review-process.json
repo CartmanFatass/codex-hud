@@ -6,7 +6,7 @@
       "number": 1,
       "title": "Milestone review brief lists the run's landed commits instead of a start..HEAD range",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -17,22 +17,29 @@
         {
           "id": 1,
           "text": "The review brief of a run whose range contains other features' commits lists only the run's landed commits (with ticket ids and show commands) as review scope",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "In a repair round, the commits new since the previous review are marked; start..HEAD appears only as a labelled context range",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "EN and ZH references describe the review scope",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T15:18:37.163Z",
+        "job": "j64c37e2ab37e4b0c",
+        "flow": "f64c37e2ab37e4b0c-2",
+        "replay_base": "a2bf9115b94b046965c80d5fcf501b68a6de6feb",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T14:54:10.149Z",
-      "updated_at": "2026-11-29T14:54:10.149Z"
+      "updated_at": "2026-11-29T15:18:37.163Z"
     },
     {
       "number": 2,

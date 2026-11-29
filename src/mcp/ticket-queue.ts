@@ -25,7 +25,7 @@ import { jobCache } from './store/job-store.js';
 import { ensureJobWatcher } from './watch-pid.js';
 import {
   blockerHandbackItem, cancelTicketQueue, claimQueueTask, clearItemHold, clearQueueTask, escalatedQuestion, hasMainAcceptResume, isAcceptEscalation, isTicketQueueId, prepareTicketQueueRepair,
-  questionReply, QUEUE_TASK_TTL_MS, queueIds, readTicketQueue, recordDecision, syncBlockerHandback, ticketQueueNotice, ticketQueueView,
+  questionReply, QUEUE_TASK_TTL_MS, queueIds, readTicketQueue, recordCompletedLand, recordDecision, syncBlockerHandback, ticketQueueNotice, ticketQueueView,
   writeTicketQueue, type RunDecision, type TicketQueue, type TicketQueueItem,
 } from './ticket-queue-state.js';
 
@@ -102,15 +102,6 @@ function launchFailed(home: string, job: string | undefined) {
   try { return JSON.parse(fs.readFileSync(join(home, 'jobs', job, 'STATUS.json'), 'utf8'))?.exit_reason === 'dispatch_failed'; }
   catch { return false; }
 }
-function recordCompletedLand(item: TicketQueueItem, land: LandFlow, now: string) {
-  if (item.held && !land.ticket_queue) item.held_land = land.flow;
-  item.land = land.flow;
-  item.landed = true;
-  item.landed_at = item.changed_at = land.landed_at ?? land.updated_at ?? now;
-  item.base_moves = land.base_moves;
-  delete item.held;
-}
-
 function jobCreatedAtMs(home: string, job: string): number | null {
   try {
     const raw = JSON.parse(fs.readFileSync(join(home, 'jobs', job, jobFiles.job), 'utf8'))?.created_at;
@@ -277,13 +268,14 @@ export async function startTicketQueue(home: string, cwd: string, pane: string |
       state: 'working', tickets: resumed?.tickets.flatMap(item => {
         // Carried work is the successor's baseline, not work admitted by its repair decisions.
         const next = { ...item, round: 0, dispatch_queue: item.dispatch_queue ?? resumed.flow };
+        if (item.land_commit) next.land_commit = { ...item.land_commit, round: 0 };
         const recorded = item.land ? readLand(home, item.land) : null;
         const attempt = item.job ? landAttempt(home, item.job).prior : null;
         const land = (attempt?.job === item.job ? attempt : null) ?? (recorded?.job === item.job ? recorded : null);
         // Carry in-flight lands and adopt lands that completed while the predecessor was paused.
         if (!item.landed && land?.state === 'completed') {
           if (item.held && !land.ticket_queue) adoptedHeldLands.set(item.ticket, land);
-          recordCompletedLand(next, land, now);
+          recordCompletedLand(next, land, 0, now);
         } else if (!item.landed && land && activeLand(land)) {
           next.land = land.flow;
           if (item.held) {
@@ -322,7 +314,7 @@ export async function startTicketQueue(home: string, cwd: string, pane: string |
           if (predecessor.flow === resumed?.flow) {
             for (const item of predecessor.tickets) {
               const land = adoptedHeldLands.get(item.ticket);
-              if (item.held && !item.landed && land && land.job === item.job) recordCompletedLand(item, land, now);
+              if (item.held && !item.landed && land && land.job === item.job) recordCompletedLand(item, land, predecessor.repair_rounds ?? 0, now);
             }
           }
           if (predecessor.state === 'paused') predecessor.state = 'superseded';

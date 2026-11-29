@@ -59,6 +59,9 @@ export interface LandFlow {
 }
 /** The source job owns the ticket; the approved or final repair job supplies the landed report. */
 export const landReportJob = (land: LandFlow) => land.approval?.job ?? land.repairs?.at(-1)?.job ?? land.job;
+export function compareLandAdmission(a: Pick<LandFlow, 'created_at' | 'flow'>, b: typeof a) {
+  return a.created_at.localeCompare(b.created_at) || a.flow.localeCompare(b.flow);
+}
 
 export const isFlowId = (id: unknown): id is string => typeof id === 'string' && /^f[a-f0-9]{16}(?:-[1-9]\d*)?$/.test(id);
 export const retryableLand = (f: LandFlow) => !f.landed_sha && !f.publish_pending && (f.state === 'failed' || f.state === 'cancelled');

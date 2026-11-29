@@ -10,9 +10,9 @@ import type { AnswerResult } from '../collectors/panel-actions.js';
 import { storedTicket } from '../tickets/store.js';
 import { ticketApprovedRemovals } from './local-tickets.js';
 import { jobFiles } from './paths.js';
-import { landReportJob, readLand } from './land-state.js';
+import { compareLandAdmission, landReportJob, readLand } from './land-state.js';
 import { directory, findJob, hudHome, readCachedStatus, save } from './store/job-store.js';
-import { recordDecision, type RunTodoItem, type TicketQueue, type TicketQueueItem } from './ticket-queue-state.js';
+import { queueLandCommit, recordDecision, type RunTodoItem, type TicketQueue, type TicketQueueItem } from './ticket-queue-state.js';
 import type { OwnerApproval } from '../unattended/state.js';
 import { declaresNone, extractAssumedLines, extractReportNotes, frameGapDetails } from './report-notes.js';
 
@@ -145,33 +145,52 @@ function ticketSummaryLines(q: TicketQueue, item: Pick<TicketQueue['tickets'][nu
 }
 
 function landedEvidence(item: TicketQueueItem) {
-  let job = item.job;
-  if (item.land) {
-    const land = readLand(hudHome, item.land);
-    // Don't cite the original as landed evidence when the actual receipt isn't available.
-    job = land?.state === 'completed' && land.job === item.job ? landReportJob(land) : undefined;
-  }
-  if (!job) return {};
+  const receipt = item.land ? readLand(hudHome, item.land) : null;
+  const land = receipt?.state === 'completed' && receipt.job === item.job ? receipt : undefined;
+  // Don't cite the original as landed evidence when the actual receipt isn't available.
+  const job = item.land ? land && landReportJob(land) : item.job;
+  if (!job) return { land };
   const dir = directory(job);
   const checks = join(dir, jobFiles.checks);
-  return { job, report: join(dir, jobFiles.report), checks: fs.existsSync(checks) ? checks : undefined };
+  return { land, job, report: join(dir, jobFiles.report), checks: fs.existsSync(checks) ? checks : undefined };
 }
 
 export function buildReviewBrief(q: TicketQueue, stepTask: string) {
   const landed = q.tickets.filter(t => t.landed);
   const crossRepo = landed.some(item => item.repo && item.repo !== q.root);
   const local = landed.some(item => !item.repo || item.repo === q.root);
+  const evidence = landed.map(item => ({ item, ...landedEvidence(item) }));
+  const round = q.repair_rounds ?? 0;
+  const previousRound = q.reviews?.filter(review => review.round < round).at(-1)?.round ?? round - 1;
+  const commits = crossRepo ? [] : evidence.map(({ item, land }) => ({
+    item,
+    commit: item.land_commit ?? (land && queueLandCommit(land, item.round ?? 0)),
+    at: item.landed_at ?? land?.landed_at ?? land?.updated_at ?? '',
+  })).sort((a, b) => {
+    if (!a.commit || !b.commit) return Number(!a.commit) - Number(!b.commit);
+    // Train passengers publish at the same time, in land admission order.
+    return a.at.localeCompare(b.at) || compareLandAdmission(a.commit, b.commit);
+  });
+  const shas = commits.flatMap(({ commit }) => commit ? [commit.sha] : []);
   const fromJobs: string[] = [];
   const lines = [
     stepTask,
     '',
-    `Feature: ${q.feature} (run ${q.flow}, round ${(q.repair_rounds ?? 0) + 1})`,
-    ...(q.start_head && local ? [`${crossRepo ? 'Tracker diff range' : 'Diff range'}: ${q.start_head}..HEAD (inspect with \`git diff --stat ${q.start_head}..HEAD\`)`] : []),
+    `Feature: ${q.feature} (run ${q.flow}, round ${round + 1})`,
+    ...(!crossRepo ? [
+      'Review scope (landed commits in landing order):',
+      ...commits.map(({ item, commit }) => `- ${item.ticket}: ${commit
+        ? `\`git show --stat ${commit.sha}\`${round > 0 && commit.round > previousRound ? ' (new since previous review)' : ''}`
+        : 'land commit unavailable'}`),
+      ...(shas.length ? [`Combined file-scoped diff (append paths after \`--\` to narrow): \`git show ${shas.join(' ')} --\``] : []),
+    ] : []),
+    ...(q.start_head && local ? [crossRepo
+      ? `Tracker diff range: ${q.start_head}..HEAD (inspect with \`git diff --stat ${q.start_head}..HEAD\`)`
+      : `Context range (includes other features' commits): ${q.start_head}..HEAD`] : []),
     '',
     'Landed tickets and design intent:',
-    ...landed.map(item => {
+    ...evidence.map(({ item, job, report, checks }) => {
       const info = ticketSummaryLines(q, item);
-      const { job, report, checks } = landedEvidence(item);
       if (job && report && fs.existsSync(report)) fromJobs.push(job);
       const target = item.repo && item.repo !== q.root ? ` | target repo: ${item.repo} | land: ${item.land ?? 'none'}` : '';
       return `- ${item.ticket}: ${info.goal ?? item.path}${target} | report: ${report ?? 'no report'}${checks ? ` | checks: ${checks}` : ''}`;

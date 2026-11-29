@@ -6,6 +6,7 @@ import type { Cursor } from '../workflows/engine.js';
 import type { RunScope } from '../workflows/scope.js';
 import { requestStop, stopRequested } from '../workflows/store.js';
 import type { Job } from './job-contracts.js';
+import type { LandFlow } from './land-state.js';
 import type { TicketRole } from '../tickets/store.js';
 import type { OwnerApproval, UnattendedRun } from '../unattended/state.js';
 
@@ -150,6 +151,8 @@ export interface TicketQueueItem {
   blockers?: string[];
   /** ISO timestamp when this ticket landed. */
   landed_at?: string;
+  /** Published commit evidence kept even if the land receipt ages out. */
+  land_commit?: { sha: string; flow: string; created_at: string; round: number };
   /** ISO timestamp when a worker question for this ticket was answered. */
   answered_at?: string;
   /** ISO timestamp of the latest station transition (landed, failed, held, unheld, answered). */
@@ -164,6 +167,20 @@ export interface TicketQueueItem {
   held?: TicketItemHold;
   failed?: TicketItemFailure;
 }
+export function queueLandCommit(land: LandFlow, round: number): TicketQueueItem['land_commit'] {
+  return land.landed_sha ? { sha: land.landed_sha, flow: land.flow, created_at: land.created_at, round } : undefined;
+}
+
+export function recordCompletedLand(item: TicketQueueItem, land: LandFlow, round: number, now = new Date().toISOString()) {
+  if (item.held && !land.ticket_queue) item.held_land = land.flow;
+  item.land = land.flow;
+  item.landed = true;
+  item.landed_at = item.changed_at = land.landed_at ?? land.updated_at ?? now;
+  item.land_commit = queueLandCommit(land, round);
+  item.base_moves = land.base_moves;
+  delete item.held;
+}
+
 export const TICKET_QUEUE_STATES = ['working', 'completed', 'failed', 'cancelled', 'paused', 'stopped', 'superseded'] as const;
 
 export interface TicketQueue extends RunScope {

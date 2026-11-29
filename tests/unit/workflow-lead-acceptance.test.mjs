@@ -10,7 +10,7 @@ import { writeTicketQueue } from '../../dist/mcp/ticket-queue-state.js';
 import { countProjectWaitingRuns, executionSnapshot } from '../../dist/collectors/execution.js';
 import { stripAnsi } from '../../dist/render/colors.js';
 import { executionRows } from '../../dist/render/execution-view.js';
-import { buildAcceptPacket, buildRemovalAmbiguityPacket, extractReportNotes } from '../../dist/mcp/workflow-lead.js';
+import { buildAcceptPacket, buildRemovalAmbiguityPacket, buildReviewBrief, extractReportNotes } from '../../dist/mcp/workflow-lead.js';
 import { reportSignature } from '../../dist/roles/cli-turn.js';
 import { JOB_RETENTION_MS, pruneLandFlows } from '../../dist/runtime/work-retention.js';
 import { pinnedQueueJobs } from '../../dist/unattended/state.js';
@@ -1285,6 +1285,10 @@ test('refused acceptance lead closes do not stop same-run repair and finish or s
 
   await until(() => Boolean(f.flow(flow).review_job), 15_000);
   const review1 = f.flow(flow).review_job;
+  const firstLand = f.flow(f.flow(flow).tickets[0].land).landed_sha;
+  const firstBrief = fs.readFileSync(join(f.dir(review1), 'brief.md'), 'utf8');
+  assert.ok(firstBrief.includes(`- sample/01: \`git show --stat ${firstLand}\`\n`));
+  assert.doesNotMatch(firstBrief, /new since previous review/);
   await f.settleReview(review1);
 
   await until(() => f.flow(flow).active_lead?.kind === 'accept', 15_000);
@@ -1306,9 +1310,41 @@ test('refused acceptance lead closes do not stop same-run repair and finish or s
   assert.deepEqual(f.flow(flow).unclosed_leads.map(lead => lead.job), [lead1]);
   assert.equal((await f.call('hud_read', { job: flow })).changes, undefined);
 
+  writeFixtureFile(join(f.root, 'other-feature.txt'), 'Unrelated landing.\n');
+  f.git(f.root, 'add', 'other-feature.txt');
+  f.git(f.root, 'commit', '-qm', 'Land another feature');
+  const unrelated = f.git(f.root, 'rev-parse', 'HEAD');
+
   await f.settle(repairTicketJob);
   await until(() => f.flow(flow).review_job && f.flow(flow).review_job !== review1, 15_000);
-  const review2 = f.flow(flow).review_job;
+  const q = f.flow(flow), review2 = q.review_job;
+  const repairLand = f.flow(q.tickets[1].land).landed_sha;
+  assert.ok(f.git(f.root, 'log', '--format=%H', `${q.start_head}..HEAD`).split('\n').includes(unrelated));
+  const brief = fs.readFileSync(join(f.dir(review2), 'brief.md'), 'utf8');
+  assert.ok(!brief.includes(unrelated));
+  assert.deepEqual(brief.split('\n').filter(line => line.includes(`${q.start_head}..HEAD`)), [
+    `Context range (includes other features' commits): ${q.start_head}..HEAD`,
+  ]);
+  const combined = `git show ${firstLand} ${repairLand} --`;
+  const commands = [
+    `- sample/01: \`git show --stat ${firstLand}\``,
+    `- sample/02: \`git show --stat ${repairLand}\` (new since previous review)`,
+    `Combined file-scoped diff (append paths after \`--\` to narrow): \`${combined}\``,
+  ];
+  const gitShows = text => text.split('\n').filter(line => line.includes('git show'));
+  assert.deepEqual(gitShows(brief), commands);
+  // The caller has no access to the fixture worker's live receipts, and queue order need not be landing order.
+  const rebuilt = buildReviewBrief({ ...q, tickets: q.tickets.toReversed() }, 'Synthetic review').task;
+  assert.deepEqual(gitShows(rebuilt), commands);
+  const [local, repair] = q.tickets;
+  const repo = join(f.root, 'synthetic-target');
+  const mixed = buildReviewBrief({ ...q, tickets: [local, { ...repair, repo }] }, 'Synthetic review').task;
+  assert.deepEqual(gitShows(mixed), []);
+  assert.ok(mixed.includes(`Tracker diff range: ${q.start_head}..HEAD`));
+  assert.ok(mixed.includes(`target repo: ${repo} | land: ${repair.land}`));
+  const patch = f.git(f.root, ...combined.split(' ').slice(1), 'sample-02.txt');
+  assert.match(patch, /\+Synthetic implementation\./);
+  assert.doesNotMatch(patch, /sample-01\.txt|other-feature\.txt/);
   await f.settleReview(review2);
 
   await until(() => f.flow(flow).active_lead?.kind === 'accept', 15_000);

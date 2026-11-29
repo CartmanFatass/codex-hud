@@ -14,7 +14,7 @@ import { takeLease, type LandLease } from '../roles/lease.js';
 import { cachedReportSignature } from '../roles/report-meta.js';
 import type { CommandResult, Launch } from './land-custodian.js';
 import { neutralizeFilters, safeGitEnv, SAFE_GIT_ARGS } from '../utils/git-safety.js';
-import { activeLand, DEFAULT_LAND_TIMEOUT_S, isFlowId, LAND_APPROVAL_CHANGED, landAttempt, landFile, landOwnerGone, readLand, setLandStep, SPEC_CHANGE_REFUSAL, TICKET_DIFF_REFUSAL, writeLand, type LandFlow, type LandRerun } from './land-state.js';
+import { activeLand, compareLandAdmission, DEFAULT_LAND_TIMEOUT_S, isFlowId, LAND_APPROVAL_CHANGED, landAttempt, landFile, landOwnerGone, readLand, setLandStep, SPEC_CHANGE_REFUSAL, TICKET_DIFF_REFUSAL, writeLand, type LandFlow, type LandRerun } from './land-state.js';
 import { canRepairSealedStep } from '../workflows/engine.js';
 import { runLock, stopRequested } from '../workflows/store.js';
 import { withTicketStoreLock } from '../tickets/store.js';
@@ -623,7 +623,7 @@ export async function executeLand(home: string, own: LandFlow, cleanup: string[]
     if (!ids.length) return false;
     const base = await mainTip();
     const queue = [...ids.map(id => readLand(home, id)).filter(eligible), own]
-      .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.flow.localeCompare(b.flow));
+      .sort(compareLandAdmission);
     if (queue.length < 2) return false;
     const claimed: { row: LandFlow; boarded: LandFlow }[] = [];
     // Take per-flow runLock outside the receipt mutex so nested waits never stall waiters.

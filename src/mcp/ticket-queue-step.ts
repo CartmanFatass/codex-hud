@@ -32,7 +32,7 @@ import { firstFrameGap } from './report-notes.js';
 import { directory, findJob, hudHome, jobCache, jobs, readRow } from './store/job-store.js';
 import { ensureJobWatcher } from './watch-pid.js';
 import {
-  blockerHandbackItem, clearItemHold, escalatedQuestion, prepareTicketQueueRepair, questionReply, readTicketQueue, syncBlockerHandback,
+  blockerHandbackItem, clearItemHold, escalatedQuestion, prepareTicketQueueRepair, questionReply, readTicketQueue, recordCompletedLand, syncBlockerHandback,
   ticketQueueNotice, writeTicketQueue,
   type TicketHandback, type TicketHandbackKind, type TicketQueue, type TicketQueueItem,
 } from './ticket-queue-state.js';
@@ -1128,8 +1128,7 @@ function tickTicketQueue(
     if (land?.job === item.job) {
       if (item.land !== land.flow) { item.land = land.flow; changed = true; }
       if (land.state === 'completed') {
-        const at = land.landed_at ?? land.updated_at ?? new Date().toISOString();
-        item.landed = true; item.landed_at = at; item.changed_at = at; item.base_moves = land.base_moves; changed = true;
+        recordCompletedLand(item, land, q.repair_rounds ?? 0); changed = true;
       } else if (!activeLand(land)) {
         if (land.approval && land.error === LAND_APPROVAL_CHANGED && retryableLand(land)) {
           const repairJob = land.repairs?.at(-1)?.job;
