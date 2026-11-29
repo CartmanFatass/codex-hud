@@ -167,7 +167,7 @@ test('create refuses caller Pi placement flags and does not inherit placement ov
   for (const [pi_args, hint] of [
     [['--model', 'synthetic/caller'], /write model/], [['--MODEL=synthetic/caller'], /write model/],
     [['--ThInKiNg=low'], /write the thinking field/], [['--thinking'], /write the thinking field/],
-    [['--models', 'synthetic/caller'], /write model/],
+    [['--models', 'synthetic/caller'], /--models.*write model/], [['--MoDeLs=synthetic/caller'], /--models.*write model/],
   ]) {
     const result = await f.call('hud_create', { role: 'reviewer', task: 'Read only.', pi_args });
     assert.equal(result.code, 'invalid_arguments', pi_args[0]);

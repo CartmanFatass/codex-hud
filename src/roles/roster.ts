@@ -143,12 +143,12 @@ function normalizeHarness(value: unknown): unknown {
 function badStrings(value: unknown): boolean {
   return value !== undefined && (!Array.isArray(value) || value.some((item) => typeof item !== 'string'));
 }
-export const piPlacementFlag = /^--(model|thinking|provider)(?:=|$)/i;
-export function piPlacementRefusal(args: unknown, oneJob = false): string | undefined {
+const piPlacementFlag = /^--(models?|thinking|provider)(?:=|$)/i;
+export function piPlacementRefusal(args: unknown): string | undefined {
   if (!Array.isArray(args)) return;
   for (const arg of args) {
     if (typeof arg !== 'string') continue;
-    const flag = piPlacementFlag.exec(arg)?.[1]?.toLowerCase() ?? (oneJob && /^--models(?:=|$)/i.test(arg) ? 'models' : undefined);
+    const flag = piPlacementFlag.exec(arg)?.[1]?.toLowerCase();
     if (flag) return `--${flag} is not supported in pi_args; write ${flag === 'thinking' ? 'the thinking field' : 'model: "<provider>/<model>"'}`;
   }
 }
@@ -190,7 +190,7 @@ function badSkills(value: unknown): boolean {
     (!Array.isArray(skills) || skills.some((item) => typeof item !== 'string' || item.length === 0))
   );
 }
-function placeReason(
+export function placeReason(
   value: unknown,
   instructions: unknown,
   requireSplit: boolean
@@ -361,28 +361,29 @@ function normalizePlace(raw: Partial<RolePlace>, instructions: string | undefine
   return place;
 }
 type RefusedPlace = { index: number; reason: string };
-type AuthoredRun = { refused: RefusedPlace[]; piRole?: string };
+type AuthoredRun = { refused: RefusedPlace[]; places: RolePlace[] };
 function normalizeRole(parsed: Record<string, unknown>, path: string, providerNames: ReadonlyMap<string, string>,
   authoredRuns: WeakMap<RolePlace[], AuthoredRun>): Role {
   const rawInstructions = typeof parsed.instructions === 'string' ? parsed.instructions.trim() : undefined;
   const council = parsed.role === 'council';
   // Keep even an empty chain in its layer: a refusal must not uncover a lower-priority chain or preset.
   const normalizeRun = (authored: Partial<RolePlace>[], single = false) => {
-    const run: RolePlace[] = [], refused: RefusedPlace[] = [];
-    let piRole: string | undefined;
+    const run: RolePlace[] = [], refused: RefusedPlace[] = [], places: RolePlace[] = [];
     authored.forEach((place, index) => {
       const { reason } = placeReason(place, parsed.instructions, single);
       if (reason) refused.push({ index, reason });
       else run.push(normalizePlace(place, rawInstructions, providerNames));
-      if (place?.harness === 'pi' && isPiProfile(place.pi_role)) piRole ??= place.pi_role;
+      const harness = normalizeHarness(place?.harness);
+      if (harness === 'pi' || harness === 'bro' || harness === 'cli') places.push({ ...place, harness });
     });
-    authoredRuns.set(run, { refused, piRole });
+    authoredRuns.set(run, { refused, places });
     return run;
   };
   // Council keeps its file chain for display; the primary member is chosen after merging presets.
   const places = council ? (parsed.presets as RolePreset[] | undefined)?.[0]?.run ?? parsed.run : parsed.run;
   const run = Array.isArray(places) ? normalizeRun(places) : council ? [] : normalizeRun([parsed], true);
-  const primary = run[0], piRole = primary?.pi_role ?? authoredRuns.get(run)?.piRole;
+  const primary = run[0], piRole = primary?.pi_role ?? authoredRuns.get(run)?.places.find(
+    (place) => place.harness === 'pi' && isPiProfile(place.pi_role))?.pi_role;
   const instructions = rawInstructions ?? (!Array.isArray(parsed.run)
     ? piRole === 'architect' ? 'oracle' : piRole ?? (primary?.harness === 'cli' ? 'implementer' : undefined)
     : undefined);
@@ -989,7 +990,7 @@ export function roleRegistry(
     writeRoleRecord(rolesDir, target, next, owner ? raw : null);
   }
   return { roles, invalid, invalidRole, assignment, routing, placeDetails, convention, project, projectConfigIgnored,
-    revision, editableRun, refusedPlaces, authoredPiRole: (run: RolePlace[]) => authoredRuns.get(run)?.piRole, savePreset, setOptionalRoleEnabled };
+    revision, editableRun, refusedPlaces, authoredPlaces: (run: RolePlace[]) => authoredRuns.get(run)?.places ?? [], savePreset, setOptionalRoleEnabled };
 }
 
 const ROLE_SWITCH_LIMIT = 64 * 1024;

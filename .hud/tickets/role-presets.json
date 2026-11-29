@@ -856,6 +856,57 @@
       "comments": [],
       "created_at": "2026-11-29T11:52:14.826Z",
       "updated_at": "2026-11-29T12:24:24.050Z"
+    },
+    {
+      "number": 18,
+      "title": "Refuse `--models` as placement, drop the legacy resume comparison, keep authored add targets for empty chains",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [
+        "`--models` in pi place pi_args",
+        "resume of receipts whose pi_args carry placement flags (d-2026-11-29-02 and main's note under it)"
+      ],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets/17"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j0c553a131aa93984, findings 1-3; eighth round. Ruling under D-2026-11-29-02 (see main's note in docs/decisions-log.md).\n\n1. `--models` (any spelling, `=` form too) is a placement flag like `--model`, `--thinking` and `--provider`: refused per place with a hint at read time, and at `hud_create` for one-job overrides, through the same single list of placement flags (one constant, used by place validation, one-job validation and resume). Installed Pi selects the first scoped model when the default is out of scope, so a scoped place could start on a switched-off account.\n2. Resume: delete the per-flag legacy comparison in `src/mcp/dispatch/pi-resume-args.ts` (including the `:${thinking}` suffix equivalence). A receipt whose `pi_args` contain any placement flag is refused with one clear reason (`legacy Pi placement flags in pi_args; start a new job`). No such receipt exists on the owner machine. Receipts without placement flags resume as today. Keep this check off the fresh-launch path.\n3. Roles: when filtering leaves a role with no usable places, derive the group and add targets from the authored places (harness family and Pi profile / Flow kind as written), not from `role.instructions` and not from the filtered run. An all-refused Pi role offers a Pi add target with the authored `pi_role` that passes `placeReason` on save; a Flow-only role with a mistyped `kind` still offers the Flow add target. Never offer a target whose save would fail validation.\n\nTests: scoped `--models` place refused alone, siblings dispatch; one-job `--models` refused; legacy receipt with placement flags refused, receipt without them resumes; the reviewer's analyst/reviewer all-refused role offers a saveable `pi_role: reviewer` target; mistyped-kind Flow role offers the Flow target.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "`--models` is refused per place and per one-job override through one shared placement-flag list",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "A receipt with placement flags in pi_args refuses resume with one reason; the per-flag comparison code is gone",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "An all-refused role's add targets come from its authored places and save without a validation error",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "A Flow-only role with a mistyped kind still offers the Flow add target",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T12:47:43.611Z",
+        "job": "j0909e83b78ac6476",
+        "flow": "f0909e83b78ac6476",
+        "replay_base": "58f810002c3cf83dae605a0fa959b302a2e93813",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T12:35:07.675Z",
+      "updated_at": "2026-11-29T12:47:43.611Z"
     }
   ]
 }

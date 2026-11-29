@@ -184,46 +184,32 @@ test('question, follow-up and land repair reopen the same tabless pi session; ex
   assert.ok(noTab(f));
 });
 
-test('Pi resumes agreeing legacy args from the same receipt, but refuses a conflict before launch', { timeout: 30000 }, async t => {
+test('Pi resumes with extra args but refuses any legacy placement flag before launch', { timeout: 30000 }, async t => {
   const f = await fixture(t);
   f.overrideBin('pi', fakePi);
   const model = 'synthetic/override', thinking = 'low';
-  const job = await f.call('hud_create', { role: 'imp', mode: 'headless', task: 'Synthetic placement check.', model, thinking });
+  const job = await f.call('hud_create', { role: 'imp', mode: 'headless', task: 'Synthetic placement check.', model, thinking, pi_args: ['--verbose'] });
   const dir = job.task_dir, file = join(dir, 'job.json');
   await closed(job, t.signal);
   const session = cliState(dir).session_id;
   const send = text => f.call('hud_send', { job: job.job, text });
-  const checkArgv = extra => {
-    const argv = read(join(dir, 'pi-argv.json'));
-    for (const [flag, value] of [['--model', model], ['--thinking', thinking]])
-      assert.deepEqual(argv.flatMap((arg, i) => arg === flag ? [argv[i + 1]] : []), [value]);
-    assert.equal(argv.includes('--verbose'), extra);
-    assert.ok(!argv.some(arg => /^--(?:provider|model=|thinking=)/i.test(arg)));
-  };
   assert.equal((await send('Resume with the intentional one-job model.')).continuation, 'resumed');
-  await closed(job, t.signal);
-  checkArgv(false);
-  const agree = ['--verbose', '--model', model, `--Thinking=${thinking}`, '--PROVIDER=Synthetic'];
-  write(file, JSON.stringify({ ...read(file), pi_args: agree }));
-  const resumed = await send('Resume with matching legacy args.');
-  assert.equal(resumed.continuation, 'resumed', JSON.stringify(resumed));
-  assert.equal(resumed.ok, true);
   await closed(job, t.signal);
   assert.equal(cliState(dir).session_id, session);
   assert.deepEqual(read(file).pi_args, ['--verbose']);
-  checkArgv(true);
+  const argv = read(join(dir, 'pi-argv.json'));
+  for (const [flag, value] of [['--model', model], ['--thinking', thinking]])
+    assert.deepEqual(argv.flatMap((arg, i) => arg === flag ? [argv[i + 1]] : []), [value]);
+  assert.ok(argv.includes('--verbose'));
 
-  for (const [pi_args, field] of [
-    [['--model=synthetic/other', '--thinking', thinking], 'model'],
-    [[`--model=${model}`, '--thinking', 'high'], 'thinking'],
-  ]) {
-    const conflicting = { ...read(file), pi_args };
-    const argv = read(join(dir, 'pi-argv.json'));
-    write(file, JSON.stringify(conflicting));
-    const result = await send(`Refuse the conflicting ${field}.`);
+  for (const legacy of [['--model', model], [`--model=${model}:${thinking}`], [`--Thinking=${thinking}`],
+    ['--PROVIDER=Synthetic'], ['--MoDeLs=synthetic/other']]) {
+    const receipt = { ...read(file), pi_args: ['--verbose', ...legacy] };
+    write(file, JSON.stringify(receipt));
+    const result = await send(`Refuse the legacy flag ${legacy[0]}.`);
     assert.equal(result.code, 'pi_placement_conflict', JSON.stringify(result));
-    assert.match(result.reason, new RegExp(`legacy --${field}.*disagrees with the receipt`));
-    assert.deepEqual(read(file), conflicting);
+    assert.equal(result.reason, 'legacy Pi placement flags in pi_args; start a new job');
+    assert.deepEqual(read(file), receipt);
     assert.deepEqual(read(join(dir, 'pi-argv.json')), argv);
     assert.equal(cliState(dir).state, 'closed');
   }

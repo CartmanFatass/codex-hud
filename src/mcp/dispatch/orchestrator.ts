@@ -78,7 +78,7 @@ import { cleanupDirectResume } from './direct-exec.js';
 import { dispatchBro } from './harness-bro.js';
 import { failCli, dispatchCli, supervisorPid, supervisorAlive, spawnCliSupervisor } from './harness-cli.js';
 import { plainSkillName, dispatchPi } from './harness-pi.js';
-import { piResumeArgs } from './pi-resume-args.js';
+import { piResumeRefusal } from './pi-resume-args.js';
 import {
   piOptionKeys, placementOverrides, roleCwd, registry, launchPlan, evenPlanner, harnessSwitchFailure,
   replayOptions, harnessesSourceFor, argsForPlace, validPiArgs,
@@ -278,7 +278,7 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
   const role = legacy?.role ?? askedRole;
   if (legacy) input = { ...input, role, ...(input.preset === undefined && input.on === undefined && { preset: legacy.preset }) };
   if (role === 'general') return { ok: false, code: 'role_unavailable', reason: GENERAL_REMOVED };
-  const refusal = piPlacementRefusal(input.pi_args, true);
+  const refusal = piPlacementRefusal(input.pi_args);
   if (refusal) return { ok: false, code: 'invalid_arguments', error: refusal };
   if (input.instructions !== undefined) {
     return { ok: false, code: 'invalid_arguments', error: 'instructions is no longer supported on create; choose the role whose instructions you want.' };
@@ -292,7 +292,7 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
     const inherited = jobOptions(source);
     if (role !== source.role) {
       for (const key of placementOverrides) delete inherited[key];
-      if (piPlacementRefusal(inherited.pi_args, true)) delete inherited.pi_args;
+      if (piPlacementRefusal(inherited.pi_args)) delete inherited.pi_args;
     }
     // Keep the original harness with its pinned model; an explicit on still wins below.
     if (inherited.model === undefined || input.preset !== undefined || input.model !== undefined) {
@@ -300,7 +300,7 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
     }
     if (input.on !== undefined) delete inherited.preset;
     args = { ...inherited, ...(input.task === undefined && input.brief_file === undefined ? { task: originalTask(source) } : {}), ...input, role };
-    const refusal = piPlacementRefusal(args.pi_args, true);
+    const refusal = piPlacementRefusal(args.pi_args);
     if (refusal) return { ok: false, code: 'invalid_arguments', error: refusal };
     repairOf = input.from_jobs === undefined ? source.repair_of : undefined;
     if (input.cwd === undefined && input.isolation !== 'none') {
@@ -1704,9 +1704,8 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
     headless_task_fence: automatic ? taskFence(current) : undefined,
     send_outcomes: [...(current.send_outcomes ?? []), ...delivered, ...(automatic ? [] : [outcome])] };
   if (place.harness === 'pi') {
-    const replay = piResumeArgs(current);
-    if ('reason' in replay) return { ok: false, code: 'pi_placement_conflict' as const, reason: replay.reason };
-    next.pi_args = replay.extras;
+    const reason = piResumeRefusal(current.pi_args);
+    if (reason) return { ok: false, code: 'pi_placement_conflict' as const, reason };
   }
   const answerFile = answerRequest && join(dir, jobFiles.qa, `${answerRequest}.answer.md`);
   if (answerRequest && answerFile) {

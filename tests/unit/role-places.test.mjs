@@ -207,11 +207,54 @@ test('provider flags refuse only their places, without falling through to bundle
   assert.equal(allRefused.group, 'roles');
   assert.deepEqual(allRefused.editor.places, []);
   const piTarget = allRefused.editor.targets.find(p => p.raw.harness === 'pi');
-  assert.ok(piTarget, 'an empty chain still offers normal Pi add targets');
+  assert.equal(piTarget?.raw.pi_role, 'general', 'the authored profile wins over role instructions');
   assert.ok(allRefused.editor.targets.every(p => p.raw.harness !== 'bro'));
   assert.ok(editPreset(home, f.root, f.env, { role: 'imp', op: 'run', run: [piTarget.raw], revision: allRefused.revision }).ok);
   assert.deepEqual(imp(await roster()).run, [piTarget.raw]);
   assert.deepEqual(JSON.parse(fs.readFileSync(file)).run, [refused, piTarget.raw], 'adding a usable place leaves the bad place available for repair in the file');
+});
+
+test('scoped Pi places are refused individually and healthy siblings dispatch', async t => {
+  const f = await fixture(t), home = f.env.HUD_HOME;
+  const file = join(home, 'roles/scope-check.json');
+  fs.mkdirSync(join(home, 'roles'), { recursive: true });
+  const model = 'allowed/primary', fallback = 'allowed/fallback';
+  fs.writeFileSync(file, JSON.stringify({ role: 'scope-check', can_continue: true, run: [
+    { harness: 'pi', pi_role: 'general', model, pi_args: ['--MoDeLs=switched-off/other'] },
+    { harness: 'pi', pi_role: 'general', model, pi_args: ['--models', 'switched-off/other'] },
+    { harness: 'pi', pi_role: 'general', model: fallback },
+  ] }));
+  setHarnessDisabled(home, 'pi:switched-off', true);
+  const roster = await f.call('hud_roster', { detail: true });
+  assert.deepEqual(roster.roles.find(r => r.role === 'scope-check').run.map(p => p.model), [fallback]);
+  assert.deepEqual(roster.invalid, [{ path: file, reason: '--models is not supported in pi_args; write model: "<provider>/<model>"' }]);
+  const result = await f.call('hud_create', { role: 'scope-check', task: 'Use the healthy sibling.' });
+  assert.equal(result.used_place, `pi (${fallback})`);
+});
+
+test('all-refused reviewer and Flow chains offer saveable targets from the authored places', async t => {
+  const f = await fixture(t), home = f.env.HUD_HOME;
+  fs.mkdirSync(join(home, 'roles'), { recursive: true });
+  const reviewer = { harness: 'pi', pi_role: 'reviewer', pi_args: ['--model=synthetic/other'] };
+  const flow = { harness: 'bro', tool: 'jev-flow', kind: 'vidoe' };
+  fs.writeFileSync(join(home, 'roles/reviewer.json'), JSON.stringify({ role: 'reviewer', instructions: 'analyst', run: [reviewer] }));
+  fs.writeFileSync(join(home, 'roles/flow.json'), JSON.stringify({ role: 'flow', run: [flow] }));
+  const collect = () => new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, Date.now());
+  const data = await collect();
+  for (const [name, group, refused, expected] of [
+    ['reviewer', 'roles', reviewer, { harness: 'pi', pi_role: 'reviewer', split: false }],
+    ['flow', 'browser', flow, { harness: 'bro', tool: 'jev-flow', kind: 'image' }],
+  ]) {
+    const role = data.roles.find(r => r.role === name);
+    assert.equal(role.group, group);
+    assert.deepEqual(role.places, []);
+    assert.deepEqual(role.editor.targets.map(p => p.raw), [expected]);
+    const result = editPreset(home, f.root, f.env, { role: name, op: 'run', run: [role.editor.targets[0].raw], revision: role.revision });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(JSON.parse(fs.readFileSync(join(home, `roles/${name}.json`))).run, [refused, expected]);
+  }
+  const refreshed = await collect();
+  for (const name of ['reviewer', 'flow']) assert.equal(refreshed.roles.find(r => r.role === name).places.length, 1);
 });
 
 test('a valueless Pi flag stays in its owner chain and a quick model pick round-trips to dispatch', async t => {

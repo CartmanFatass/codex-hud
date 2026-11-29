@@ -430,6 +430,43 @@
       "comments": [],
       "created_at": "2026-11-27T06:39:46.112Z",
       "updated_at": "2026-11-27T06:39:46.112Z"
+    },
+    {
+      "number": 10,
+      "title": "approved_removals keeps the text main wrote",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Seen 2026-11-29 on role-presets/17: `approved_removals: \"`--model`, `--thinking` and `--provider` in Pi place and one-job override pi_args (owner, D-2026-11-29-01 and D-2026-11-29-02)\"` was stored as three lowercased fragments split at every comma, including inside the parenthesis. `splitRemovals` runs on string input and on every array item (`src/mcp/ticket-store-ops.ts:131-132`, `src/mcp/local-tickets.ts:223`).\n\nFix: an array input is stored item by item, verbatim (no splitting, no case change). A string input splits only on `;` or newlines, never on commas, and keeps case. Whatever normalization the removal check needs (case folding, trimming) happens at comparison time, not in the stored record. Markdown import (`src/tickets/migrate.ts`) and the evidence path (`src/tickets/store.ts:538`) follow the same rule. Existing stored records are not rewritten.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "An array of removals is stored verbatim, one entry per item",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "A string with commas inside is stored as one entry; `;` or newline separates entries",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Stored text keeps its case; the removal check still matches case-insensitively",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "Existing records are unchanged on read",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T12:35:22.777Z",
+      "updated_at": "2026-11-29T12:35:22.777Z"
     }
   ]
 }

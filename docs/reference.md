@@ -998,8 +998,9 @@ Roles, `hud_roster` and `hud_create` use the same next-place evaluation: off, li
 With `pi:xai` off, `imp [daily]` can go to `agy` without changing the preset or deleting the pi place.
 Restoring xai lets it return to its original position, but not until any real quota mark is cleared or expires.
 Set Pi placement with `model: "provider/local-id"` and `thinking`: HUD matches the provider before the first slash case-insensitively and leaves the local ID verbatim; a bare model has no inferred provider.
-HUD refuses `--model`, `--thinking`, and `--provider` in `pi_args` for that place or one-job override; other places in the role file are unaffected.
-The same policy applies to per-job `preset`, `on` and `model` overrides; an explicit off target is refused, not silently rerouted.
+HUD refuses `--model`, `--models`, `--thinking`, and `--provider` in `pi_args` for that place or one-job override; other places in the role file are unaffected.
+A Pi receipt with any of these flags in `pi_args` cannot resume; start a new job instead.
+The same placement policy applies to per-job `preset`, `on` and `model` overrides; an explicit off target is refused, not silently rerouted.
 If no place can run, `hud_create` returns `no_available_place` before creating a job.
 
 A role file can name additional MCP servers for Claude and Codex CLI workers, for example `"mcp_servers": ["chrome-devtools"]`.
@@ -1053,6 +1054,7 @@ No separate architect HUD role remains.
 Enter on a role opens its chain in place.
 It stays read-only until you make a change.
 `i` adds a place at the end; Enter on a place edits it.
+If every place was refused, the editor offers valid targets based on that chain's original places. A mistyped Flow kind starts at `image`.
 In the sheet, move between Target, Model or Flow kind, Thinking (or browser Effort) where applicable, and Done.
 Enter opens a field's list; type to filter, use ↑↓ or PgUp/PgDn to select, and press Enter to fill it.
 Esc cancels the field or the sheet.
