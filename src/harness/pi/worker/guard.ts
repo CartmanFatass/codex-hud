@@ -1,7 +1,9 @@
 /** Read-only tool backstop. Bash checks are heuristics, not a sandbox for scripts or MCP. */
+import { spawnSync } from 'node:child_process';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { GuardMode } from '../../../roles/pi-defaults.js';
+import { SAFE_GIT_ARGS, safeGitEnv } from '../../../utils/git-safety.js';
 import type { WorkerPi } from './host.js';
 
 const GIT_MUTATING =
@@ -164,6 +166,21 @@ function physicalPath(path: string): string {
   }
 }
 
+function gitScratch(cwd: string, paths: string[]) {
+  const env = safeGitEnv(process.env);
+  const git = (...args: string[]) => {
+    const { error, status, stdout, stderr } = spawnSync('git', [...SAFE_GIT_ARGS, ...args], {
+      cwd, env, encoding: 'utf8', shell: false, timeout: 400, killSignal: 'SIGKILL', maxBuffer: 64 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return !error && status === 0 && !stderr ? stdout : undefined;
+  };
+  return git('rev-parse', '--show-toplevel') === `${cwd}\n` &&
+    [...new Set(paths)].every(path => git('check-ignore', '-q', '--no-index', '--', path) === '') &&
+    // A literal directory pathspec also matches tracked entries below it.
+    git('--literal-pathspecs', 'ls-files', '--cached', '-z', '--', ...paths) === '';
+}
+
 export function installGuard(pi: WorkerPi, mode: GuardMode, dir: string, projectRoot?: string) {
   const report = join(realpathSync(dir), 'report.md');
   pi.on('tool_call', ({ toolName, input }, { cwd }) => {
@@ -176,15 +193,22 @@ export function installGuard(pi: WorkerPi, mode: GuardMode, dir: string, project
         if (dest === report && abs === resolve(dir, 'report.md')) return true;
         if (mode === 'strict') return false;
         let inRepo = false, inTmp = false, repoPath = false, tmpPath = false;
-        for (const root of [cwd, projectRoot]) {
+        for (const root of new Set([cwd, projectRoot])) {
           if (!root) continue;
           const repo = physicalPath(root), tmp = join(repo, 'tmp');
           if (dest === tmp || within(dest, repo)) return false;
           const scratch = within(tmp, dest);
-          const requestedTmp = within(tmp, abs) || within(join(root, 'tmp'), abs);
+          const absInPhysicalTmp = within(tmp, abs);
+          const requestedTmp = absInPhysicalTmp || within(join(root, 'tmp'), abs);
           // A repo tmp path must not escape into other scratch space through a symlink.
           if (requestedTmp && !scratch) return false;
-          inTmp ||= scratch;
+          if (scratch) {
+            const paths = [relative(repo, dest)];
+            // Bash may replace or remove the link rather than writing through it.
+            if (requestedTmp && abs !== dest) paths.push(relative(absInPhysicalTmp ? repo : root, abs));
+            if (!gitScratch(repo, paths)) return false;
+            inTmp = true;
+          }
           inRepo ||= within(repo, dest);
           tmpPath ||= requestedTmp;
           repoPath ||= within(repo, abs) || within(root, abs);
@@ -198,6 +222,6 @@ export function installGuard(pi: WorkerPi, mode: GuardMode, dir: string, project
     const reason = toolName === 'edit' ? 'in-place edits are not allowed'
       : toolName === 'write' && !allowed(String(input.path ?? '').replace(/^@/, '')) ? 'write is outside the allowed paths'
       : toolName === 'bash' ? bashViolation(String(input.command ?? ''), mode === 'oracle' ? allowed : undefined) : undefined;
-    if (reason) return { block: true, reason: `Read-only worker: ${reason}. Use hud_report to publish findings.${mode === 'oracle' ? ' Use literal scratch paths under the project or worktree tmp/, /tmp, /dev/shm or the job directory.' : ''}` };
+    if (reason) return { block: true, reason: `Read-only worker: ${reason}. Use hud_report to publish findings.${mode === 'oracle' ? ' Use literal scratch paths: git-ignored, untracked paths under the project or worktree tmp/, or paths outside the repository under /tmp, /dev/shm or the job directory.' : ''}` };
   });
 }

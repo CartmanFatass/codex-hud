@@ -1,6 +1,7 @@
 // Strict Bash cases ported from pi-roles.
 import assert from 'node:assert/strict';
-import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { bashViolation, installGuard } from '../../dist/harness/pi/worker/guard.js';
@@ -147,6 +148,18 @@ test('strict Bash guard preserves legacy read, quote, heredoc and mutation rules
   for (const [cmd, why] of blocked) assert.ok(bashViolation(cmd)?.includes(why), `should block (${why}): ${cmd}`);
 });
 
+function guardTools(mode, job, project, cwd) {
+  let hook;
+  installGuard({ on(event, fn) { assert.equal(event, 'tool_call'); hook = fn; } }, mode, job, project);
+  const invoke = (toolName, input) => hook({ toolName, input }, { cwd });
+  const bash = command => invoke('bash', { command });
+  const write = path => invoke('write', { path });
+  const scratchWrites = path => [write(path), bash(`printf x > "${path}"`), bash(`touch -- "${path}"`)];
+  return { invoke, bash, write, scratchWrites };
+}
+
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe' });
+
 for (const mode of ['strict', 'oracle']) test(`${mode} guard checks native file tools and Bash scratch paths`, t => {
   const root = mkdtempSync('/tmp/hud-guard-');
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -154,25 +167,36 @@ for (const mode of ['strict', 'oracle']) test(`${mode} guard checks native file 
   const job = join(root, 'jobs', 'synthetic'), scratch = join(root, 'scratch');
   const source = join(cwd, 'src.ts'), listing = join(scratch, 'file list'), report = join(job, 'report.md');
   const projectTmp = join(project, 'tmp'), worktreeTmp = join(cwd, 'tmp');
-  for (const path of [projectTmp, worktreeTmp, job, scratch]) mkdirSync(path, { recursive: true });
-  writeFileSync(source, 'synthetic');
+  const trackedDir = join(projectTmp, 'tasks', 'kept');
+  for (const path of [trackedDir, job, scratch]) mkdirSync(path, { recursive: true });
+  git(project, 'init', '-q');
+  writeFileSync(join(project, '.gitignore'), '/tmp/tasks/\n');
   writeFileSync(join(project, 'src.ts'), 'synthetic');
+  writeFileSync(join(projectTmp, 'README.md'), 'synthetic');
+  writeFileSync(join(trackedDir, 'tracked.md'), 'synthetic');
+  git(project, 'add', '-f', '--', '.gitignore', 'src.ts', 'tmp');
+  git(project, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--no-gpg-sign', '-qm', 'Synthetic fixture');
+  git(project, 'worktree', 'add', '-q', '--detach', cwd);
+  const worktreeOnly = 'tmp/tasks/worktree-only.md';
+  writeFileSync(join(cwd, worktreeOnly), 'synthetic');
+  git(cwd, 'add', '-f', '--', worktreeOnly);
   symlinkSync(cwd, join(scratch, 'repo-link'));
   symlinkSync(project, join(projectTmp, 'repo-link'));
   symlinkSync(scratch, join(worktreeTmp, 'scratch-link'));
   symlinkSync(join(worktreeTmp, 'missing.md'), join(worktreeTmp, 'dangling.md'));
   const repoLink = join(cwd, 'tmp-file-link');
-  const tmpFile = join(worktreeTmp, 'file.md');
+  const tmpFile = join(worktreeTmp, 'tasks/file.md'), trackedLink = join(worktreeTmp, 'tasks/tracked-link.md');
   writeFileSync(tmpFile, 'synthetic');
   symlinkSync(tmpFile, repoLink);
+  symlinkSync('file.md', trackedLink);
+  git(cwd, 'add', '-f', '--', 'tmp/tasks/tracked-link.md');
+  const fsmonitor = join(root, 'fsmonitor'), marker = join(root, 'fsmonitor-ran');
+  writeFileSync(fsmonitor, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o700 });
+  git(project, 'config', '--local', 'core.fsmonitor', fsmonitor);
   const linkTarget = join(scratch, 'link-target.md');
   writeFileSync(linkTarget, 'synthetic');
   linkSync(linkTarget, join(worktreeTmp, 'hard-link.md'));
-  let hook;
-  installGuard({ on(event, fn) { assert.equal(event, 'tool_call'); hook = fn; } }, mode, job, project);
-  const invoke = (toolName, input) => hook({ toolName, input }, { cwd });
-  const bash = command => invoke('bash', { command });
-  const write = path => invoke('write', { path });
+  const { invoke, bash, write, scratchWrites } = guardTools(mode, job, project, cwd);
   assert.equal(invoke('read', { path: 'src.ts' }), undefined);
   assert.equal(write(report), undefined);
   assert.equal(bash('git status --short'), undefined);
@@ -187,24 +211,42 @@ for (const mode of ['strict', 'oracle']) test(`${mode} guard checks native file 
     `touch "${listing}" "${source}"`, `echo x > "${listing}"; rm src.ts`,
     `env rm "${source}" && touch "${listing}"`, `npm ci > "${listing}"`,
   ]) assert.ok(bash(command)?.block, command);
-  const scratchWrites = path => [write(path), bash(`printf x > "${path}"`), bash(`touch -- "${path}"`)];
   for (const path of [
     listing, '/dev/shm/hud-synthetic-scratch', join(job, 'notes.md'),
-    join(projectTmp, 'tasks/X/file.md'), join(worktreeTmp, 'tasks/X/file.md'),
+    join(projectTmp, 'tasks/X/file.md'), join(worktreeTmp, 'tasks/X/file.md'), join(project, worktreeOnly),
   ]) {
     for (const result of scratchWrites(path)) assert.equal(Boolean(result?.block), mode === 'strict', path);
   }
   for (const path of [
     join(project, 'src.ts'), projectTmp, worktreeTmp, join(projectTmp, 'repo-link/src.ts'),
     join(worktreeTmp, 'scratch-link/file.md'), `${worktreeTmp}/tasks/../file.md`,
-    join(worktreeTmp, 'hard-link.md'), join(worktreeTmp, 'dangling.md'), repoLink,
+    join(worktreeTmp, 'hard-link.md'), join(worktreeTmp, 'dangling.md'), repoLink, trackedLink,
+    join(projectTmp, 'README.md'), join(worktreeTmp, 'README.md'), join(cwd, worktreeOnly),
+    trackedDir, join(worktreeTmp, 'tasks', 'kept'), join(projectTmp, 'not-ignored.md'),
   ]) {
     for (const result of scratchWrites(path)) assert.ok(result?.block, path);
   }
   assert.ok(bash(`rm "${repoLink}"`)?.block);
+  assert.ok(bash(`rm -r "${trackedDir}"`)?.block);
   assert.equal(Boolean(write('tmp/tasks/X/file.md')?.block), mode === 'strict');
   assert.ok(invoke('edit', { path: 'tmp/tasks/X/file.md' })?.block);
-  if (mode === 'oracle') assert.match(write(source).reason, /project or worktree tmp\//);
+  if (mode === 'oracle') {
+    assert.match(write(source).reason, /git-ignored, untracked.*project or worktree tmp\//);
+    writeFileSync(join(project, '.git', 'index'), 'invalid synthetic index');
+    for (const result of scratchWrites(join(projectTmp, 'tasks/X/file.md'))) assert.ok(result?.block, 'Git index read failed');
+  }
+  assert.equal(existsSync(marker), false, 'guard must not execute the configured fsmonitor');
   assert.equal(Boolean(bash(`mkdir -p "${scratch}/nested" && cp "${source}" "${listing}"`)?.block), mode === 'strict');
   assert.equal(Boolean(bash(`echo x | tee -a "${listing}" >/dev/null`)?.block), mode === 'strict');
+});
+
+test('oracle refuses project tmp scratch writes outside a Git work tree', t => {
+  const root = mkdtempSync('/tmp/hud-guard-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = join(root, 'non-git'), job = join(root, 'job');
+  mkdirSync(join(project, 'tmp', 'tasks'), { recursive: true });
+  mkdirSync(job);
+  writeFileSync(join(project, '.gitignore'), '/tmp/tasks/\n');
+  const { scratchWrites } = guardTools('oracle', job, project, project);
+  for (const result of scratchWrites(join(project, 'tmp/tasks/file.md'))) assert.ok(result?.block);
 });

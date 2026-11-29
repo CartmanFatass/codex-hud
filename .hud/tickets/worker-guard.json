@@ -45,7 +45,7 @@
       "number": 2,
       "title": "Oracle tmp/ exception refuses tracked and non-ignored paths",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -59,32 +59,39 @@
         {
           "id": 1,
           "text": "In oracle mode, write and Bash writes to a git-ignored, untracked path under `<projectRoot>/tmp/` or a worktree `<cwd>/tmp/` are allowed (synthetic Git fixture)",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "A tracked file under `tmp/` and a directory containing a tracked file are refused for both write and Bash; a project root that is not a Git work tree, or a failing Git call, refuses tmp/ writes",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "The Git check runs without a shell, with a timeout, and does not run repository-configured hooks or programs (e.g. core.fsmonitor disabled)",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "All ticket 01 refusals (tmp dir itself, `..`, escaping/dangling symlinks, hard links, strict mode, edit) still hold",
-          "done": false
+          "done": true
         },
         {
           "id": 5,
           "text": "EN and ZH references and the refusal hint say oracle scratch under project tmp/ must be git-ignored and untracked",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T14:53:39.461Z",
+        "job": "j7c3bf27b35af7c0a",
+        "flow": "f7c3bf27b35af7c0a",
+        "replay_base": "def622a93d208312febc5527f48cbb28069d58da",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T14:37:31.718Z",
-      "updated_at": "2026-11-29T14:37:31.718Z"
+      "updated_at": "2026-11-29T14:53:39.461Z"
     }
   ]
 }
