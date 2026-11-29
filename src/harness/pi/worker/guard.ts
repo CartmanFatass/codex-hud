@@ -1,6 +1,6 @@
 /** Read-only tool backstop. Bash checks are heuristics, not a sandbox for scripts or MCP. */
 import { spawnSync } from 'node:child_process';
-import { lstatSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { GuardMode } from '../../../roles/pi-defaults.js';
 import { SAFE_GIT_ARGS, safeGitEnv } from '../../../utils/git-safety.js';
@@ -97,7 +97,7 @@ export function bashViolation(raw: string, scratch?: (path: string) => boolean):
 
 const fileCommand = new RegExp(`^(?:${fileCommands})$`);
 const scratchFlags: Record<string, RegExp> = {
-  cp: /^-[aRrp]+$/, mv: /^-[fn]+$/, mkdir: /^-p$/, rm: /^-[rf]+$/, rmdir: /^-p$/, tee: /^-a$/,
+  cp: /^-[aRrp]+$/, mv: /^-[fn]+$/, mkdir: /^-p$/, rm: /^-[rf]+$/, tee: /^-a$/,
 };
 
 /** Recognize simple literal shell operands only. Ambiguous shell or unsupported writes fall back to strict mode. */
@@ -113,17 +113,22 @@ function scratchCommand(command: string, allowed: (path: string) => boolean) {
     const name = basename(exe!);
     if (!fileCommand.test(name)) return !FILE_MUTATING.test(segment);
     // No arbitrary options (e.g. `cp -t`) or commands with special write operands (e.g. `dd of=...`).
-    const operands = args.filter(arg => !arg.startsWith('-'));
+    const endFlags = args.indexOf('--');
+    const isFlag = (arg: string, i: number) => arg.startsWith('-') && (endFlags < 0 || i < endFlags);
+    const flags = args.filter(isFlag), operands = args.filter((arg, i) => i !== endFlags && !isFlag(arg, i));
     if (!['cp', 'mv', 'mkdir', 'rm', 'rmdir', 'tee', 'touch', 'unlink'].includes(name) || !operands.length ||
-        args.some(arg => arg.startsWith('-') && arg !== '--' && !scratchFlags[name]?.test(arg))) return false;
+        flags.some(flag => !scratchFlags[name]?.test(flag))) return false;
     foundWrite = true;
     if (name !== 'cp' && name !== 'mv') return operands.every(safe);
     const target = operands.at(-1)!, sources = operands.slice(0, -1);
     if (!sources.length || !safe(target) || (name === 'mv' && !sources.every(safe))) return false;
-    // Copying/moving into a directory may overwrite an existing entry under a different path.
     try {
-      return !statSync(target, { throwIfNoEntry: false })?.isDirectory() ||
-        sources.every(path => safe(join(target, basename(path))));
+      const intoTree = isDirectory(target);
+      const recursiveCopy = name === 'cp' && flags.some(flag => /[aRr]/.test(flag));
+      if (recursiveCopy && (intoTree ||
+          !sources.every(path => isAbsolute(path) && (!isDirectory(path) || !containsGit(path))))) return false;
+      // Only single entries can be checked when the target is an existing directory.
+      return !intoTree || sources.every(path => (name !== 'mv' || !isDirectory(path)) && safe(join(target, basename(path))));
     } catch { return false; }
   }
   for (let at = 0; at < command.length;) {
@@ -166,6 +171,20 @@ function physicalPath(path: string): string {
   }
 }
 
+const isDirectory = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDirectory();
+function containsGit(dir: string): boolean {
+  return readdirSync(dir, { withFileTypes: true }).some(entry =>
+    entry.name === '.git' || (entry.isDirectory() && containsGit(join(dir, entry.name))));
+}
+
+function nestedGit(root: string, path: string) {
+  const directory = isDirectory(path);
+  for (let at = directory ? path : dirname(path); within(root, at); at = dirname(at)) {
+    if (lstatSync(join(at, '.git'), { throwIfNoEntry: false })) return true;
+  }
+  return directory && containsGit(path);
+}
+
 function gitScratch(cwd: string, paths: string[]) {
   const env = safeGitEnv(process.env);
   const git = (...args: string[]) => {
@@ -181,47 +200,53 @@ function gitScratch(cwd: string, paths: string[]) {
     git('--literal-pathspecs', 'ls-files', '--cached', '-z', '--', ...paths) === '';
 }
 
-export function installGuard(pi: WorkerPi, mode: GuardMode, dir: string, projectRoot?: string) {
+export type ResolveWritePath = (path: string, cwd: string) => string;
+
+export function installGuard(pi: WorkerPi, mode: GuardMode, dir: string, projectRoot?: string, resolveWritePath?: ResolveWritePath) {
   const report = join(realpathSync(dir), 'report.md');
   pi.on('tool_call', ({ toolName, input }, { cwd }) => {
-    const allowed = (path: string) => {
+    const allowed = (path: string, native = false) => {
       if (!path || path.split('/').includes('..')) return false;
       try {
-        const abs = resolve(cwd, path), dest = physicalPath(abs);
+        const abs = resolve(cwd, path);
+        if (native && resolveWritePath?.(path, cwd) !== abs) return false;
+        const dest = physicalPath(abs);
         const stat = statSync(dest, { throwIfNoEntry: false });
         if (stat?.isFile() && stat.nlink > 1) return false;
         if (dest === report && abs === resolve(dir, 'report.md')) return true;
         if (mode === 'strict') return false;
-        let inRepo = false, inTmp = false, repoPath = false, tmpPath = false;
+        let inRepo = false, inTasks = false, repoPath = false, tasksPath = false;
         for (const root of new Set([cwd, projectRoot])) {
           if (!root) continue;
-          const repo = physicalPath(root), tmp = join(repo, 'tmp');
-          if (dest === tmp || within(dest, repo)) return false;
-          const scratch = within(tmp, dest);
-          const absInPhysicalTmp = within(tmp, abs);
-          const requestedTmp = absInPhysicalTmp || within(join(root, 'tmp'), abs);
-          // A repo tmp path must not escape into other scratch space through a symlink.
-          if (requestedTmp && !scratch) return false;
+          const repo = physicalPath(root), tasks = join(repo, 'tmp/tasks');
+          const spelledTasks = within(tasks, abs) ? tasks : join(root, 'tmp/tasks');
+          if (dest === tasks || abs === spelledTasks || within(dest, repo)) return false;
+          const scratch = within(tasks, dest), requestedTasks = within(spelledTasks, abs);
+          if (requestedTasks && !scratch) return false;
           if (scratch) {
+            if (nestedGit(tasks, dest)) return false;
             const paths = [relative(repo, dest)];
             // Bash may replace or remove the link rather than writing through it.
-            if (requestedTmp && abs !== dest) paths.push(relative(absInPhysicalTmp ? repo : root, abs));
+            if (requestedTasks && abs !== dest) {
+              if (nestedGit(spelledTasks, abs)) return false;
+              paths.push(join('tmp/tasks', relative(spelledTasks, abs)));
+            }
             if (!gitScratch(repo, paths)) return false;
-            inTmp = true;
+            inTasks = true;
           }
           inRepo ||= within(repo, dest);
-          tmpPath ||= requestedTmp;
+          tasksPath ||= requestedTasks;
           repoPath ||= within(repo, abs) || within(root, abs);
         }
-        // Don't exempt a repository symlink outside tmp: Bash could remove the link itself.
-        if (inTmp) return !repoPath || tmpPath;
-        if (inRepo) return false;
+        // Don't exempt a repository symlink outside tmp/tasks: Bash could remove the link itself.
+        if (inTasks) return !repoPath || tasksPath;
+        if (inRepo || repoPath) return false;
         return [dirname(report), '/tmp', '/dev/shm'].some(root => dest !== root && within(root, dest));
       } catch { return false; }
     };
     const reason = toolName === 'edit' ? 'in-place edits are not allowed'
-      : toolName === 'write' && !allowed(String(input.path ?? '').replace(/^@/, '')) ? 'write is outside the allowed paths'
+      : toolName === 'write' && !allowed(String(input.path ?? ''), true) ? 'write is outside the allowed paths or is not literal'
       : toolName === 'bash' ? bashViolation(String(input.command ?? ''), mode === 'oracle' ? allowed : undefined) : undefined;
-    if (reason) return { block: true, reason: `Read-only worker: ${reason}. Use hud_report to publish findings.${mode === 'oracle' ? ' Use literal scratch paths: git-ignored, untracked paths under the project or worktree tmp/, or paths outside the repository under /tmp, /dev/shm or the job directory.' : ''}` };
+    if (reason) return { block: true, reason: `Read-only worker: ${reason}. Use hud_report to publish findings.${mode === 'oracle' ? ' Use literal scratch paths: git-ignored, untracked paths inside the project or worktree tmp/tasks/, or paths outside the repository under /tmp, /dev/shm or the job directory.' : ''}` };
   });
 }

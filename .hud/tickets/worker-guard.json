@@ -97,7 +97,7 @@
       "number": 3,
       "title": "Narrow the oracle write allowance to tmp/tasks/ and close the three review gaps by refusing, not reconciling",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -111,22 +111,29 @@
         {
           "id": 1,
           "text": "Oracle writes inside <root>/tmp/tasks/X/... are allowed (both native write and a bash literal write); writes elsewhere in tmp/ (for example tmp/env.sh, tmp/ref/...) are refused",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "A destination inside a nested checkout under tmp/tasks/ is refused, and so is a directory operation containing one; a filename whose pi-normalised spelling differs (a Unicode space) is refused; `rmdir -p` and a recursive copy into an existing tree are refused",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "References and the refusal hint name tmp/tasks/ as the oracle scratch location",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T15:44:56.268Z",
+        "job": "j947d086e06c3e1cc",
+        "flow": "f947d086e06c3e1cc",
+        "replay_base": "7a0c9ef6091925ffaba35256cb70aa8171c7cc6a",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T14:59:11.237Z",
-      "updated_at": "2026-11-29T14:59:11.237Z"
+      "updated_at": "2026-11-29T15:44:56.268Z"
     }
   ]
 }

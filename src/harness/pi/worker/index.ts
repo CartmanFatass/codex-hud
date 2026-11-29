@@ -2,7 +2,7 @@ import { dirname, join } from 'node:path';
 import { readContract } from './contract.js';
 import { roleRuntime } from './role-runtime.js';
 import { workerTools } from './tools.js';
-import { installGuard } from './guard.js';
+import { installGuard, type ResolveWritePath } from './guard.js';
 import { workerJob } from '../../../worker/tools.js';
 import { webSearch } from './web-search.js';
 import { trackTps } from './tps.js';
@@ -10,7 +10,7 @@ import { writePrivateFile } from '../../../utils/atomic-fs.js';
 import { isQuotaFailure } from '../../../roles/exhausted.js';
 import type { WorkerAgentQueue, WorkerPi } from './host.js';
 
-export async function installWorker(pi: WorkerPi, agentQueue?: WorkerAgentQueue) {
+export async function installWorker(pi: WorkerPi, agentQueue?: WorkerAgentQueue, loadWriteResolver?: () => Promise<ResolveWritePath>) {
   const dir = process.env.HUD_JOB_DIR;
   if (!dir) throw Error('Missing HUD_JOB_DIR');
   const contract = readContract(dir);
@@ -19,7 +19,8 @@ export async function installWorker(pi: WorkerPi, agentQueue?: WorkerAgentQueue)
   if (Boolean(job.headless) === isTab || job.cli || job.role !== contract.role) {
     throw Error(`Expected the matching ${isTab ? 'tab' : 'headless'} pi job`);
   }
-  if (contract.guard) installGuard(pi, contract.guard, dir, job.project_root);
+  // If the host resolver is unavailable, the guard refuses native writes rather than guessing.
+  if (contract.guard) installGuard(pi, contract.guard, dir, job.project_root, await loadWriteResolver?.().catch(() => undefined));
   if (!job.selection_advisor) webSearch(pi, dirname(dirname(dir)));
   roleRuntime(pi, contract, undefined, Boolean(job.selection_advisor));
   if (contract.tps) trackTps(pi);
