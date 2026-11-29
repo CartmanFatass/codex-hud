@@ -13,6 +13,12 @@ separately attested owner decision. Short refs `DD.NN` expand to `D-2026-11-DD-N
   no longer rewrite `pi_args`. Approved removal: `--provider` support for Pi places. Cause: six milestone rounds of
   account and quota mix-ups (role-presets/08, 12, 14, 15) came from deriving or folding the provider; no owner
   role used `--provider` (role-presets/16).
+- **D-2026-11-29-02** (§2.1 placement; extends 29.01): Owner: Pi model and thinking come only from a place's `model`
+  and `thinking` fields. A place or one-job override whose `pi_args` carries `--model`, `--thinking` or `--provider`
+  is refused alone with a hint; other `pi_args` still pass through. Resuming an older receipt whose `pi_args`
+  placement flags disagree with its fields is refused, not guessed. Approved removal: placement flags in Pi
+  `pi_args`. Cause: a seventh milestone round found dispatch, Roles and resume reading different sources; no owner
+  or bundled role uses `pi_args` (role-presets/17).
 
 ## 2026-11-28
 
