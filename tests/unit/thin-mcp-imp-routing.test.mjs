@@ -60,6 +60,9 @@ test('Imp placement defaults and resets to fixed; legacy switches migrate withou
   const state = { draft, selected, impPresets: ['frontier', 'deep'], offset: 0, message: '' };
   const frame = renderSettingsPage(state, 80, 40);
   assert.equal(draft.repairPreset, 'frontier');
+  assert.doesNotMatch(frame.lines.join('\n'), /Missing Imp preset/);
+  const missing = renderSettingsPage({ ...state, impPresets: ['deep'] }, 80, 40);
+  assert.match(missing.lines.join('\n'), /Missing Imp preset frontier \(repairPreset\)/);
   const change = handleSettingsInput(state, { type: 'key', key: 'right' }, frame);
   assert.equal(change.state.draft.repairPreset, 'deep');
   const reset = resetSettingsGroup({ ...change.state.draft, impPlacement: 'even', impEvenPool: ['small'] }, 'Models');
@@ -245,18 +248,34 @@ test('Ticket queue escalates Imp repairs, but not Frontend Imp repairs', { timeo
 test('Missing, exhausted or untrusted repair presets fall back to Imp placement with a reason', async t => {
   const f = await setupWorkflowProject(t, { tickets: repairTickets });
   role(f, undefined);
-  settings(f, evenPool);
-  const dispatch = async (label, reason) => {
+  const placement = { ...evenPool, machineCap: 0 };
+  settings(f, placement);
+  const diagnostic = name => `Missing Imp preset ${name} (repairPreset); repairs use normal placement`;
+  const roster = async detail => (await f.call('hud_roster', { detail })).roles.find(r => r.role === 'imp');
+  const notices = reply => (reply.changes ?? []).filter(line => line.includes('(repairPreset)'));
+  const dispatch = async (label, reason, notice) => {
     const input = { role: 'imp', ticket: 'sample/02', request_key: label };
     const job = await f.call('hud_create', input);
     assert.equal(job.role, 'imp', JSON.stringify(job));
     assert.equal(job.route.placement, 'even');
     assert.match(job.route.fallback, reason);
     assert.equal(receipt(job).model, 'synthetic/small');
-    assert.equal((await f.call('hud_create', input)).job, job.job);
+    assert.deepEqual(notices(job), notice ? [diagnostic(notice)] : []);
+    const replay = await f.call('hud_create', input);
+    assert.equal(replay.job, job.job);
+    assert.deepEqual(notices(replay), []);
   };
-  await dispatch('missing', /Skipped repair preset frontier:.*no longer configured/);
+  assert.deepEqual((await roster(false)).diagnostics, [diagnostic('frontier')]);
+  assert.deepEqual((await roster(true)).diagnostics, [diagnostic('frontier')]);
+  const absent = /Skipped repair preset frontier:.*no longer configured/;
+  await dispatch('missing', absent, 'frontier');
+  await dispatch('still missing', absent);
+  settings(f, { ...placement, repairPreset: 'not-saved' });
+  assert.deepEqual((await roster(false)).diagnostics, [diagnostic('not-saved')]);
+  await dispatch('different missing preset', /Skipped repair preset not-saved:.*no longer configured/, 'not-saved');
+  settings(f, placement);
   writeRepairPreset(f);
+  assert.equal((await roster(false)).diagnostics, undefined);
   write(join(f.env.HOME, 'quota-pi-model'), astra);
   await dispatch('startup quota', /Skipped repair preset frontier:.*HTTP 429/);
   markExhausted(f.home, `pi:${astra}`, 'HTTP 429 synthetic quota');
@@ -264,6 +283,34 @@ test('Missing, exhausted or untrusted repair presets fall back to Imp placement 
   writeRepairPreset(f, 'frontier', [{ harness: 'cli', agent: 'claude', model: 'synthetic/untrusted' }]);
   write(join(f.env.CLAUDE_CONFIG_DIR, '.claude.json'), '{}');
   await dispatch('trust', /Skipped repair preset frontier:.*trusted/);
+  role(f, undefined);
+  await dispatch('missing again after resolution', absent, 'frontier');
+});
+
+test('a repair preset deleted while queued falls back and notifies main once', { timeout: 30_000 }, async t => {
+  const f = await setupWorkflowProject(t, { tickets: repairTickets });
+  role(f, undefined);
+  writeRepairPreset(f);
+  settings(f, { ...evenPool, pools: { gpt: 1 } });
+  const busy = await create(f, 'Occupy the repair pool.', { model: 'openai/gpt-fixture' });
+  assert.equal(busy.state, 'working');
+  const queued = await create(f, 'Wait for the repair pool.', { ticket: 'sample/02' });
+  assert.equal(queued.state, 'queued');
+  assert.equal(queued.route.source, 'repair-route');
+  const pane = f.env.HERDR_PANE_ID;
+  write(join(f.env.HOME, 'pane-list.json'), JSON.stringify({ result: { panes: [{ pane_id: pane, agent: 'claude', cwd: f.root }] } }));
+  role(f, undefined);
+  // Wake the watcher without giving a stale GPT plan a slot.
+  settings(f, { ...evenPool, pools: { gpt: 1 }, machineCap: 5 });
+  await until(() => receipt(queued).dispatch_exit_code === 0, 8000, 'queued fallback did not launch');
+  assert.equal(receipt(queued).model, 'synthetic/small');
+  assert.match(receipt(queued).route.fallback, /Skipped repair preset frontier:.*no longer configured/);
+  const line = 'Missing Imp preset frontier (repairPreset); repairs use normal placement';
+  const prompts = () => f.fakeLog().filter(c => c.command === 'herdr' && c.args.join(' ') === `agent prompt ${pane} ${line}`);
+  const marker = join(queued.task_dir, 'repair-preset.noticed');
+  await until(() => fs.existsSync(marker) && read(marker).state === 'accepted', 8000, 'main was not notified');
+  assert.equal(prompts().length, 1);
+  assert.ok(!(await f.call('hud_roster')).changes?.includes(line));
 });
 
 test('queued repair waits for a full pool and falls back on exhaustion or startup quota', { timeout: 30_000 }, async t => {

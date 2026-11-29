@@ -11,6 +11,8 @@ import type { JobRow } from '../../collectors/thin-jobs.js';
 import { isCountedJob, isWorkingForCap, loadConcurrencySettings, capForRole, poolLimit, subscriptionPool, workerLimit, removeQueuedJob, QUEUE_START_MARKER, type ConcurrencySettings } from '../../roles/concurrency.js';
 import { councilGrants } from '../../roles/council-grant.js';
 import { wakeWorkflow } from '../../workflows/wake.js';
+import { recordRepairPresetState } from '../../workflows/repair-preset-notices.js';
+import { missingRepairPreset } from '../../roles/repair-preset.js';
 import { isComposedId, SONIC_INPUT_UNKNOWN } from '../../workflows/composed-state.js';
 import { roleHasBrowser } from '../../workflows/graph.js';
 import type { OwnerGrant } from '../../roles/run-grant.js';
@@ -384,7 +386,13 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
     const escalated = await create(target, { preset });
     const fallback = 'repair_refusal' in escalated ? escalated.repair_refusal
       : 'code' in escalated && escalated.code === 'role_unavailable' && 'reason' in escalated ? escalated.reason : undefined;
-    return typeof fallback === 'string' && fallback ? create(target, { fallback: repairSkipped(preset, fallback) }) : escalated;
+    if (typeof fallback !== 'string' || !fallback) return escalated;
+    const ordinary = await create(target, { fallback: repairSkipped(preset, fallback) });
+    if ('repair_preset_missing' in escalated && escalated.repair_preset_missing) {
+      const job = 'job' in ordinary ? ordinary.job : isTaskReply(ordinary) ? tasks.get(ordinary.taskId)?.job : undefined;
+      if (job) await recordRepairPresetState(hudHome, sharedRoot(cwd), { name: preset, job });
+    }
+    return ordinary;
   });
 }
 
@@ -580,7 +588,10 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
   } = {}) {
   const isTicketAdmission = Boolean(ticketAdmission || ticketQueue);
   const repairPreset = repairRoute?.preset;
-  const repairRefusal = (reason: string) => ({ ok: false as const, code: 'no_available_place' as const, reason, repair_refusal: reason });
+  const repairRefusal = (reason: string, missing?: string) => ({
+    ok: false as const, code: 'no_available_place' as const, reason, repair_refusal: reason,
+    ...(missing && { repair_preset_missing: missing }),
+  });
   const { experiment, arm, preview } = args;
   if (preview !== undefined && !validPreviewPath(preview)) {
     return { ok: false, code: 'invalid_arguments', error: 'preview must be a relative HTML path inside cwd' };
@@ -806,8 +817,10 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
   }
   const plan = await even?.() ?? launchPlan(found, chain, now, args, routing, onEntry, retryInput, route, !!landCwd, !!advisor);
   if (repairPreset) {
+    const missing = missingRepairPreset(chain, repairPreset);
+    if (!missing) await recordRepairPresetState(hudHome, projectRoot);
     const refusal = repairUnavailable(plan, isolation === 'worktree' ? projectRoot : cwd);
-    if (refusal) return repairRefusal(refusal);
+    if (refusal) return repairRefusal(refusal, missing);
   }
   if (repairRoute?.fallback) {
     annotateFallback(plan, repairRoute.fallback, mode);
@@ -1197,12 +1210,17 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
     const { even, repairFallback } = reservedPlacement(existing, reserved, found, chain, routing);
     const project = found.project();
     const contextFor = (targetArgs: Args, inline: boolean) => assembleContext(targetArgs, cwd, inline, project, existing.repair_of, existing.pool_files);
+    const pinnedRepairPreset = existing.route?.preset;
     let plan = launchPlan(found, chain, now, args, routing, onEntry, retryInput, existing.route);
     const refusal = repairFallback && repairUnavailable(plan, args.isolation === 'worktree' ? sharedRoot(cwd) : cwd);
     if (repairFallback && refusal) {
       plan = await repairFallback(refusal);
       existing.route = plan.route;
       save(existing); // Freeze the ordinary placement decision if that pool is also full.
+      const preset = readRepairPreset();
+      if (pinnedRepairPreset === preset && missingRepairPreset(chain, preset)) {
+        await recordRepairPresetState(hudHome, existing.project_root ?? sharedRoot(cwd), { name: preset, job: id });
+      }
     }
     if (even && !repairFallback && !plan.candidates.length) {
       const exhausted = plan.effective.places.find(place => place.state === 'exhausted');

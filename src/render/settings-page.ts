@@ -1,4 +1,5 @@
 import { DEFAULT_POOLS, defaultSettings, settingsPatch, type HudSettings } from '../settings.js';
+import { MISSING_REPAIR_PRESET } from '../roles/repair-preset.js';
 import type { WorkbenchInput } from '../utils/workbench-input.js';
 import { truncateAnsi, theme, visualLength, coloredBar } from './colors.js';
 import { t } from './i18n.js';
@@ -314,6 +315,10 @@ export function renderSettingsPage(
       index: i,
       back: i === selected ? Math.max(0, width - visualLength(tail)) : undefined,
     });
+    if (row.key === 'repairPreset' && state.impPresets && !state.impPresets.includes(state.draft.repairPreset)) {
+      const warning = t(MISSING_REPAIR_PRESET, { name: state.draft.repairPreset });
+      for (const text of stemLines(warning, width, theme.board.attention)) content.push({ text });
+    }
     if (i === selected)
       for (const text of stemLines(t(state.message || row.help), width)) content.push({ text });
     if (row.key === 'decisionCallsPerHour') {

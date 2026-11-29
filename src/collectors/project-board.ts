@@ -300,7 +300,7 @@ export class ProjectCollector {
   /** The roles and harnesses again at once (signature-cached reads): a Control plane key shows its result before the next full collection. */
   refreshRoles(snapshot: ProjectSnapshot, now: number): void {
     try {
-      const facts = controlFacts(this.registry(), this.hudHome, now, this.readJson, this.names);
+      const facts = controlFacts(this.registry(), this.hudHome, now, this.readJson, this.names, this.env);
       Object.assign(snapshot, { roles: facts.roles, harnesses: facts.harnesses, harnessSwitches: facts.harnessSwitches,
         harnessSwitchError: undefined, models: facts.models, roleCount: facts.roles.filter((r) => r.optionalEnabled !== false).length });
     } catch (error) { this.switchError(snapshot, error); }
@@ -318,7 +318,7 @@ export class ProjectCollector {
       out.jobStats = collectControlJobStats(this.hudHome, now);
     }
     try {
-      const facts = controlFacts(registry, this.hudHome, now, this.readJson, this.names);
+      const facts = controlFacts(registry, this.hudHome, now, this.readJson, this.names, this.env);
       out.roles = facts.roles;
       out.harnesses = facts.harnesses;
       out.harnessSwitches = facts.harnessSwitches;

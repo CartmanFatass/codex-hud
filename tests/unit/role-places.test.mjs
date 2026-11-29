@@ -332,6 +332,21 @@ test('a valueless Pi flag locks even a usable fallback against quick model edits
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), own);
 });
 
+test('Roles puts Imp with a missing repair preset under Needs attention without disabling placement', async t => {
+  const f = await fixture(t), home = f.env.HUD_HOME, now = Date.now();
+  const settings = name => fs.writeFileSync(f.env.HUD_SETTINGS_PATH, JSON.stringify({ repairPreset: name }));
+  const collector = new ProjectCollector(f.root, home, f.env, f.env.HOME);
+  settings('not-configured');
+  const project = await collector.collect('control', {}, now);
+  const draw = () => plain(renderMonitor({ state: onControl(), tree: TREE, project, width: 116, height: 34, nowMs: now })).join('\n');
+  assert.match(draw(), /Needs attention[^]*?imp[^]*?Missing Imp preset not-configured \(repairPreset\); repairs use normal placement[^]*?Healthy/);
+  const imp = project.roles.find(role => role.role === 'imp');
+  assert.ok(imp.editor);
+  settings('astra');
+  collector.refreshRoles(project, now);
+  assert.doesNotMatch(draw(), /Missing Imp preset/);
+});
+
 test('Roles renders a council override with a refused inherited first seat as read-only', async t => {
   const f = await fixture(t), home = f.env.HUD_HOME, now = Date.now();
   const file = join(home, 'roles/council.json');

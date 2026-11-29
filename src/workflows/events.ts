@@ -17,6 +17,7 @@ import { reportReadHint } from '../utils/report-summary.js';
 import { composedActive, isComposedId, type ComposedRun } from './composed-state.js';
 import { headerScanner, workflowHeaders, type HeaderPass } from './header-scan.js';
 import { jobNoticeOrigin, runVisible } from './scope.js';
+import { repairPresetNotices } from './repair-preset-notices.js';
 import { currentNoticeKey, noticeEvents, noticeMarker, type Outbox } from './store.js';
 
 export { noticeReader };
@@ -169,6 +170,12 @@ export async function workflowEvents(home: string, pane: string | null, all = fa
       const outbox = queueOutbox(q);
       if (outbox) await collect({ ...q, project_root: q.project_root ?? q.root }, outbox, q.state === 'working', landFile(home, id), queueOutbox);
     }
+  }
+  if (!all && mode !== 'batch') for (const notice of repairPresetNotices(home)) {
+    if (!await pull(notice.origin)) continue;
+    pending = true;
+    const event = notice.claim();
+    if (event) events.push(event);
   }
   return { lines: events.map(e => e.line), events, pending };
 }

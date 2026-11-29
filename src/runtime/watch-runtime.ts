@@ -22,6 +22,7 @@ import { wakeWorkflow } from '../workflows/wake.js';
 import { composedActive, isComposedId, type ComposedRun } from '../workflows/composed-state.js';
 import { directRecipient, jobNoticeOrigin } from '../workflows/scope.js';
 import { currentNoticeKey, noticeEvents, runDir } from '../workflows/store.js';
+import { REPAIR_PRESET_NOTICES_FILE, repairPresetNotices } from '../workflows/repair-preset-notices.js';
 import type { PrewalkRun } from '../mcp/prewalk-flow.js';
 import { workflowHeaders } from '../workflows/header-scan.js';
 import { batchActive, isBatchId, type Batch } from '../mcp/batch-state.js';
@@ -1394,6 +1395,11 @@ function scan(retryWatch = false) {
   const { files, header } = flows;
   const seenFlowNoticeMarkers = new Set<string>();
   const flowScanNow = Date.now();
+  const endpoint = herdrEndpoint();
+  if (endpoint && fs.existsSync(endpoint)) for (const { marker, epoch, origin, claim } of repairPresetNotices(home)) {
+    nearest = Math.min(nearest, enqueueNoticeDelivery(flowNoticeChecks, flowNoticeRetries, marker, epoch,
+      flowScanNow, seenFlowNoticeMarkers, origin, resolveNotice, claim));
+  }
   for (const file of files) {
     if (!file.endsWith('.json')) continue;
     const id = file.slice(0, -5);
@@ -1545,7 +1551,7 @@ function startWatch() {
       const owner = isFlowId(flowId) ? `j${flowId.slice(1, 17)}` : flowId;
       if (owner && JOB_ID_RE.test(owner) && retentionFailures.delete(owner)) schedule();
       // Ticket queues still wake their existing recovery scan; they are not counted as lands.
-      if (!file || (file.endsWith('.json') && isFlowId(file.slice(0, -5))) || /^[bqw][a-f0-9]{16}\.json$/.test(file)) schedule();
+      if (!file || file === REPAIR_PRESET_NOTICES_FILE || (file.endsWith('.json') && isFlowId(file.slice(0, -5))) || /^[bqw][a-f0-9]{16}\.json$/.test(file)) schedule();
     }).once('error', () => {
       flowsWatcher?.close(); flowsWatcher = undefined;
       workSummary.markDegraded();

@@ -21,6 +21,8 @@ import { packageJobFilter, projectJobFilter } from '../../roles/job-project.js';
 import { takeLease } from '../../roles/lease.js';
 import { ensureQueueWatcher, paneInfo, watching, notify } from '../../roles/notify.js';
 import { piSwitches } from '../../roles/roster.js';
+import { missingRepairPreset, repairPresetDiagnostic } from '../../roles/repair-preset.js';
+import { readRepairPreset } from '../../settings.js';
 import { ROLE_TOOLS as tools } from '../../roles/tool-definitions.js';
 import { reapWorkerTree, tabTreeGrant } from '../../roles/worker-tree.js';
 import { readFileBounded, writePrivateFile } from '../../utils/atomic-fs.js';
@@ -637,6 +639,7 @@ export async function call(name: string, args: Args, scan: JobScan, by?: Request
       throw error;
     }
     const configured = found.roles(true);
+    const repairPreset = readRepairPreset();
     const roles = [...configured.values()].filter(role => role.optionalEnabled !== false).map((role) => {
       const assignment = found.assignment(role, now, undefined, routing);
       if (role.members) {
@@ -645,11 +648,14 @@ export async function call(name: string, args: Args, scan: JobScan, by?: Request
           members: role.members, synthesizer: role.synthesizer, instructions: role.instructions, available: !('code' in defaults),
           ...('code' in defaults && { reason: defaults.reason }) };
       }
-      if (!detail) return compactAssignment(assignment);
-      return role.role === 'imp' && assignment.routing ? {
-        ...assignment,
-        routing_hint: 'Auto-route chooses these presets when no one-job placement is supplied.',
-      } : assignment;
+      const missing = missingRepairPreset(role, repairPreset);
+      return {
+        ...(detail ? assignment : compactAssignment(assignment)),
+        ...(missing && { diagnostics: [repairPresetDiagnostic(missing)] }),
+        ...(detail && role.role === 'imp' && assignment.routing && {
+          routing_hint: 'Auto-route chooses these presets when no one-job placement is supplied.',
+        }),
+      };
     });
     if (!session.taskClient && !session.callerHarness && callerPane) rememberCallerHarness((await paneInfo(callerPane))?.agent);
     const watcherAlive = !session.taskClient && !!callerPane && watching(callerPane, hudHome);

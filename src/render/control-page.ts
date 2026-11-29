@@ -2,6 +2,7 @@
 import { basename } from 'node:path';
 import type { ProjectSnapshot } from '../collectors/project-board.js';
 import { placeDestination, type PlaceFact, type RoleFact } from '../roles/role-control.js';
+import { MISSING_REPAIR_PRESET } from '../roles/repair-preset.js';
 import type { MonitorControl, MonitorData, MonitorFrame, MonitorRow, MonitorState } from './monitor.js';
 import { CONTROL_VIEWS, controlRoleItem, controlRoleOf, type ControlViewState } from './monitor-state.js';
 import { glyph, needsAttention, presetName, refusalRows,
@@ -76,7 +77,7 @@ export function roleRows(role: RoleFact, width: number, now: number): MonitorRow
   const status = [role.source === 'project' ? t('project') : '', role.optionalEnabled ? t('on') : ''].filter(Boolean).join(' · ');
   const tag = status ? muted(status) : '';
   const room = width - (tag ? visualLength(tag) + 1 : 0);
-  const lead = `  ${role.missingPreset ? theme.board.attention('!') : glyph(!next ? 'missing' : dead ? 'exhausted' : 'active')} `;
+  const lead = `  ${role.missingPreset || role.missingRepairPreset ? theme.board.attention('!') : glyph(!next ? 'missing' : dead ? 'exhausted' : 'active')} `;
   const arrow = ` ${mark('→', '>')} `, name = roleName(role), preset = presetName(role.preset);
   const model = next && role.source !== 'project' ? roleModelDestination(next) : undefined;
   const fullPrefix = lead + name + (preset ? ` [${preset}]` : '') + arrow;
@@ -88,7 +89,8 @@ export function roleRows(role: RoleFact, width: number, now: number): MonitorRow
   const line = `${lead}${theme.board.title(id)}${muted(shownPreset + arrow)}${next ? to : theme.board.attention(to)}`;
   const note = why ? why.offBy ? t('{id} off', { id: why.offBy }) : `${target(why)} ${reason(why, now)}` : '';
   const missing = role.missingPreset ? t('Preset {name} missing; using file chain', { name: monitorText(role.missingPreset) }) : '';
-  return [{ ...extra, text: pair(line, tag, width) }, ...[note && monitorText(note), missing].filter(Boolean)
+  const repair = role.missingRepairPreset ? t(MISSING_REPAIR_PRESET, { name: monitorText(role.missingRepairPreset) }) : '';
+  return [{ ...extra, text: pair(line, tag, width) }, ...[note && monitorText(note), missing, repair].filter(Boolean)
     .flatMap((message) => flowLines(message, width - 6).map((part) => ({ ...extra, text: fit(`      ${theme.board.attention(part)}`, width) }))),
     ...refusalRows(role.refused, width, extra)];
 }
@@ -117,7 +119,7 @@ function jobUsageRows(stats: ProjectSnapshot['jobStats'], width: number): Monito
 }
 
 function controlList(data: ProjectSnapshot, view: ControlViewState, width: number, now: number): MonitorRow[] {
-  const needs = (r: RoleFact) => r.optionalEnabled !== false && (!!r.missingPreset || !!r.refused?.length || needsAttention(r));
+  const needs = (r: RoleFact) => r.optionalEnabled !== false && (!!r.missingPreset || !!r.missingRepairPreset || !!r.refused?.length || needsAttention(r));
   const attention = data.roles.filter(needs).sort((a, b) => Number(!active(a)) - Number(!active(b)));
   const healthy = (['roles', 'project', 'browser'] as const).flatMap((group) =>
     data.roles.filter((r) => r.group === group && r.optionalEnabled !== false && !needs(r)));

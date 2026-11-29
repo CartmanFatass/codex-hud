@@ -12,6 +12,8 @@ import { cliAgents } from './cli-kinds.js';
 import { isModelToken, modelSourceStatus, type ModelListCache } from './model-discovery.js';
 import { placeKey } from './exhausted.js';
 import { implicitPiProfile } from './pi-defaults.js';
+import { missingRepairPreset } from './repair-preset.js';
+import { readRepairPreset } from '../settings.js';
 import {
   attributePiModel,
   canonicalPiModel,
@@ -81,6 +83,7 @@ export interface RoleFact {
   fileChain?: PlaceFact[];
   chainPath?: string;
   missingPreset?: string;
+  missingRepairPreset?: string;
   revision?: string;
   editor?: { places: DraftPlace[]; targets: DraftPlace[] };
 }
@@ -158,9 +161,11 @@ export function controlFacts(
   hudHome: string,
   now: number,
   readJson?: (file: string) => unknown,
-  list?: (directory: string) => string[]
+  list?: (directory: string) => string[],
+  env = process.env,
 ): ControlFacts {
   const roles: RoleFact[] = [];
+  const repairPreset = readRepairPreset({ ...env, HUD_HOME: hudHome });
   const context = registry.routing(now), { disabled, has, providers } = context;
   const { modelLists } = context;
   const catalog = placeCatalog(hudHome, BUNDLED, readJson, now, list, context);
@@ -247,6 +252,7 @@ export function controlFacts(
       places,
       preset: assigned.preset,
       missingPreset: assigned.preset_missing,
+      missingRepairPreset: missingRepairPreset(role, repairPreset),
       chainPath: assigned.chain_source_file,
       revision: registry.revision(role),
       presets: (role.presets ?? []).map(({ name, run }) => {
