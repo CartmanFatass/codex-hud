@@ -41,8 +41,6 @@ async function setup(t, { shippedImp = true, healthyOpen = true, browserRoles = 
   for (const name of ['herdr', 'agy', 'claude', 'grok', 'jev-aistudio'])
     fs.writeFileSync(join(root, 'bin', name), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
   if (shippedImp) fs.rmSync(join(f.hud, 'roles/imp.json'));
-  // These navigation fixtures start with a valid repair selection.
-  f.put(join(f.hud, 'hud-settings.json'), { repairPreset: 'astra' });
   if (browserRoles) f.put(join(f.hud, 'role-switches.json'), { pro: true, flow: true });
   const session = { state: onControl(), snap: await f.collector.collect('control', f.board, NOW), done: null };
   if (healthyOpen) focus({ session });

@@ -284,7 +284,7 @@ test('live panel coalesces r and picker Ctrl+R refreshes and starts no discovery
   for (const cmd of ['herdr', 'claude', 'codex', 'jev-ask', 'jev-aistudio', 'jev-flow']) {
     writeFakeCli(s.bin, cmd, '');
   }
-  fs.writeFileSync(join(s.hud, 'hud-settings.json'), JSON.stringify({ modelEnabled: false, refreshMs: 60, language: 'en' }));
+  fs.writeFileSync(join(s.hud, 'hud-settings.json'), JSON.stringify({ modelEnabled: false, refreshMs: 60, language: 'en', repairPreset: 'astra' }));
 
   const runner = join(s.root, 'live.mjs');
   fs.writeFileSync(

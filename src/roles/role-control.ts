@@ -162,10 +162,9 @@ export function controlFacts(
   now: number,
   readJson?: (file: string) => unknown,
   list?: (directory: string) => string[],
-  env = process.env,
+  repairPreset = readRepairPreset({ ...process.env, HUD_HOME: hudHome }),
 ): ControlFacts {
   const roles: RoleFact[] = [];
-  const repairPreset = readRepairPreset({ ...env, HUD_HOME: hudHome });
   const context = registry.routing(now), { disabled, has, providers } = context;
   const { modelLists } = context;
   const catalog = placeCatalog(hudHome, BUNDLED, readJson, now, list, context);

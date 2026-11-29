@@ -6,7 +6,7 @@
       "number": 20,
       "title": "Model-only save of an inherited preset keeps its effective Pi profile",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "needs-triage",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -39,10 +39,62 @@
           "at": "2026-11-29T13:32:10.512Z",
           "author": "main",
           "text": "Main 2026-11-29, adding lead j34b555279441bd6b's structural point as a requirement: every save path in `savePreset` (file-run model patch, preset run, rename, create, cross-layer override) gets one save -> re-read round-trip test that compares every launch field (harness, model, thinking, pi_role, pi_args, split, agent) with the draft. The repeated findings each came from a branch reading the stored shape its own way."
+        },
+        {
+          "at": "2026-11-29T13:55:38.187Z",
+          "author": "main",
+          "text": "Main 2026-11-29, re-run after lead j12b5c84e0e4bc9e2 sent it back: acceptance 3 is not met, so it is still required. One save -> re-read test per savePreset path. Also cover the lead's open question in those tests: in the in-place branch (`saved.path === target`), a local owner preset with no `pi_role` must keep its effective pi_role when the file's instructions change later, or the report states why that is out of scope. Ticket role-presets/21 (provider case) runs alongside and touches other parts of roster.ts; rebase onto it if it lands first."
+        },
+        {
+          "at": "2026-11-29T13:57:53.500Z",
+          "author": "main",
+          "text": "Main 2026-11-29: on hold. The owner stopped the local repairs because the scope looks wrong; a structural fix will be decided first."
         }
       ],
       "created_at": "2026-11-29T13:31:56.721Z",
-      "updated_at": "2026-11-29T13:32:10.512Z"
+      "updated_at": "2026-11-29T13:57:53.500Z"
+    },
+    {
+      "number": 21,
+      "title": "A switched-off Pi provider stays off across provider-name case variants",
+      "kind": "impl",
+      "status": "needs-triage",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets-done/15"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j43d584a175d75644, finding 1 (round 6). The rule already exists, so this is no new decision: provider identity is case-insensitive and local model IDs stay exact (role-presets/15, D-2026-11-29-02). Main's ruling: fold provider case in one shared identity helper and use it at every point that compares providers. Do not add an exception just for the refresh path.\n\nDefect 1: `src/roles/roster.ts` (about 521-527, 553-561) takes the provider spelling from the current discovery catalog. `assignment` builds the switch ID from that spelling, and `evaluatePlaces` (about 571, 813) compares it byte-for-byte with the saved `disabled` IDs. Reproduction: role `LabProvider/test`, no cache, gives `active`. Turning off `pi:LabProvider` gives `off`. A cache that lists `labprovider/test` then gives `active` again, even though `harnesses.json` still has `disabled: [\"pi:LabProvider\"]`.\n\nDefect 2: the offline picker includes owner `harnesses.json#catalog.pi.models`, but the provider-name map leaves them out. The picker filter also compares the raw spelling byte-for-byte (`src/roles/roster.ts` about 1168-1183, `src/roles/role-control.ts` about 280-283). With `CustomProvider/custom-1` in that catalog and `customprovider/custom-1` in the role, switching off the provider still leaves the other-cased picker row selectable, and saving it makes the place active again.\n\nFix: one helper builds and compares provider identity with the provider folded to lower case. Use it for switch ID construction, for reading existing `disabled` entries (owner files keep their old spelling), for exhaustion and pool matching wherever they compare provider identity, for the picker filter, and for the provider-name map, which now includes owner-catalog models. Pi argv keeps the configured provider spelling and the exact local ID. Do not lowercase the whole model and do not rewrite owner role or harness files.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "One switch that is turned off stays off after a discovery refresh that changes the provider's case, and after an offline picker save of a row in another case; turning it back on explicitly makes the place active again",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "An existing `disabled` entry in any case matches the provider; the files on disk are unchanged",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Pi argv and receipts keep the configured provider spelling and the exact local ID; no provider comparison byte-for-byte remains in roster, role-control, harness-switches, exhausted or concurrency (grep in the report)",
+          "done": false
+        }
+      ],
+      "comments": [
+        {
+          "at": "2026-11-29T13:57:53.551Z",
+          "author": "main",
+          "text": "Main 2026-11-29: on hold for the same reason as 20; the run was cancelled and the imp closed before it committed."
+        }
+      ],
+      "created_at": "2026-11-29T13:55:35.625Z",
+      "updated_at": "2026-11-29T13:57:53.551Z"
     }
   ]
 }

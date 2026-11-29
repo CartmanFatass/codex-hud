@@ -3,6 +3,8 @@ import * as fs from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { readFileBounded } from '../utils/atomic-fs.js';
+import { fileSignature } from '../utils/file-signature.js';
+import { readRepairPreset, settingsPath } from '../settings.js';
 import { executable, roleRegistry } from '../roles/roster.js';
 import { getJobIndexCache, JOB_ID_RE } from '../roles/job-index-cache.js';
 import { controlFacts, type HarnessFact, type HarnessSwitchFact, type ModelLists, type RoleFact } from '../roles/role-control.js';
@@ -221,6 +223,7 @@ export class ProjectCollector {
   private ticketStore?: ReturnType<typeof ticketStoreFor>;
   private collectMemo = new Map<string, { key: string; claimFloor: number; claimExpiry: number; snapshot: ProjectSnapshot }>();
   private resultReceipts: ResultReceipts;
+  private repairPresetMemo?: { path: string; stamp: string; name: string };
   constructor(private cwd: string, private hudHome: string, private env = process.env, private home = homedir()) {
     this.tries = new TryLog(hudHome);
     this.resultReceipts = new ResultReceipts(join(hudHome, 'events'));
@@ -297,10 +300,18 @@ export class ProjectCollector {
     return JSON.parse(file.text);
   };
   private registry = () => roleRegistry(this.hudHome, this.cwd, this.env, this.read, this.names, undefined, this.readJson);
+  private repairPreset(): string {
+    const env = { ...this.env, HUD_HOME: this.hudHome }, path = settingsPath(env);
+    const stamp = fileSignature(path), hit = this.repairPresetMemo;
+    if (stamp !== null && hit?.path === path && hit.stamp === stamp) return hit.name;
+    const name = readRepairPreset(env);
+    this.repairPresetMemo = stamp === null ? undefined : { path, stamp, name };
+    return name;
+  }
   /** The roles and harnesses again at once (signature-cached reads): a Control plane key shows its result before the next full collection. */
   refreshRoles(snapshot: ProjectSnapshot, now: number): void {
     try {
-      const facts = controlFacts(this.registry(), this.hudHome, now, this.readJson, this.names, this.env);
+      const facts = controlFacts(this.registry(), this.hudHome, now, this.readJson, this.names, this.repairPreset());
       Object.assign(snapshot, { roles: facts.roles, harnesses: facts.harnesses, harnessSwitches: facts.harnessSwitches,
         harnessSwitchError: undefined, models: facts.models, roleCount: facts.roles.filter((r) => r.optionalEnabled !== false).length });
     } catch (error) { this.switchError(snapshot, error); }
@@ -318,7 +329,7 @@ export class ProjectCollector {
       out.jobStats = collectControlJobStats(this.hudHome, now);
     }
     try {
-      const facts = controlFacts(registry, this.hudHome, now, this.readJson, this.names, this.env);
+      const facts = controlFacts(registry, this.hudHome, now, this.readJson, this.names, this.repairPreset());
       out.roles = facts.roles;
       out.harnesses = facts.harnesses;
       out.harnessSwitches = facts.harnessSwitches;

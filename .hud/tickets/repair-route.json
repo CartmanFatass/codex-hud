@@ -61,7 +61,7 @@
       "number": 2,
       "title": "A repair preset that does not exist is reported, not skipped silently",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -72,27 +72,34 @@
         {
           "id": 1,
           "text": "hud_roster shows a diagnostic on imp when the repair preset does not exist, naming the preset and the setting",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Roles/Settings shows the same diagnostic",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "The first repair that falls back for this reason sends one notice to main; later ones in the same state do not repeat it",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "Repairs still fall back to normal imp placement",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T13:59:22.029Z",
+        "job": "j74924a97bd951799",
+        "flow": "f74924a97bd951799-2",
+        "replay_base": "fdfde40ff734e31224448a79498e95050cdd0640",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T13:21:49.654Z",
-      "updated_at": "2026-11-29T13:21:49.654Z"
+      "updated_at": "2026-11-29T13:59:22.029Z"
     }
   ]
 }

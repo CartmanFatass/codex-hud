@@ -45,6 +45,7 @@ export async function projectFixture(root, { progressTickets = true } = {}) {
   put(join(cwd, '.hud/hud-convention.md'), 'NEVER_RENDER_PROJECT_CONVENTION');
   put(join(cwd, 'CLAUDE.md'), '# Claude instructions');
   put(join(cwd, 'AGENTS.md'), '# Agent instructions');
+  put(join(hud, 'hud-settings.json'), { repairPreset: 'astra' }); // This fixture's Imp is healthy.
   put(join(hud, 'roles/imp.json'), { role: 'imp', harness: 'pi', pi_role: 'implementer', split: true, can_continue: true });
   put(join(hud, 'roles/bad.json'), '{ NEVER_RENDER_ROLE_FILE');
   put(join(home, '.claude/agents/user-agent.md'), '# Synthetic user agent');
