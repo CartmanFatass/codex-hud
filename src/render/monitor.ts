@@ -204,8 +204,8 @@ export interface MonitorData {
   execution?: ExecutionView;
   projectActivity?: readonly TicketActivity[];
   projectLandings?: ReadonlyMap<string, number>;
-  /** Current project's live jobs (running, waiting, queued) for the Execution tab count. */
-  executionCount?: number;
+  /** Current project's Execution tab count. Null means incomplete coverage, not a request for a fallback. */
+  executionCount?: number | null;
   expData?: ExpData;
   nowMs?: number;
   error?: string | null;

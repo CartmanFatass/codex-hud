@@ -638,8 +638,10 @@ test('Feature shows the current standalone land repair and opens the worker aski
   const project = await f.collector.collect(true, f.board, NOW);
   await execution.refresh(undefined, NOW, false, project);
   const run = execution.view(f.cwd).runs.find((run) => run.flow === flow);
-  assert.deepEqual(run.nodes.flat().filter((n) => n.progress).map(({ key, state }) => [key, state]), [
-    ['gate', 'failed'], ['repair', 'done'], ['repair-2', 'asking'],
+  const gate = run.metro.stations.find((station) => station.id === 'gate');
+  assert.equal(gate.state, 'failed');
+  assert.deepEqual(gate.repairs.map(({ id, state }) => [id, state]), [
+    ['gate↻', 'done'], ['gate↻2', 'asking'],
   ]);
   const cursor = `feature:ticket:${slug}:01-sample.md`;
   const state = { ...onPage(), subpage: { kind: 'feature', target: { root: f.cwd, slug }, cursor } };

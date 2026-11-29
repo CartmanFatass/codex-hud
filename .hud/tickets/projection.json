@@ -6,7 +6,7 @@
       "number": 1,
       "title": "One open-run station graph for the map, Run Detail and station inspection",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -17,22 +17,29 @@
         {
           "id": 1,
           "text": "For every open run that the producers write, at every width of at least 60, map cells, Run Detail rows and station detail members are projections of the one `run.metro` graph under one urgency order, and an ended run never gets a working graph from paint",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Station detail updates on the next frame as members advance, and a vanished station shows unavailable; a group never claims a stronger outcome than its members",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Corrupt or unreadable flow or index inputs give an incomplete snapshot or an unknown station, never zero waiting or 'waiting'",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T16:37:05.874Z",
+        "job": "j8d36b341200c01d2",
+        "flow": "f8d36b341200c01d2-2",
+        "replay_base": "d0d2df84ae008d9865287e84fa29733b40e4be39",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T15:32:14.331Z",
-      "updated_at": "2026-11-29T15:32:14.331Z"
+      "updated_at": "2026-11-29T16:37:05.874Z"
     },
     {
       "number": 2,

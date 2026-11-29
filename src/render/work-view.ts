@@ -355,7 +355,9 @@ export function renderWorkboardFrame(
     // A count is a `?` and its number, the mark of what waits for the owner everywhere else: a bare number beside a tab reads as its key.
     const badge = (n: number) => (n ? ' ' + theme.board.attention(`?${n}`) : '');
     const counts = { home: homeCount, project: projectCount, execution: 0, control: 0 };
-    const liveJobs = input.executionCount ?? (input.execution?.complete ? input.execution.jobs.length + executionWaitingRuns(input.execution) : undefined);
+    const liveJobs = input.executionCount !== undefined ? input.executionCount : input.execution
+      ? (input.execution.complete ? input.execution.jobs.length + executionWaitingRuns(input.execution) : null)
+      : input.project?.active.length;
     const liveBadge = (active: boolean) => (liveJobs ? `·${active ? String(liveJobs) : theme.board.active(String(liveJobs))}` : '');
     const tabs = MAIN_TABS, calendar = scheduleBadge(schedule);
     const labels = (requests: 'all' | 'active' | 'none', due: boolean, live: boolean) => tabs.map((tab) =>

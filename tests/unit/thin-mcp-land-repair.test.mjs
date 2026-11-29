@@ -449,7 +449,6 @@ test('Execution projects frontend-imp role on a frontend-imp land repair instead
   const gateStation = run.metro.stations.find(s => s.id === 'gate');
   assert.equal(gateStation.repair.role, 'frontend-imp');
   assert.equal(gateStation.repairs[0].role, 'frontend-imp');
-  assert.equal(run.nodes.flat().find(n => n.key === 'repair').role, 'frontend-imp');
 
   fs.appendFileSync(join(f.worktree, 'tracked'), 'fixed\n');
   f.git(f.worktree, 'commit', '-qam', 'frontend repair');

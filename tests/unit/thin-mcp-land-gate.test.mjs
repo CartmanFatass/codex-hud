@@ -195,7 +195,6 @@ test('Execution projects Pick as done during a standalone fast-forward land gate
   const pickStation = run.metro.stations.find(s => s.id === 'pick');
   const gateStation = run.metro.stations.find(s => s.id === 'gate');
   assert.equal(pickStation.state, 'done');
-  assert.equal(run.nodes.flat().find(n => n.key === 'pick').state, 'done');
   assert.equal(gateStation.state, 'working');
 
   fs.writeFileSync(join(f.env.HOME, 'gate-release'), '');

@@ -232,8 +232,8 @@ export async function runPanel(reload: PanelReload, installCleanup?: InstallClea
           : painted.project.view.kind === 'waiting' ? { root: chosen, snapshot: chosenSnapshot }
             : visits.shown(chosen);
     const execView = executing ? execution.view(chosen) : undefined;
-    const liveJobs = execView ? (execView.complete ? execView.jobs.length + executionWaitingRuns(execView) : undefined)
-      : executionCount?.root === chosen ? executionCount.count ?? undefined : undefined;
+    const liveJobs = execView ? (execView.complete ? execView.jobs.length + executionWaitingRuns(execView) : null)
+      : executionCount?.root === chosen ? executionCount.count : undefined;
     const output = time('render', () => {
       const width = process.stdout.columns || 30, height = process.stdout.rows || 24;
       const settingsLines = settingsFlow.paint(width, height, () => ({

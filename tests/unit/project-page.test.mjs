@@ -30,6 +30,10 @@ const press = (frame, key) => handleMonitorInput(frame.state, { type: 'key', key
 test('Project frames: real synthetic project, roles, agents, credentials, STATE and reviews at 80/120 EN/ZH', async (t) => {
   const f = await fixture(t);
   assert.deepEqual(projectFrames(f), expected);
+  for (const extra of [{ executionCount: null }, { execution: { root: f.cwd, jobs: [], complete: false } }]) {
+    const [tabs] = plain(f.render(120, 'en', 'control', 56, f.data, true, 'unicode', 'none', extra));
+    assert.doesNotMatch(tabs, /Execution·\d/, 'incomplete Execution coverage must not fall back to the Project count');
+  }
   assert.equal(f.data.git.branch, 'synthetic-project');
   assert.equal(f.data.worktreeCount, 2);
   assert.match(plain(f.render(120)).join('\n'), /Tickets +Worktree +Docs/);
