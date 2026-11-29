@@ -414,7 +414,7 @@ export function renderWorkboardFrame(
   if (harnessAdd && addingHarness) state = { ...state, overlay: { ...addingHarness, pick: harnessAdd.pick } };
   let rows: MonitorRow[] = helpContent
     ? helpContent.rows
-    : feat ? featureDetailRows(feat, width, now, featProject, input.projectActivity, input.projectLandings)
+    : feat ? featureDetailRows(feat, width, now, featProject, input.projectActivity)
     : objDetail ? objectiveDetailRows(objDetail, width, now, objProject, input.projectActivity, objResultAt)
     : stationDetail ? stationDetailRows(activeRun, stationDetail.stationId, stationDetail.station, width, now)
     : runDetail ? activeRun ? runDetailRows(activeRun, width, now, activeRun.kind === 'queue' ? undefined : workflowDetailRows(activeRun, width, runDetail.cursor), runDetail.cursor) : [boardRow(fit(t('Run not available'), width))]

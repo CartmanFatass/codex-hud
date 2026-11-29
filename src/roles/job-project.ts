@@ -1,30 +1,41 @@
 import { readJsonFile } from '../utils/atomic-fs.js';
 import { tryAbstractLock } from '../utils/abstract-lock.js';
 import * as fs from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { herdrId } from './herdr-run.js';
 import { handoffs, handoffSuccessor } from './handoff-state.js';
 import { loadLivePanes, noticeReader, verifiedHandoffPane } from './select-send.js';
 import { jobNoticeOrigin } from '../workflows/scope.js';
 import { jobCallerPane } from './job-pane.js';
-import { sharedRoot } from './projects.js';
+import { localProjectRoots } from './projects.js';
 import { JOB_ID_RE, getJobIndexCache } from './job-index-cache.js';
 import { jobFiles } from '../mcp/paths.js';
 import type { Job } from '../mcp/job-contracts.js';
 
-type JobProject = Partial<Pick<Job, 'cwd' | 'project_root' | 'worktree'>>;
+type JobProject = { cwd?: unknown; project_root?: unknown; worktree?: unknown };
+const real = (path: string) => { try { return fs.realpathSync(path); } catch { return resolve(path); } };
+const legacyRoot = (path: string) => localProjectRoots(path).mainRoot;
+const memoPaths = (read: (path: string) => string) => {
+  const paths = new Map<string, string>();
+  return (path: string) => paths.get(path) ?? paths.set(path, read(path)).get(path)!;
+};
+export const projectPaths = () => Object.assign(memoPaths(real), { legacy: memoPaths(legacyRoot) });
+export function jobProjectRoot(job: JobProject, legacy = legacyRoot, canonical = real): string | null {
+  const tree = job.worktree as Partial<Job['worktree']>;
+  const root = [job.project_root, tree?.main_root].find((p): p is string => typeof p === 'string' && !!p);
+  return root ? canonical(root) : typeof job.cwd === 'string' && job.cwd ? legacy(job.cwd) : null;
+}
+export function worksWithin(root: string, job: JobProject, canonical: ReturnType<typeof projectPaths>): boolean {
+  const path = jobProjectRoot(job, canonical.legacy, canonical);
+  if (!path) return false;
+  const rel = relative(root, path);
+  return rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel);
+}
 
 /** Older receipts resolve their cwd once per scan per directory. */
-export function projectJobFilter(cwd: string, resolveRoot = sharedRoot) {
-  const root = resolveRoot(cwd);
-  const legacy = new Map([[cwd, root]]);
-  return (job: JobProject): boolean => {
-    if (typeof job.project_root === 'string') return job.project_root === root;
-    if (typeof job.worktree?.main_root === 'string') return job.worktree.main_root === root;
-    if (typeof job.cwd !== 'string' || !job.cwd) return false;
-    if (!legacy.has(job.cwd)) legacy.set(job.cwd, resolveRoot(job.cwd));
-    return legacy.get(job.cwd) === root;
-  };
+export function projectJobFilter(cwd: string, resolveRoot = legacyRoot) {
+  const canonical = projectPaths(), legacy = memoPaths(path => canonical(resolveRoot(path))), root = legacy(cwd);
+  return (job: JobProject) => jobProjectRoot(job, legacy, canonical) === root;
 }
 
 /** Match a package selector within its project. Callers also check that they own the job. */

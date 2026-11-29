@@ -5,6 +5,7 @@ import { readExpData } from '../collectors/exp-store.js';
 import type { HealthSource } from '../collectors/hud-health.js';
 import { HudStatus } from '../collectors/hud-status.js';
 import { ProjectCollector, projectShown } from '../collectors/project-board.js';
+import { watchDisplayJobs } from '../collectors/job-changes.js';
 import { HomePortfolioCollector, type HomePortfolio } from '../collectors/home-portfolio.js';
 import { HomeCardsCollector, type TodayFacts } from '../collectors/home-cards.js';
 import type { ScheduleItem } from '../collectors/schedule.js';
@@ -96,7 +97,7 @@ export async function runPanel(reload: PanelReload, installCleanup?: InstallClea
   const place = readPanelPlace(), openedAt = place?.openedAt ?? Date.now();
   const callerPane = (process.env.HERDR_DOCK === '1' ? process.env.HUD_DOCK_CALLER_PANE : process.env.HERDR_PANE_ID) || null;
   const jobPipeline = new PanelJobPipeline(getHudHome(), { project: HUD_CWD_REAL, pane: callerPane });
-  const execution = new PanelExecution(jobPipeline.home, callerPane);
+  const execution = new PanelExecution(jobPipeline.home, callerPane), stopJobDisplay = watchDisplayJobs(jobPipeline.home);
   let boundJobRoot = '';
   let scanStoreStarted = false;
   const finder = new SessionFinder(HUD_CWD_REAL, undefined, HUD_SESSION_START);
@@ -137,9 +138,10 @@ export async function runPanel(reload: PanelReload, installCleanup?: InstallClea
     if (resolved && resolved !== detail) state = { ...state, subpage: resolved };
   };
   const executionPage = () => executionShown(state, settingsFlow.open);
-  const executionTargetRoot = () => subProjectRoot() ?? (state.activeTab === 'execution' || projectHub() ? shownRoot() : undefined);
+  const ticketPage = () => projectHub() || (state.activeTab === 'project' && state.project.view.kind === 'tickets');
+  const executionTargetRoot = () => subProjectRoot() ?? (state.activeTab === 'execution' || ticketPage() ? shownRoot() : undefined);
   const executionKept = () => executionTargetRoot() !== undefined;
-  const activityOnly = () => !executionPage() && (projectHub() || !!subProjectRoot());
+  const activityOnly = () => !executionPage() && (ticketPage() || !!subProjectRoot());
   const syncExecution = () => execution.sync(executionTargetRoot());
   let executionCount: { root: string; count: number | null } | undefined;
   applyDisplaySettings(settings);
@@ -261,7 +263,7 @@ export async function runPanel(reload: PanelReload, installCleanup?: InstallClea
         workboard: (usesProjectJobBoard(painted) && execution.board()) || boardFacts(),
         execution: executing && (!painted.subpage || painted.subpage.kind === 'run-detail' || painted.subpage.kind === 'station-detail') ? execution.view(chosen) : undefined,
         projectActivity: detailRoot ? execution.activity(detailRoot)
-          : projectHub() && shown.root === chosen ? execution.activity(chosen) : undefined,
+          : ticketPage() && shown.root === chosen ? execution.activity(chosen) : undefined,
         projectLandings: featOpen && detailRoot ? execution.landings(detailRoot) : undefined,
         executionCount: liveJobs,
         jobsObserved: jobPipeline.jobsObserved,
@@ -453,7 +455,7 @@ export async function runPanel(reload: PanelReload, installCleanup?: InstallClea
         execution.sync(activityRoot);
         const snapshot = visits.snapshot(activityRoot) ?? portfolio?.projects.find((p) => p.root === activityRoot)?.snapshot;
         const detail = inspector();
-        await execution.refresh(detail?.from === 'feature' ? detail.target.workerId : undefined, Date.now(), true, snapshot);
+        await execution.refresh(detail?.target.workerId, Date.now(), true, snapshot);
         if (isClosed()) return;
       }
       const currentOverview = overview.get(countRoot);
@@ -679,6 +681,7 @@ export async function runPanel(reload: PanelReload, installCleanup?: InstallClea
       flushDockResize();
       jobPipeline.dispose();
       execution.dispose();
+      stopJobDisplay();
       finder.stop();
       discovery.dispose();
       if (scanStoreStarted) flushTreeScans();

@@ -1,7 +1,8 @@
 import { basename } from 'node:path';
 import type { TicketActivity } from '../collectors/execution.js';
 import type { ObjectiveEvidence } from '../collectors/objectives.js';
-import { blockedObjectives, type ProjectSnapshot, type ProjectTicket, type TicketFeature } from '../collectors/project-board.js';
+import { summarizeTicketAttempts, type TicketAttempt } from '../collectors/ticket-rollup.js';
+import { blockedObjectives, type ProjectSnapshot, type TicketFeature } from '../collectors/project-board.js';
 import { missingObjectiveTarget, type ObjectiveDetail } from './monitor-state.js';
 import type { MonitorRow } from './monitor.js';
 import { theme, truncateAnsi, visualLength } from './colors.js';
@@ -43,13 +44,6 @@ function featureMap(project?: ProjectSnapshot): Map<string, TicketFeature> {
   return new Map((project?.objectiveTickets ?? project?.tickets ?? []).map((feature) => [feature.slug, feature]));
 }
 
-function firstUnfinishedTicket(feature?: TicketFeature): ProjectTicket | undefined {
-  if (!feature?.tickets.length) return undefined;
-  const open = feature.tickets.filter((r) => !resolvedTicket(r));
-  if (open.length) return open.reduce((first, r) => Number(r.number) < Number(first.number) ? r : first);
-  return feature.tickets.reduce((last, r) => Number(r.number) > Number(last.number) ? r : last);
-}
-
 /** `project › id` for the Objective sub-page top row, with state and done/total tickets on the right when they fit. */
 export function objectiveCrumb(
   detail: ObjectiveDetail,
@@ -78,27 +72,22 @@ export function objectiveCrumb(
 
 function featureActivityNote(
   feature: TicketFeature | undefined,
-  evidence: readonly TicketActivity[],
+  { live, gate, ended }: ReturnType<typeof summarizeTicketAttempts>,
   now: number,
   width: number,
 ): string {
   const ink = theme.board;
-  const live = new Set(evidence.flatMap((e) => e.kind === 'live' ? [e.jobId] : [])).size;
-  const gate = new Set(evidence.flatMap((e) => e.kind === 'gate' ? [e.flow] : [])).size;
   if (live || gate) {
     return ink.active([
       live ? `${mark('●', '*')} ${t('{n} live', { n: live })}` : '',
       gate ? `${live ? '' : mark('●', '*') + ' '}${t(width < 56 && live ? '{n} gate' : '{n} at gate', { n: gate })}` : '',
     ].filter(Boolean).join(' · '));
   }
-  const ended = evidence
-    .filter((e): e is Extract<TicketActivity, { kind: 'ended' }> => e.kind === 'ended')
-    .sort((a, b) => b.at - a.at || Number(!!b.result) - Number(!!a.result));
   if (ended.length) {
-    const latest = ended[0];
+    const latest = ended[0].event;
     const age = compactAge(latest.at, now);
     const countOf = (result: typeof latest.result) =>
-      new Set(ended.filter((e) => e.result === result).map((e) => e.ticket)).size;
+      ended.filter(a => a.event.result === result).length;
     switch (latest.result) {
       case 'landed': {
         if (now - latest.at < 60 * 60_000) {
@@ -180,9 +169,10 @@ export function objectiveDetailRows(
       const feature = scanned.get(slug);
       const fields = linkedTicketProgress(scanned, [slug]);
       const ratio = ticketProgressText(fields);
-      const note = featureActivityNote(feature, byFeature.get(slug) ?? [], now, width);
-      const ticket = firstUnfinishedTicket(feature);
-      return { slug, cleanSlug: monitorText(slug), feature, fields, ratio, note, ticket };
+      const attempts: TicketAttempt[] = byFeature.get(slug) ?? [], summary = summarizeTicketAttempts(attempts);
+      const note = featureActivityNote(feature, summary, now, width);
+      const files = summary.winning?.files ?? (attempts.find(a => !resolvedTicket({ state: a.badge })) ?? attempts.at(-1))?.files;
+      return { slug, cleanSlug: monitorText(slug), feature, fields, ratio, note, files };
     });
     const wide = width >= 56;
     const countCol = Math.max(wide ? 5 : 3, ...items.map((e) => visualLength(e.ratio)));
@@ -191,7 +181,7 @@ export function objectiveDetailRows(
     const maxNote = Math.max(0, ...items.map((e) => visualLength(e.note)));
     const baseNoteCol = maxNote ? Math.min(maxNote, wide ? 18 : 12) : 0;
 
-    for (const { slug, cleanSlug, feature, fields, ratio, note, ticket } of items) {
+    for (const { slug, cleanSlug, feature, fields, ratio, note, files } of items) {
       const noteWidth = maxNote ? Math.max(baseNoteCol, visualLength(note)) : 0;
       const noteGap = noteWidth ? (wide ? 2 : 1) : 0;
       const labelCells = Math.max(4, Math.min(desiredId, width - 2 - countCol - noteWidth - noteGap - 2));
@@ -203,7 +193,7 @@ export function objectiveDetailRows(
         text: fit(`  ${tokenColumn(cleanSlug, labelCells)}${bar} ${ratioPart}${notePart}`, width),
         item: `objective:feature:${slug}`,
         ...(feature ? { featureTarget: { root, slug, objectiveId: objective.id } } : {}),
-        ...(ticket ? { files: [ticket.path] } : {}),
+        ...(files ? { files } : {}),
       });
     }
   }

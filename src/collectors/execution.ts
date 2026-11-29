@@ -1,7 +1,8 @@
 /** The Execution tab's facts: workflows, workers and their children, and recent outcomes. */
 import * as fs from 'node:fs';
 import { join, resolve } from 'node:path';
-import type { Job, PrewalkScoutKind } from '../mcp/job-contracts.js';
+import type { Job, JobStatus, PrewalkScoutKind } from '../mcp/job-contracts.js';
+import { projectPaths, worksWithin } from '../roles/job-project.js';
 import { filterTimedOutQuestions, getJobIndexCache } from '../roles/job-index-cache.js';
 import { jobCallerPane } from '../roles/job-pane.js';
 import { readSelectionExcerpts, type SelectionExcerpt } from '../roles/selection-excerpts.js';
@@ -24,9 +25,10 @@ import {
 import { stationRepairs, type MetroRepair, type MetroStation } from './execution-metro.js';
 import { readHeadlessOutput, type HeadlessOutput } from './headless-output.js';
 import type { ProjectSnapshot } from './project-board.js';
+import { observeDisplayJobs } from './job-changes.js';
 import { targetKey } from './ticket-evidence.js';
 import { displayTicketQueues } from './ticket-queue-display.js';
-import { executionJobDirs, jobRow, worksWithin } from './thin-jobs.js';
+import { executionJobDirs, jobIsActive, jobRow } from './thin-jobs.js';
 import { workState } from './work-job.js';
 import type { OwnerWorker, WorkboardSnapshot } from './workboard-types.js';
 
@@ -122,7 +124,8 @@ export const executionWaitingRuns = (view: ExecutionView): number => (view.runs 
   run.endedAt === undefined && (run.state === 'paused' || (run.state === 'working' && run.handback?.kind === 'blocker'))).length;
 
 /** Count open runs waiting on main, or null when flow coverage is incomplete. */
-export function countProjectWaitingRuns(home: string, projectRoot: string): number | null {
+export const countProjectWaitingRuns = (home: string, root: string) => observeDisplayJobs(home, `waiting:${root}`, () => readProjectWaitingRuns(home, root));
+function readProjectWaitingRuns(home: string, projectRoot: string): number | null {
   let root: string;
   try { root = fs.realpathSync(projectRoot); } catch { root = resolve(projectRoot); }
   let count = 0;
@@ -158,29 +161,20 @@ export function countProjectWaitingRuns(home: string, projectRoot: string): numb
 }
 
 /** Count live (running, waiting, queued) jobs belonging to `projectRoot`, using the same membership and settlement rules as Execution. */
-export function countProjectLiveJobs(home: string, projectRoot: string): number {
+export const countProjectLiveJobs = (home: string, root: string) => observeDisplayJobs(home, `live:${root}`, () => readProjectLiveJobs(home, root));
+function readProjectLiveJobs(home: string, projectRoot: string): number {
   const cache = getJobIndexCache(home);
-  const canonicals = new Map<string, string>();
-  const canonical = (p: string) => {
-    let known = canonicals.get(p);
-    if (known === undefined) {
-      try { known = fs.realpathSync(p); } catch { known = resolve(p); }
-      canonicals.set(p, known);
-    }
-    return known;
-  };
-  const root = canonical(projectRoot);
+  const canonical = projectPaths(), root = canonical.legacy(projectRoot);
   const { dirs } = cache.listJobDirsByMtime();
   let count = 0;
   for (const { id } of executionJobDirs(cache, dirs, Date.now())) {
     const jobRes = cache.readJob<Job & Record<string, unknown>>(id);
     if (jobRes.status !== 'ok') continue;
     const job = jobRes.value;
-    if (job.job !== id || typeof job.role !== 'string' || job.reaped_at) continue;
+    if (job.job !== id || typeof job.role !== 'string') continue;
     if (!worksWithin(root, job, canonical)) continue;
     const statusRes = cache.readStatus<Parameters<typeof jobRow>[1]>(id);
-    const state = jobRow(job, statusRes.status === 'ok' ? statusRes.value : null).display_state;
-    if (state === 'working' || state === 'queued') count++;
+    if (jobIsActive(jobRow(job, statusRes.status === 'ok' ? statusRes.value : null))) count++;
   }
   return count;
 }
@@ -201,7 +195,7 @@ export function executionSnapshot(home: string, board: WorkboardSnapshot, scope:
   let complete = scope.complete, runs: ExecutionRun[] = [];
   try {
     const pass = scanExecutionFlows(home);
-    runs = readExecutionRuns(home, { root: scope.root, pane: scope.pane }, workers, now, pass);
+    runs = readExecutionRuns(home, { root: scope.root, pane: scope.activityOnly ? null : scope.pane }, workers, now, pass);
     complete &&= pass.complete;
   }
   catch { complete = false; } // An unreadable flows directory does not hide the jobs we could read.
@@ -215,8 +209,11 @@ export function executionSnapshot(home: string, board: WorkboardSnapshot, scope:
     }
     return job;
   };
-  // A reaped job's worker is gone, whatever its last STATUS claims.
-  const live = [...workers].filter(([id, w]) => w.settledAt === null && !receipt(id).reaped_at).map(([id]) => id);
+  const statusState = (id: string) => {
+    const status = cache.readStatus<JobStatus>(id);
+    return jobRow(receipt(id), status.status === 'ok' ? status.value : null).state;
+  };
+  const live = [...workers].filter(([, w]) => w.settledAt === null).map(([id]) => id);
   // The project scan already resolved hints and task/filename references. Join by job ID, not by re-parsing them.
   const linkedTickets = new Map<string, Set<string>>();
   const project = scope.project;
@@ -228,10 +225,17 @@ export function executionSnapshot(home: string, board: WorkboardSnapshot, scope:
       keys.add(`${slug}/${number}`);
     }
   }
+  const resolveTicket = (ref: string) => {
+    const id = project?.resolveTicket?.(ref);
+    return !project?.resolveTicket || id === targetKey(ref) ? ref : id;
+  };
+  const canonical = projectPaths(), root = canonical.legacy(scope.root);
   const ticketsOf = (id: string) => {
     const job = receipt(id), ticket = text(job.ticket) ?? (typeof job.ticket === 'number' ? String(job.ticket) : text(job.slice));
+    if (!worksWithin(root, job, canonical)) return [];
     if (!ticket) return linkedTickets.get(id) ?? [];
-    return [/^\d+$/.test(ticket) && text(job.package) ? `${job.package}/${ticket}` : ticket];
+    const key = resolveTicket(/^\d+$/.test(ticket) && text(job.package) ? `${job.package}/${ticket}` : ticket);
+    return key ? [key] : [];
   };
   const ticketActivity: TicketActivity[] = [];
   const ticketLandings = new Map<string, number>();
@@ -245,8 +249,7 @@ export function executionSnapshot(home: string, board: WorkboardSnapshot, scope:
     if (!tickets.length) continue;
     const worker = workers.get(id)!;
     const progressAt = Date.parse(worker.latest_progress?.at ?? '');
-    const statusRes = cache.readStatus<{ state?: unknown }>(id);
-    const rawState = statusRes.status === 'ok' ? statusRes.value.state : undefined;
+    const rawState = statusState(id);
     const state: LiveTicketJobState = worker.state === 'queued' ? 'queued'
       : worker.homeNeedsHuman ? 'asking'
       : rawState === 'waiting_orchestrator' || rawState === 'blocked' ? 'waiting'
@@ -273,7 +276,8 @@ export function executionSnapshot(home: string, board: WorkboardSnapshot, scope:
       });
     }
     for (const item of run.tickets) {
-      const ticket = run.feature && /^\d+$/.test(item.ticket) ? `${run.feature}/${item.ticket}` : item.ticket;
+      const ticket = resolveTicket(run.feature && /^\d+$/.test(item.ticket) ? `${run.feature}/${item.ticket}` : item.ticket);
+      if (!ticket) continue;
       if (run.endedAt === undefined && item.stage === 'land-gate' && !item.landingUnknown && !isPublishingLandStep(item.landStep)) {
         // Activity opens the current repair; the metro's host station keeps the source job.
         const repair = item.landProgress?.kind === 'repair' && item.landRepair?.jobId ? item.landRepair : undefined;
@@ -292,8 +296,8 @@ export function executionSnapshot(home: string, board: WorkboardSnapshot, scope:
         recordLanding(ticket, at);
         if (item.jobId) queueLandings.add(`${item.jobId}:${targetKey(ticket)}`);
       }
-      if (at !== undefined && recent(at) && (item.stage === 'landed' || item.stage === 'failed'
-        || (run.endedAt !== undefined && (item.stage === 'settled' || (item.stage === 'held' && item.jobId))))) {
+      const ended = item.stage === 'failed' || (run.endedAt !== undefined && (item.stage === 'settled' || (item.stage === 'held' && item.jobId)));
+      if (at !== undefined && (item.stage === 'landed' || (ended && recent(at)))) {
         const worker = item.jobId ? workers.get(item.jobId) : undefined;
         const result = item.stage === 'landed' || item.stage === 'failed' ? item.stage
           : item.stage === 'settled' && !item.landingUnknown && worker ? endedJobResult(worker, receipt(item.jobId!)) : undefined;
@@ -314,7 +318,7 @@ export function executionSnapshot(home: string, board: WorkboardSnapshot, scope:
     for (const ticket of ticketsOf(id)) {
       if (queueLandings.has(`${id}:${targetKey(ticket)}`)) continue;
       if (land?.landedSha) recordLanding(ticket, at);
-      if (recent(at)) ticketActivity.push({
+      ticketActivity.push({
         ticket, kind: 'ended', at, result: endedJobResult(worker, receipt(id)), jobId: id,
         ...(execJob ? { execJob } : {}),
       });
@@ -335,8 +339,7 @@ export function executionSnapshot(home: string, board: WorkboardSnapshot, scope:
   const liveSet = new Set(live);
   const jobs = new Map([...shown].map((jobId): [string, ExecutionJob] => {
     const worker = workers.get(jobId)!, job = receipt(jobId), dir = join(home, 'jobs', jobId);
-    const status = cache.readStatus<{ state?: unknown }>(jobId);
-    const state = status.status === 'ok' ? status.value.state : undefined;
+    const state = statusState(jobId);
     const phase: ExecutionPhase = !liveSet.has(jobId) ? 'settled' : worker.state === 'queued' ? 'queued'
       : worker.homeNeedsHuman || state === 'waiting_orchestrator' || state === 'blocked' ? 'waiting' : 'running';
     const dispatcher = job.dispatcher, pane = jobCallerPane(job) || undefined;

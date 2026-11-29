@@ -5,10 +5,13 @@ import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { readFileBounded, readJsonBounded } from '../utils/atomic-fs.js';
 import { executable, readRoster } from '../roles/resolved-place/index.js';
 import { getJobIndexCache, JOB_ID_RE } from '../roles/job-index-cache.js';
+import { jobProjectRoot, projectPaths, worksWithin } from '../roles/job-project.js';
+import type { Job, JobStatus } from '../mcp/job-contracts.js';
 import { controlFacts, type HarnessFact, type HarnessSwitchFact, type ModelLists, type RoleFact } from '../roles/role-control.js';
 import { HarnessSwitchError } from '../roles/harness-switches.js';
 import { neutralizeFilters, parseWorktreeList, parseWorktreeStatus, worktreeGit, type WorktreeInfo, type WorktreeStatus } from './worktrees.js';
 import type { WorkboardSnapshot } from './workboard-types.js';
+import { observeDisplayJobs } from './job-changes.js';
 import { STATE_BYTES, WAITING_HEADING, requestFields, stateBullets, statePaths } from './state-ledger.js';
 import { isWaitingBullet, objectiveJsonPath, objectivePath, readObjectives, type ObjectiveRecord } from './objectives.js';
 import { ResultReceipts, resultDate } from './result-receipts.js';
@@ -20,8 +23,8 @@ import { targetKey } from './ticket-evidence.js';
 import { ticketStoreFor } from './ticket-store.js';
 import { readOpenHolds } from '../unattended/state.js';
 import { TryLog } from './try-records.js';
-import { SETTLED_JOB_STATES, TicketRollup, ticketIds, ticketJobState } from './ticket-rollup.js';
-import { readActiveLeases, stripJobPrefix, type LeaseRecord } from './thin-jobs.js';
+import { SETTLED_JOB_STATES, TicketRollup, ticketIds } from './ticket-rollup.js';
+import { jobIsActive, jobRow, readActiveLeases, stripJobPrefix, type LeaseRecord } from './thin-jobs.js';
 /** A placeholder bullet such as "- Nothing open." in an empty Waiting section is not a request. */
 export { SETTLED_JOB_STATES } from './ticket-rollup.js';
 export interface ProjectItem {
@@ -58,7 +61,7 @@ export interface TicketLanding { at: number; job?: string; commit?: string; gate
 export interface ProjectTicket {
   number: string; title: string; path: string; at: number; status: string;
   checked: number; total: number; items: TicketItem[]; comment?: string; landedComment?: string; commit?: string; recordedLanding?: boolean;
-  blockers: string[]; ownerTry?: boolean; sourcePath?: string; landingAt?: number; landing?: TicketLanding; claimedAt?: number;
+  blockers: string[]; ownerTry?: boolean; sourcePath?: string; landing?: TicketLanding; claimedAt?: number;
   state: 'done' | 'dropped' | 'try' | 'working' | 'blocked' | 'triage' | 'ready' | 'queued';
   job?: { id?: string; role: string; state: string; at?: number; completedAt?: number; created: number };
 }
@@ -70,6 +73,7 @@ export interface ProjectSnapshot {
   /** With an Objective record: features it does not list that have open tickets or live jobs; live ones first. */
   unlinked?: TicketFeature[];
   tickets: TicketFeature[];
+  resolveTicket?: (ref: string) => string | undefined;
   ticketTotals?: { doneTickets: number; totalTickets: number; doneFeatures: number; totalFeatures: number; partial?: true };
   waiting: ProjectItem[];
   docs: ProjectItem[];
@@ -162,34 +166,7 @@ export const insideRoot = (root: string, path: string) => {
   const rel = relative(root, path);
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 };
-interface JobReceipt {
-  cwd?: unknown;
-  project_root?: unknown;
-  worktree?: { root?: unknown; branch?: unknown; main_root?: unknown };
-  created_at?: unknown;
-  started_at?: unknown;
-  dispatch_exit_code?: unknown;
-  reaped_at?: unknown;
-  queued_resume?: unknown;
-  title?: unknown;
-  task?: unknown;
-  task_length?: unknown;
-  slice?: string;
-  ticket?: string | number;
-  package?: string;
-  role?: unknown;
-  brief_path?: unknown;
-  target_hint?: string;
-  parent_job?: unknown;
-}
-interface JobStatus {
-  state?: unknown;
-  started_at?: unknown;
-  settled_at?: unknown;
-  ended_at?: unknown;
-}
-// A queued native continuation keeps the previous turn's reap evidence until it starts.
-const reapedJob = (job: JobReceipt, status: JobStatus) => !!job.reaped_at && !(status.state === 'queued' && job.queued_resume);
+type JobReceipt = Partial<Job> & { slice?: string; target_hint?: string; task?: string; brief_path?: string; started_at?: string };
 const firstFile = (...paths: string[]) => paths.find((p) => { try { return fs.lstatSync(p).isFile(); } catch { return false; } });
 const lstat = (path: string) => { try { return fs.lstatSync(path, { throwIfNoEntry: false }); } catch { return undefined; } };
 const stampOf = (st: fs.Stats) => `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
@@ -197,7 +174,8 @@ const statKey = (path: string) => { const st = lstat(path); return st && (st.isF
 const cloneTickets = (features: TicketFeature[]): TicketFeature[] =>
   features.map((f) => ({ ...f, tickets: f.tickets.map((t) => ({ ...t, blockers: [...t.blockers] })) }));
 /** The same bounded job window as Project, shared by all roots on a Home tick. */
-export function projectJobWindow(hudHome: string) {
+export const projectJobWindow = (home: string) => observeDisplayJobs(home, scanProjectJobs, () => scanProjectJobs(home));
+function scanProjectJobs(hudHome: string) {
   const cache = getJobIndexCache(hudHome);
   let complete = true;
   const incomplete = () => { complete = false; };
@@ -279,9 +257,6 @@ export class ProjectCollector {
     return file && { text: file.text.slice(0, limit), truncated: file.truncated || Buffer.byteLength(file.text) > limit };
   };
   /** The newest 64 top-level jobs and their bounded children: the one lookup behind Project's Now section and the Projects list. */
-  private recentJobs(cache = getJobIndexCache(this.hudHome)) {
-    return cache.recentJobFamilies(cache.listJobDirsByMtime().dirs, 64);
-  }
   /** A job's short factual title: the task's first heading, else its first line. Signature-cached, size-bounded. */
   private briefTitle(path: string, taskLength: unknown): string | undefined {
     const brief = this.read(path, 4096)?.text ?? '';
@@ -375,24 +350,18 @@ export class ProjectCollector {
   }
   /** Where each unsettled job of that lookup works (canonical paths), for the Projects list's per-root counts: no Git, no board. */
   liveCwds(): string[] {
+    return observeDisplayJobs(this.hudHome, this.liveCwds, () => this.readLiveCwds());
+  }
+  private readLiveCwds(): string[] {
     const cache = getJobIndexCache(this.hudHome);
-    const cwds: string[] = [];
-    for (const { id } of this.recentJobs(cache)) {
+    const cwds: string[] = [], canonical = projectPaths();
+    for (const { id } of projectJobWindow(this.hudHome).jobs) {
       const jobRes = cache.readJob<JobReceipt>(id);
       const job = jobRes.status === 'ok' ? jobRes.value : null;
-      if (!job || typeof job.cwd !== 'string' || (job.reaped_at && !job.queued_resume)) continue;
-      const statusRes = cache.readStatus<JobStatus>(id);
-      const status = statusRes.status === 'ok' ? statusRes.value : {};
-      if (!reapedJob(job, status) && !SETTLED_JOB_STATES.has(ticketJobState(job, status))) {
-        const cwd = canonicalPath(job.cwd);
-        const wt = job.worktree;
-        const root = wt?.root === cwd && typeof wt.main_root === 'string'
-          ? canonicalPath(wt.main_root)
-          : typeof job.project_root === 'string'
-            ? canonicalPath(job.project_root)
-            : cwd;
-        cwds.push(root);
-      }
+      if (!job) continue;
+      const status = cache.readStatus<JobStatus>(id);
+      const root = jobProjectRoot(job, canonical.legacy, canonical);
+      if (root && jobIsActive(jobRow(job, status.status === 'ok' ? status.value : null))) cwds.push(root);
     }
     return cwds;
   }
@@ -438,17 +407,15 @@ export class ProjectCollector {
   }
 
   private homeJobsProbe(board: WorkboardSnapshot, hasTickets: boolean, window = projectJobWindow(this.hudHome)) {
-    const jobCache = getJobIndexCache(this.hudHome), canonCache = new Map<string, string>();
+    const jobCache = getJobIndexCache(this.hudHome), canonical = projectPaths();
     const { jobs } = window;
     let { complete } = window;
-    const canon = (p: string) => canonCache.get(p) ?? (canonCache.set(p, canonicalPath(p)), canonCache.get(p)!);
-    const root = canon(this.cwd), inRoot = (p: string) => insideRoot(root, p), parts: string[] = [];
+    const root = canonical.legacy(this.cwd), parts: string[] = [];
     for (const { id } of jobs) {
       const jobRes = jobCache.readJob<JobReceipt>(id);
-      if (jobRes.status !== 'ok' || typeof jobRes.value.cwd !== 'string') { complete = false; continue; }
-      const job = jobRes.value, cwd = canon(job.cwd as string), wt = job.worktree;
-      const isolated = wt?.root === cwd && typeof wt.branch === 'string' && typeof wt.main_root === 'string';
-      if (!inRoot(cwd) && !(isolated && inRoot(wt.main_root as string))) continue;
+      if (jobRes.status !== 'ok') { complete = false; continue; }
+      const job = jobRes.value;
+      if (!worksWithin(root, job, canonical)) continue;
       const statusRes = jobCache.readStatus<JobStatus>(id);
       if (statusRes.status !== 'ok' && statusRes.status !== 'missing') complete = false;
       const briefKey = hasTickets && !job.ticket && !job.slice && job.task == null && job.brief_path == null
@@ -487,13 +454,15 @@ export class ProjectCollector {
       const triesStamp = statKey(join(this.hudHome, 'tries.jsonl'));
       const holdsStamp = statKey(join(this.hudHome, 'unattended-runs.json'));
       if (shown !== 'overview' && ticketsScan.features.length) worktrees = this.probeWorktrees();
-      if (shown !== 'overview') jobsProbe = this.homeJobsProbe(board, ticketsScan.features.length > 0, jobWindow);
+      if (shown !== 'overview') jobsProbe = observeDisplayJobs(this.hudHome, `${this.cwd}:probe:${ticketsScan.stamp}`,
+        () => this.homeJobsProbe(board, ticketsScan.features.length > 0, jobWindow));
       memoKey = [ticketsScan.stamp, stateStamps, objectiveFile, objectiveStat && stampOf(objectiveStat), objectiveDir && stampOf(objectiveDir),
         specStamp, triesStamp, holdsStamp, worktrees?.branches.join('\0'), jobsProbe?.stamp].join('\x1e');
       const hit = this.collectMemo.get(shown);
       if (hit && hit.key === memoKey && now >= hit.claimFloor && now < hit.claimExpiry) return hit.snapshot;
     }
     out.tickets = cloneTickets(ticketsScan.features);
+    out.resolveTicket = ticketsScan.resolve;
     const readObjectiveRecord = (): { record?: ObjectiveRecord; at?: number } | null => {
       if ((objectiveStat && !objectiveStat.isFile()) || (objectiveDir && !objectiveDir.isDirectory()))
         return { record: readObjectives(this.cwd) };
@@ -539,7 +508,7 @@ export class ProjectCollector {
     const spec = specFile?.text.split(/^## 5\. Milestones[ \t]*\r?$/m)[1]?.split(/^## /m)[0] ?? '';
     out.ladder.ids = [...spec.matchAll(/^[-*] \*\*(M\d+[a-z]?|\d+\.\d+\.\d+),/gm)].map((m) => m[1]);
     const refreshedGit = !home ? await this.fullDetails(out, now, specPath, milestone) : false;
-    const rollup = new TicketRollup(out.tickets);
+    const rollup = new TicketRollup(out.tickets, ticketsScan.resolve);
     if (shown !== 'overview') this.joinJobs(out, board, home, shown === 'export', rollup, jobsProbe?.jobs);
     if (jobsProbe?.complete && !out.active.some(({ state }) => state !== 'queued')) out.idle = true;
     if (shown !== 'overview' && out.tickets.length) worktrees ??= this.probeWorktrees();
@@ -668,15 +637,23 @@ export class ProjectCollector {
   }
 
   private joinJobs(out: ProjectSnapshot, board: WorkboardSnapshot, home: boolean, exporting: boolean, rollup: TicketRollup, prefetchedJobs?: readonly { id: string }[]) {
-    const canonCache = new Map<string, string>();
-    const canonical = (p: string) => { let r = canonCache.get(p); if (r === undefined) { r = canonicalPath(p); canonCache.set(p, r); } return r; };
-    const root = canonical(this.cwd);
-    const inRoot = (path: string) => insideRoot(root, path);
+    const read = () => this.scanJobs(out, board, home, exporting, prefetchedJobs);
+    const { active, links, managed, jobActivityAt, lastJobAt } = exporting ? read()
+      : observeDisplayJobs(this.hudHome, `${this.cwd}:join:${home}:${out.tickets.length > 0}:${!!out.objectives}:${!!out.statePath}`, read);
+    Object.assign(out, { active, jobActivityAt, lastJobAt });
+    for (const args of links) rollup.link(...args);
+    if (!home) for (const tree of this.worktrees) {
+      const path = canonicalPath(tree.path), branch = tree.branch?.replace(/^wt\//, '') ?? '';
+      if (managed.get(path) !== tree.branch && !rollup.hasTicket(branch)) out.slices.push({ label: basename(path), value: '', drift: 'no linked ticket' });
+    }
+  }
+  private scanJobs(out: ProjectSnapshot, board: WorkboardSnapshot, home: boolean, exporting: boolean, prefetchedJobs?: readonly { id: string }[]) {
+    const canonical = projectPaths(), root = canonical.legacy(this.cwd), links: Parameters<TicketRollup['link']>[] = [];
     const jobCache = getJobIndexCache(this.hudHome);
     const jobsRoot = jobCache.jobsRoot;
     const workersByJob = new Map(board.workers.map((w) => [w.evidence[0]?.sourceId, w]));
     // An export only joins receipts for the caller's already pane-scoped workers.
-    const jobs = exporting ? [...workersByJob.keys()].filter((id): id is string => !!id && JOB_ID_RE.test(id)).map((id) => ({ id })) : (prefetchedJobs ?? this.recentJobs(jobCache));
+    const jobs = exporting ? [...workersByJob.keys()].filter((id): id is string => !!id && JOB_ID_RE.test(id)).map((id) => ({ id })) : (prefetchedJobs ?? projectJobWindow(this.hudHome).jobs);
     const managed = new Map<string, string>();
     const active: { created: number; entry: ActiveJob }[] = [];
     const needsJobAge = home && !out.objectives && !out.statePath;
@@ -684,20 +661,17 @@ export class ProjectCollector {
       const dir = join(jobsRoot, id);
       const jobRes = jobCache.readJob<JobReceipt>(id);
       const job = jobRes.status === 'ok' ? jobRes.value : null;
-      if (!job || typeof job.cwd !== 'string') continue;
-      const cwd = canonical(job.cwd);
+      if (!job || (job.job && job.job !== id) || !worksWithin(root, job, canonical)) continue;
       const wt = job.worktree;
-      const isolated = wt?.root === cwd && typeof wt.branch === 'string' && typeof wt.main_root === 'string';
-      if (isolated) managed.set(cwd, wt.branch as string);
-      const inside = inRoot(cwd) || (isolated && inRoot(wt.main_root as string));
-      if (!inside) continue;
-      const created = Date.parse(String(job.created_at ?? '')) || 0;
+      if (wt?.root && wt.branch) managed.set(canonical(wt.root), wt.branch);
+      const created = Date.parse(job.created_at ?? '') || 0;
       const statusRes = jobCache.readStatus<JobStatus>(id);
-      const s = statusRes.status === 'ok' ? statusRes.value : {};
-      const state = ticketJobState(job, s);
-      const worker = workersByJob.get(id), reaped = reapedJob(job, s);
-      if (!SETTLED_JOB_STATES.has(state) && !reaped) {
-        const at = Date.parse(String(s.started_at ?? job.created_at ?? ''));
+      const s = statusRes.status === 'ok' ? statusRes.value : null;
+      const worker = workersByJob.get(id);
+      const row = jobRow(job, s, { dir, cache: jobCache, ...(home && { reportPresent: false }) });
+      const state = jobIsActive(row) ? row.state ?? 'working' : row.display_state;
+      if (jobIsActive(row)) {
+        const at = Date.parse(s?.started_at ?? job.created_at ?? '');
         // The workboard's description, the job's own title or task; a job of another pane has neither, so its brief says.
         const title = [
           worker?.task && worker.task !== id.slice(-6) ? worker.task : undefined,
@@ -711,33 +685,26 @@ export class ProjectCollector {
             jobId: id, role: typeof job.role === 'string' ? job.role : '', state,
             ...(typeof job.package === 'string' && job.package ? { package: job.package } : {}),
             ...(title ? { title: stripJobPrefix(title) } : {}), ...(Number.isFinite(at) ? { at } : {}), ...(file ? { path: file } : {}),
-            asking: state === 'waiting_orchestrator',
+            asking: Boolean(row.permission || row.open_questions || worker?.homeNeedsHuman || state === 'waiting_orchestrator' && !job.timed_out_questions?.length),
           },
         });
       }
+      const endedAt = jobIsActive(row) ? undefined : jobSettledAt(s ?? {}) ?? (statusRes.status === 'ok' ? statusRes.at : undefined);
       if (home) {
-        const at = Math.max(epoch(s.started_at) ?? epoch(job.started_at) ?? -Infinity, jobSettledAt(s) ?? -Infinity);
+        const at = Math.max(epoch(s?.started_at) ?? epoch(job.started_at) ?? -Infinity, endedAt ?? -Infinity);
         if (at > (out.jobActivityAt ?? -Infinity)) out.jobActivityAt = at;
       }
       const linked = out.tickets.length > 0 && !job.parent_job;
       if (!linked && !needsJobAge) continue;
-      const at = Date.parse(String(s.settled_at ?? s.ended_at ?? s.started_at ?? job.created_at ?? ''));
+      const at = endedAt ?? Date.parse(s?.started_at ?? job.created_at ?? '');
       if (needsJobAge && Number.isFinite(at) && at > (out.lastJobAt ?? -Infinity)) out.lastJobAt = at;
       if (linked) {
         const brief = join(dir, 'brief.md');
         const material = job.ticket || job.slice ? '' : job.task ?? job.brief_path ?? this.read(brief, 4096)?.text.slice(0, typeof job.task_length === 'number' ? job.task_length : 4096) ?? worker?.task ?? '';
-        const completedAt = state === 'done' || state === 'complete' || state === 'closed' ? jobSettledAt(s) : undefined;
-        rollup.link(job, String(material), { id, role: typeof job.role === 'string' ? job.role : '',
-          state: reaped && !SETTLED_JOB_STATES.has(state) ? 'closed' : state,
-          created, ...(Number.isFinite(at) ? { at } : {}), ...(completedAt !== undefined ? { completedAt } : {}) });
+        links.push([job, String(material), { id, role: row.role ?? '', state, created, ...(Number.isFinite(at) ? { at } : {}) }]);
       }
     }
-    out.active = active.sort((a, b) => b.created - a.created || a.entry.jobId.localeCompare(b.entry.jobId)).map((a) => a.entry);
-    if (!home) for (const tree of this.worktrees) {
-      const path = canonical(tree.path), branch = tree.branch?.replace(/^wt\//, '') ?? '';
-      if (!(managed.has(path) && managed.get(path) === tree.branch) && !rollup.hasTicket(branch)) out.slices.push({
-        label: basename(path), value: '', drift: 'no linked ticket',
-      });
-    }
+    return { active: active.sort((a, b) => b.created - a.created || a.entry.jobId.localeCompare(b.entry.jobId)).map(a => a.entry),
+      links, managed, jobActivityAt: out.jobActivityAt, lastJobAt: out.lastJobAt };
   }
 }

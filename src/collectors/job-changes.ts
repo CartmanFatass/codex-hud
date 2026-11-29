@@ -6,6 +6,7 @@ import { watcherReady } from '../mcp/watch-pid.js';
 import { binScript } from '../mcp/paths.js';
 import { JOB_ID_RE } from '../roles/job-index-cache.js';
 import { readJsonBounded, writePrivateFile } from '../utils/atomic-fs.js';
+import { fileSignature } from '../utils/file-signature.js';
 import { RUNNER_READY } from '../utils/runner-lifetime.js';
 
 const REVISION = 'jobs-revision.json';
@@ -18,6 +19,24 @@ export const jobNoticeFile = (path: string) =>
 
 type Revision = { owner: number; epoch: number; notice: number; change: number; through: number; jobs: Record<string, number> };
 const MAX_DELTA = 64;
+const display = new Map<string, { memo: Map<unknown, unknown>; stamp?: string; attach(): void }>();
+export function watchDisplayJobs(home: string) {
+  const memo = new Map();
+  const source = watchJobChanges(home, () => memo.clear());
+  display.set(home, { memo, attach: source.attach });
+  return () => { display.delete(home); source.close(); };
+}
+/** Only display callers with a live change subscription may reuse observations between ticks. */
+export function observeDisplayJobs<T>(home: string, key: unknown, read: () => T): T {
+  const cache = display.get(home);
+  if (!cache) return read();
+  cache.attach();
+  const stamp = ['jobs', 'flows'].map(dir => fileSignature(join(home, dir))).join(':');
+  if (cache.stamp !== stamp) { cache.stamp = stamp; cache.memo.clear(); }
+  if (cache.memo.has(key)) return cache.memo.get(key) as T;
+  if (cache.memo.size >= 512) cache.memo.clear();
+  return cache.memo.set(key, read()).get(key) as T;
+}
 const jobId = (path: string) => {
   const id = path.split(/[\\/]/, 1)[0];
   return JOB_ID_RE.test(id) ? id : undefined;

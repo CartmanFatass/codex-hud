@@ -782,8 +782,8 @@ test('collectFeatureActivity and Objective views count a live job linked to tick
   ];
   const scanned = new Map([[featA.slug, featA], [featB.slug, featB]]);
   const byFeature = collectFeatureActivity(scanned, [], activity, NOW);
-  assert.ok(byFeature.get('feat-alpha')?.some((e) => e.kind === 'live' && e.jobId === sharedJobId && e.ticket === 'feat-alpha/1'));
-  assert.ok(byFeature.get('feat-beta')?.some((e) => e.kind === 'live' && e.jobId === sharedJobId && e.ticket === 'feat-beta/2'));
+  assert.ok(byFeature.get('feat-alpha')?.some(({ event: e }) => e?.kind === 'live' && e.jobId === sharedJobId && e.ticket === 'feat-alpha/1'));
+  assert.ok(byFeature.get('feat-beta')?.some(({ event: e }) => e?.kind === 'live' && e.jobId === sharedJobId && e.ticket === 'feat-beta/2'));
 
   const objA = { id: 'obj-a', state: 'active', title: 'Alpha objective', features: ['feat-alpha'], evidence: [] };
   const objB = { id: 'obj-b', state: 'active', title: 'Beta objective', features: ['feat-beta'], evidence: [] };

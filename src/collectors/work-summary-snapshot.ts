@@ -9,7 +9,7 @@ import { activeLand, isFlowId, isLandWait, readLand, type LandFlow } from '../mc
 import { isTicketQueueId } from '../mcp/ticket-queue-state.js';
 import { jobCallerPane } from '../roles/job-pane.js';
 import { herdrId } from '../roles/herdr-run.js';
-import { getJobIndexCache, type JobIndexCache } from '../roles/job-index-cache.js';
+import { filterTimedOutQuestions, getJobIndexCache, type JobIndexCache } from '../roles/job-index-cache.js';
 import { readJsonBounded, writePrivateFile } from '../utils/atomic-fs.js';
 import { isProcAlive, isValidPid, procStat } from '../utils/proc.js';
 import { jobRow } from './thin-jobs.js';
@@ -125,7 +125,7 @@ export function collectWorkSummary(
     if (job.job !== id || typeof job.role !== 'string' || typeof job.created_at !== 'string' || !Number.isFinite(Date.parse(job.created_at))) {
       complete = false; return;
     }
-    if (typeof job.reaped_at === 'string' && job.reaped_at.length > 0 && !job.queued_resume) return;
+    if (job.reaped_at && !job.queued_resume) return;
     const statusRes = cache.readStatus<JobStatus>(id);
     if (statusRes.status !== 'ok' && statusRes.status !== 'missing') { complete = false; return; }
     const status = statusRes.status === 'ok' ? statusRes.value : null;
@@ -134,7 +134,7 @@ export function collectWorkSummary(
     if (row.display_state === 'queued') queued += 1;
     if (row.display_state !== 'working') return;
     let openQuestions = 0;
-    try { openQuestions = cache.readQa(dir).openIds.length; }
+    try { openQuestions = filterTimedOutQuestions(cache.readQa(dir).openIds, job.timed_out_questions).length; }
     catch { complete = false; return; }
     const cliJob = (typeof status?.harness === 'string' && status.harness.trim() === 'cli') || (job.cli !== null && typeof job.cli === 'object');
     if (row.permission) permissionMain++;

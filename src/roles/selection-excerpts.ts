@@ -8,7 +8,8 @@ import { isShellLaunchedWorker } from '../runtime/herdr-socket.js';
 import { tryAbstractLock, withAbstractLock } from '../utils/abstract-lock.js';
 import { readJsonBounded, writeJsonPrivate } from '../utils/atomic-fs.js';
 import { herdrId } from './herdr-run.js';
-import { sharedRoot } from './projects.js';
+import { jobProjectRoot } from './job-project.js';
+export { jobProjectRoot };
 import type { SelectionSource } from './select-send.js';
 import { getJobIndexCache, type JobIndexCache } from './job-index-cache.js';
 
@@ -32,12 +33,6 @@ export interface SelectionExcerpt {
 }
 
 export const MAX_ADVISOR_FOLLOWUPS = 8;
-
-export function jobProjectRoot(job: Partial<Job>): string | null {
-  if (typeof job.project_root === 'string' && job.project_root) return job.project_root;
-  if (typeof job.worktree?.main_root === 'string' && job.worktree.main_root) return job.worktree.main_root;
-  return typeof job.cwd === 'string' && job.cwd ? sharedRoot(job.cwd) : null;
-}
 
 type TargetSession = { primary?: string; directExec?: string; herdrSocket?: string; launchId?: string };
 // A headless queue drains by resuming after settlement; a selection must never cause a reopen.

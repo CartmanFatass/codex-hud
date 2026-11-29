@@ -544,7 +544,8 @@ test('Feature and Objective use individual queue landing times, not the queue en
   ]);
   const projectActivity = execution.activity(f.cwd);
   assert.deepEqual(projectActivity.map(({ ticket, kind, result, at }) => [ticket, kind, result, at]), [
-    [`${slug}/01`, 'ended', 'landed', at(480)], [`${slug}/02`, 'ended', 'landed', at(120)], [`${slug}/05`, 'ended', 'landed', at(60)],
+    [`${slug}/01`, 'ended', 'landed', at(480)], [`${slug}/02`, 'ended', 'landed', at(120)],
+    [`${slug}/03`, 'ended', 'landed', at(1500)], [`${slug}/05`, 'ended', 'landed', at(60)],
   ]);
   const draw = (subpage) => f.render(120, 'en', { ...onPage(), subpage }, 24, project, true, 'unicode', 'none', {
     projectActivity, projectLandings: execution.landings(f.cwd),

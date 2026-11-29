@@ -1,4 +1,7 @@
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
+import { JOB_ID_RE } from '../roles/job-index-cache.js';
+import type { TicketActivity, ExecutionRunJobTarget } from './execution.js';
+import { ENDED_MS } from './execution-runs.js';
 import { matchArchivedTicket, parseTicketRef, type ArchiveCandidate } from '../tickets/store.js';
 import { targetKey } from './ticket-evidence.js';
 import type { LedgerSlice, ProjectTicket, TicketFeature } from './project-board.js';
@@ -19,6 +22,61 @@ export function ticketIds(text: string): string[] {
 }
 type RollupFeature = TicketFeature & { source?: 'json' | 'mirror'; unreadable?: string };
 
+export interface TicketAttempt {
+  badge: ProjectTicket['state']; statusText?: string; changedAt: number; files: string[];
+  execJob?: ExecutionRunJobTarget; unretainedJobId?: string; event?: TicketActivity; role?: string; liveJobs?: string[];
+}
+
+/** Select the observation before looking at its destination; an action must never break a tie. */
+export function selectTicketAttempt(ticket: ProjectTicket, { entries, now, historyAt }: {
+  entries: readonly TicketActivity[]; now: number; historyAt?: number;
+}, home?: string): TicketAttempt {
+  const base = { badge: ticket.state, files: [ticket.path] };
+  const closed = ticket.state === 'done' || ticket.state === 'dropped';
+  const { landing, job } = ticket;
+  const candidates = entries.filter(e => ticket.state !== 'dropped' && (e.kind === 'ended'
+    ? e.at <= now && !(landing?.job && e.jobId === landing.job && (e.result === 'landed' || e.at <= landing.at)) && (!closed || !landing?.job && (e.result === 'landed' || e.result === 'done'))
+    : !closed && (!landing?.job || (e.at ?? -Infinity) > landing.at)));
+  if (landing && ticket.state !== 'dropped' && landing.at <= now) candidates.push({ ticket: '', kind: 'ended', at: landing.at, jobId: landing.job, result: 'landed' });
+  if (!closed && job?.id && live(job.state) && !entries.some(e => e.jobId === job.id) && (!landing?.job || (job.at ?? -Infinity) > landing.at)) {
+    candidates.push({ ticket: '', kind: 'live', jobId: job.id, at: job.at,
+      state: job.state === 'queued' ? 'queued' : job.state === 'blocked' || job.state === 'waiting_orchestrator' ? 'waiting' : 'working' });
+  }
+  const rank = (e: TicketActivity) => e.kind === 'gate' ? 3 : e.kind === 'live' ? 2 : Number(!!e.jobId);
+  const event = candidates.sort((a, b) => rank(b) - rank(a) ||
+    (b.at ?? -Infinity) - (a.at ?? -Infinity) || (b.jobId ?? '').localeCompare(a.jobId ?? ''))[0];
+  if (!event) return { ...base, changedAt: historyAt ?? (ticket.state === 'done' ? job?.completedAt : undefined) ?? ticket.at };
+  const jobId = event.jobId, changedAt = (event.kind === 'live' ? event.startedAt ?? event.at : event.kind === 'gate' && event.progress?.kind === 'lease' ? event.progress.since ?? event.at : event.at) ?? ticket.at;
+  if (event.kind === 'ended' && now - event.at > ENDED_MS) return { ...base, changedAt };
+  const dest = event.execJob ?? (jobId ? entries.find(e => e.jobId === jobId && e.kind === event.kind && e.execJob)?.execJob : undefined);
+  const execJob = dest && jobId && (!home || dest.dir === join(home, 'jobs', jobId)) ? dest : undefined;
+  const statusText = event.kind === 'gate' ? 'landing' : event.kind === 'live' ? event.state ?? 'working' : event.result ?? 'ended';
+  return { ...base, event, changedAt, statusText, execJob, role: jobId === job?.id ? job?.role : undefined,
+    liveJobs: candidates.flatMap(e => e.kind === 'live' ? [e.jobId] : []),
+    ...(!execJob && event.kind !== 'live' && jobId && JOB_ID_RE.test(jobId) && { unretainedJobId: jobId }) };
+}
+
+/** Normalize at the join; pages receive only each ticket's winning observation. */
+export function ticketAttempts(features: readonly TicketFeature[], entries: readonly TicketActivity[], now: number, ledger: readonly LedgerSlice[] = []) {
+  const dates = new Map(ledger.filter(r => r.landed || r.commit).map(r => [targetKey(r.id), r.at])), grouped = new Map<string, TicketActivity[]>();
+  for (const entry of entries) {
+    const id = targetKey(entry.ticket), group = grouped.get(id);
+    if (group) group.push(entry); else grouped.set(id, [entry]);
+  }
+  return new Map(features.flatMap(f => f.tickets.map(ticket => {
+    const id = key(f.slug, ticket.number), attempt = selectTicketAttempt(ticket, { entries: grouped.get(id) ?? [], now, historyAt: dates.get(id) });
+    return [ticket, attempt.event ? { ...attempt, event: { ...attempt.event, ticket: id } } : attempt] as const;
+  })));
+}
+
+export function summarizeTicketAttempts(attempts: readonly TicketAttempt[]) {
+  const observed = [...attempts].sort((a, b) => b.changedAt - a.changedAt);
+  const gates = observed.flatMap(a => a.event?.kind === 'gate' ? [{ ...a, event: a.event }] : []);
+  const lives = observed.flatMap(a => a.event?.kind === 'live' ? [{ ...a, event: a.event }] : []);
+  const ended = observed.flatMap(a => a.event?.kind === 'ended' ? [{ ...a, event: a.event }] : []);
+  return { winning: gates[0] ?? lives[0] ?? ended[0], ended, live: new Set(attempts.flatMap(a => a.liveJobs ?? [])).size, gate: new Set(gates.map(a => a.event.flow)).size };
+}
+
 export class TicketRollup {
   private index = new Map<string, ProjectTicket>();
   private slugs = new Map<ProjectTicket, string>();
@@ -28,7 +86,7 @@ export class TicketRollup {
   worktree(label: string) {
     for (const id of ticketIds(label)) { const t = this.index.get(id); if (t) this.trees.add(t); }
   }
-  constructor(private features: RollupFeature[]) {
+  constructor(private features: RollupFeature[], private resolveRef?: (ref: string) => string | undefined) {
     for (const { slug, tickets } of features) for (const t of tickets) {
       this.index.set(key(slug, t.number), t);
       this.slugs.set(t, slug);
@@ -58,6 +116,8 @@ export class TicketRollup {
       targets = (feature?.tickets ?? []).filter(t => (!t.sourcePath && material.includes(basename(t.path))) ||
         new RegExp(`(?:\\bticket\\s+#?|#)0*${Number(t.number)}\\b`, 'i').test(material)).map(t => key(pkg, t.number));
     }
+    targets = [...new Set(targets.map(id => (this.resolveRef ? this.resolveRef(id) : id) ?? '').filter(id => this.index.has(id)))];
+    if (targets.length !== 1) return;
     for (const id of targets) {
       const t = this.index.get(id);
       if (!t) continue;
@@ -90,7 +150,7 @@ export class TicketRollup {
       const commit = hasLand ? t.commit : undefined;
       entries.push({ ticket: t, row: { id: `${slug.toUpperCase()}-${t.number}`, state: ticketSliceState(t.state), milestone: slug,
         text: commit ? `${t.title} (${commit.slice(0, 8)})` : t.title,
-        ...(commit ? { commit } : {}), ...(t.landingAt !== undefined ? { at: t.landingAt } : {}),
+        ...(commit ? { commit } : {}), ...(t.landing ? { at: t.landing.at } : {}),
         ...(t.recordedLanding || t.state === 'try' ? { landed: true } : {}),
         ticketPath: t.sourcePath ?? `.scratch/${slug}/issues/${basename(t.path)}`, path: t.path } });
     }

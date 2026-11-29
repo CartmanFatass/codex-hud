@@ -1,7 +1,7 @@
 /** Read-only thin jobs. Package labels are display grouping, never execution identity. */
 import * as fs from 'node:fs';
 import { readFileBounded, writePrivateFile } from '../utils/atomic-fs.js';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { agyTranscriptPath } from '../harness/agy/transcript.js';
 import type { Job, JobRoute, JobStatus } from '../mcp/job-contracts.js';
 import { isAutoLandFlakeJob } from '../mcp/flake-admission.js';
@@ -13,10 +13,12 @@ import { fileStampOf, filterTimedOutQuestions, getJobIndexCache, statsMtimeMs, t
 import { jobChecks, sameChecks, type CheckSummary } from '../roles/job-checks.js';
 import { previewNotice, readReportMeta, type ReportMeta, type ReportMetaFields } from '../roles/report-meta.js';
 import { reportReadHint } from '../utils/report-summary.js';
-import { adoptProjectJobs } from '../roles/job-project.js';
+import { adoptProjectJobs, jobProjectRoot, projectPaths, worksWithin } from '../roles/job-project.js';
+import { SETTLED_JOB_STATES, ticketJobState } from './ticket-rollup.js';
 import { loadLivePanes, noticeReader, type LivePaneSnapshot } from '../roles/select-send.js';
 import { jobNoticeOrigin } from '../workflows/scope.js';
 import { supersession, taskTarget, type Receipt } from './job-supersession.js';
+import { observeDisplayJobs } from './job-changes.js';
 import { ticketTitleReader } from './ticket-title.js';
 import { objectiveLink } from './objectives.js';
 import { workerTreeRootGone } from '../roles/worker-tree.js';
@@ -50,20 +52,7 @@ const artifactStoreFor = (idx: JobIndexCache, stores = artifactStores) => {
   if (!store) stores.set(idx, (store = new Map()));
   return store;
 };
-/**
- * Whether the job works inside `root`: its own directory, the main checkout of the worktree HUD manages for it, or the
- * checkout its receipt names as the project (a Sonic child working in its parent's worktree has only that link).
- */
-export function worksWithin(root: string, job: Record<string, unknown>, canonical: (path: string) => string): boolean {
-  if (typeof job.cwd !== 'string') return false;
-  const inside = (path: string) => {
-    const rel = relative(root, canonical(path));
-    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-  };
-  const cwd = canonical(job.cwd), tree = job.worktree as { root?: unknown; main_root?: unknown } | undefined;
-  return inside(cwd) || (tree?.root === cwd && typeof tree.main_root === 'string' && inside(tree.main_root)) ||
-    (typeof job.project_root === 'string' && inside(job.project_root));
-}
+
 function statFileStamp(file: string): string | null {
   try {
     const st = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
@@ -77,7 +66,7 @@ function sameStamps(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, strin
 }
 // Persist only receipt/STATUS facts, never reports, questions or transcript text.
 const factKeys = new Set(['job', 'role', 'request_key', 'herdr_pane', 'caller_pane', 'created_at', 'queued_at', 'route', 'headless', 'title', 'package', 'ticket', 'objective', 'slice', 'target_hint', 'observed_at', 'retry_of', 'repair_of', 'from_jobs', 'project_root', 'cwd', 'task_length', 'parent_job', 'scout_only', 'scout_state', 'scout_error', 'dispatch_exit_code', 'auto_land', 'auto_land_blocked',
-  'state', 'started_at', 'settled_at', 'ended_at', 'read_at', 'read_report_stamp', 'output_written', 'harness', 'model', 'provider', 'thinking', 'exit_reason', 'error', 'reason', 'blocked', 'blocked_at', 'updated_at', 'agent', 'quiet_decision']);
+  'state', 'started_at', 'settled_at', 'ended_at', 'read_at', 'read_report_stamp', 'output_written', 'harness', 'model', 'provider', 'thinking', 'exit_reason', 'error', 'reason', 'blocked', 'blocked_at', 'updated_at', 'agent', 'quiet_decision', 'timed_out_questions', 'reaped_at', 'queued_resume']);
 function restore(home: string, idx: JobIndexCache): void {
   if (hydrated.has(idx)) return;
   hydrated.add(idx);
@@ -298,8 +287,7 @@ export function jobRow(
   const hasStatus = status !== null && status !== undefined && typeof status === 'object';
   const s = hasStatus ? status : {};
   const rawState =
-    word(s.state) ??
-    (!hasStatus && typeof j.dispatch_exit_code === 'number' && j.dispatch_exit_code !== 0 ? 'failed' : null);
+    word(s.state) ?? (ticketJobState(j, s) === 'failed' ? 'failed' : null);
   // A job closed after it wrote its report finished its task; only the close raced settlement (owner, 2026-11-12).
   const displayState: JobRow['display_state'] =
     rawState === 'stopped'
@@ -308,9 +296,9 @@ export function jobRow(
         : 'stopped'
       : rawState === 'failed'
         ? 'failed'
-        : rawState === 'queued'
+        : rawState === 'queued' && (!j.reaped_at || j.queued_resume)
           ? 'queued'
-          : rawState !== null && ['closed', 'idle_grace', 'done'].includes(rawState)
+          : SETTLED_JOB_STATES.has(rawState ?? '') || j.reaped_at
             ? 'done'
             : 'working';
   let activePermission = displayState === 'working' && extras?.dir && !j.headless && !j.bro && !j.jev
@@ -391,6 +379,7 @@ export function failureUnobserved(dir: string, observedAt: unknown, statusAt?: n
   } catch { return true; }
 }
 
+export const jobIsActive = (row: JobRow) => row.display_state === 'working' || row.display_state === 'queued';
 export const failedAttempt = (row: JobRow) => row.display_state === 'failed' || row.display_state === 'stopped';
 export const settledJobReport = (row: JobRow, status: Pick<JobStatus, 'output_written'> | null) =>
   row.display_state === 'done' && row.report_present && status?.output_written !== false;
@@ -451,7 +440,7 @@ export function leaseJob(home: string, holder: string) {
   return { status, terminal: state === 'closed' || state === 'failed' || state === 'stopped' };
 }
 export function leaseActive(home: string, lease: LeaseRecord): boolean {
-  if (lease.kind === 'worker' && leaseJob(home, lease.holder).terminal) return false;
+  if (lease.kind === 'worker' && observeDisplayJobs(home, `lease:${lease.holder}`, () => leaseJob(home, lease.holder)).terminal) return false;
   if (workerTreeRootGone(lease.pid, lease.pid_start_time)) return false;
   try { process.kill(lease.pid, 0); } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
   return true;
@@ -776,15 +765,8 @@ export function readThinJobs(
   const markIncomplete = () => { complete = false; };
   // The two kinds of view prune their own artifacts, so one does not evict what the other keeps reading.
   const idx = getJobIndexCache(home), artifacts = artifactStoreFor(idx, within === undefined ? artifactStores : projectArtifactStores);
-  const canonicals = new Map<string, string>(), canonical = (path: string) => {
-    let known = canonicals.get(path);
-    if (known === undefined) {
-      try { known = fs.realpathSync(path); } catch { known = resolve(path); }
-      canonicals.set(path, known);
-    }
-    return known;
-  };
-  const projectRoot = within === undefined ? '' : canonical(within);
+  const canonical = projectPaths();
+  const projectRoot = within === undefined ? '' : canonical.legacy(within);
   const seenStamps = new Map<string, string>(), seenArtifacts = new Set<string>();
   restore(home, idx);
   const root = join(home, 'jobs');
@@ -825,7 +807,7 @@ export function readThinJobs(
       if (
         status &&
         !flowIsActive(land) &&
-        ['done', 'closed', 'idle_grace', 'failed', 'stopped'].includes(String(status.v.state)) &&
+        SETTLED_JOB_STATES.has(String(status.v.state)) &&
         (Math.max(when(status.v.ended_at) ?? when(status.v.settled_at) ?? status.at, land?.updatedAt ?? -Infinity) < (options?.settledBefore ?? -Infinity) ||
           Math.max(when(status.v.settled_at) ?? when(status.v.ended_at) ?? status.at, land?.updatedAt ?? -Infinity) < (options?.openedAt ?? -Infinity))
       ) { outsideTimeWindow.push(id); return []; }
@@ -856,6 +838,7 @@ export function readThinJobs(
     const land = landFor(id);
     const initialRow = jobRow(job, status?.v ?? null);
     const state = initialRow.display_state;
+    if (job.reaped_at && state === 'done' && !SETTLED_JOB_STATES.has(initialRow.state ?? '')) return [];
     const at = status?.at ?? jobAt;
     // When the work settled, not when the process later exited: closing an idle job must not reset its age or outcome label.
     const settledAt = state === 'working' || state === 'queued' ? null : (when(s.settled_at) ?? when(s.ended_at) ?? at);
@@ -924,12 +907,12 @@ export function readThinJobs(
       if (snap) files.push({ rel, kind, at: snap.at, paths: [join(directory, rel)], verdict });
     };
     addFile('brief.md', 'brief', briefFile);
-    let openCount = 0;
     let pending: { fields: ReturnType<typeof questionFields>; evidence: EvidenceRef; id: string } | undefined;
     let qaSnap;
     try { qaSnap = idx.readQa(directory); }
     catch { complete = false; }
     const openSet = new Set(qaSnap?.openIds ?? []);
+    const actionable = new Set(filterTimedOutQuestions(qaSnap?.openIds ?? [], job.timed_out_questions));
     const qa = join(directory, 'qa');
     for (const name of qaSnap?.allQuestionFiles ?? []) {
       const answerName = name.replace('.md', '.answer.md');
@@ -949,8 +932,7 @@ export function readThinJobs(
         state: a ? 'answered' : 'open',
       });
       if (!a) {
-        openCount++;
-        pending ??= { fields: questionFields(q.text), evidence: ref(`qa/${name}`, q), id: name.slice(0, -3) };
+        if (actionable.has(name.slice(0, -3))) pending ??= { fields, evidence: ref(`qa/${name}`, q), id: name.slice(0, -3) }; else files.at(-1)!.state = undefined;
       } else {
         const record = answerRecord(
           laneId,
@@ -972,7 +954,7 @@ export function readThinJobs(
     const report = readArt(join(directory, 'report.md'));
     const row = jobRow(job, status?.v ?? null, {
       dir: directory, cache: idx, questionIds: [],
-      openQuestions: qaSnap ? openCount : null, reportPresent: report !== null, reportAt: report?.at ?? null, reportStamp: report?.stamp,
+      openQuestions: qaSnap ? actionable.size : null, reportPresent: report !== null, reportAt: report?.at ?? null, reportStamp: report?.stamp,
       progress: readJobProgress(directory, true, artifacts, seenArtifacts),
     });
     const cliJob = word(s.harness) === 'cli' || (job.cli !== null && typeof job.cli === 'object');
@@ -1068,9 +1050,7 @@ export function readThinJobs(
             ...(typeof qd.reason === 'string' && qd.reason.trim() ? { reason: qd.reason.trim() } : {}),
           }
         : undefined;
-    const worktreeRoot = typeof (job.worktree as { main_root?: unknown } | undefined)?.main_root === 'string'
-      ? (job.worktree as { main_root: string }).main_root : undefined;
-    const projectRoot = word(job.project_root) ?? worktreeRoot ?? scope.project;
+    const projectRoot = jobProjectRoot(job, canonical.legacy, canonical) ?? scope.project;
     const ticketHeading = ticketTitle(projectRoot ? canonical(projectRoot) : undefined, word(job.ticket) ?? word(job.slice), word(job.package) ?? '');
     const permission = permissionStatus(directory, idx).latest;
     const worker: OwnerWorker = {

@@ -6,6 +6,7 @@ import { jobLand, landedIn, readJobFlow, type JobFlow, type JobLand } from '../r
 import { count, epoch, jobUsage, record, text, type JobUsage } from '../roles/job-usage.js';
 import { readFileBounded } from '../utils/atomic-fs.js';
 import { objectiveLink } from './objectives.js';
+import { observeDisplayJobs } from './job-changes.js';
 
 export const groupings = ['role', 'model', 'route', 'feature'] as const;
 export type GroupBy = (typeof groupings)[number] | 'place';
@@ -217,7 +218,7 @@ export function collectControlJobStats(home: string, now: number): ControlJobSta
   const since = localDayStart(now);
   if (lastControl?.home === home && lastControl.since === since && now >= lastControl.now && now - lastControl.now < 30_000)
     return lastControl.value;
-  const value = controlJobStats(home, since, now);
+  const value = observeDisplayJobs(home, `stats:${since}`, () => controlJobStats(home, since, now));
   lastControl = { home, since, now, value };
   return value;
 }

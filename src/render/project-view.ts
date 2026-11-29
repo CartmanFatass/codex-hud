@@ -1,11 +1,13 @@
 /** Pure Project rows, using the same kit as Home and the Inspector. */
-import { SLICE_STATES, SETTLED_JOB_STATES, ownerRequestKey, type ProjectSnapshot, type ProjectItem, type ProjectTicket, type TicketFeature } from '../collectors/project-board.js';
+import { SLICE_STATES, ownerRequestKey, type ProjectSnapshot, type ProjectItem, type ProjectTicket, type TicketFeature } from '../collectors/project-board.js';
 import type { TicketActivity } from '../collectors/execution.js';
 import { roleInk } from './work-job-row.js';
 import type { MonitorRow, MonitorState, ProjectChoice } from './monitor.js';
 import { projectPage, type ProjectSubPage } from './monitor-state.js';
 import { basename } from 'node:path';
 import { ticketRowKey } from '../collectors/ticket-evidence.js';
+import { ticketAttempts } from '../collectors/ticket-rollup.js';
+import { ticketAttemptText } from './feature-detail.js';
 import { boardRow, itemRow, section, mark, minuteAge, pack } from './workboard-rows.js';
 import { projectOverviewRows, projectListRows } from './inbox-project.js';
 import { unlinkedFeatureRows } from './project-objectives.js';
@@ -107,10 +109,10 @@ const ASKS = /^(needs-triage|needs-info|ready-for-human)$/i;
 export const asksYou = (r: ProjectTicket) => r.state === 'triage' || ((r.state === 'ready' || r.state === 'blocked') && ASKS.test(r.status));
 const ticketLane = (r: ProjectTicket) => r.state === 'done' || r.state === 'dropped' ? 'done' : asksYou(r) ? 'you' : ticketWorking(r) ? 'working'
   : r.state;
-export const ticketGlyph = (r: ProjectTicket) => r.state === 'done' ? theme.board.success(mark('✓', '+')) : r.state === 'dropped' ? theme.board.muted(mark('–', '-'))
+export const ticketGlyph = (r: Pick<ProjectTicket, 'state'>) => r.state === 'done' ? theme.board.success(mark('✓', '+')) : r.state === 'dropped' ? theme.board.muted(mark('–', '-'))
   : r.state === 'queued' ? theme.board.muted(mark('·', '.')) : r.state === 'try' ? sliceInk('try')(mark('◇', '*'))
   : r.state === 'blocked' ? theme.board.attention(mark('◆', '!')) : r.state === 'triage' ? theme.board.attention('?')
-  : theme.board.active(ticketWorking(r) ? mark('◐', '@') : mark('●', '*'));
+  : theme.board.active(r.state === 'working' ? mark('◐', '@') : mark('●', '*'));
 /** Two to four letters naming a feature on its tickets' rows: its words' initials, else the first letters of its slug, never the same for two. */
 export function featureCodes(features: TicketFeature[]): Map<string, string> {
   const codes = new Map<string, string>(), used = new Set<string>();
@@ -127,9 +129,10 @@ export function featureCodes(features: TicketFeature[]): Map<string, string> {
  * The Tickets page: lanes by derived state (queued and done start folded), one row a ticket under the
  * code of its feature; the codes are listed once at the top. Enter on a ticket shows its checklist and latest comment here.
  */
-export function ticketRows(data: ProjectSnapshot, folded: ReadonlySet<string>, width: number, now: number, feature?: TicketFeature, filtering = false): MonitorRow[] {
+export function ticketRows(data: ProjectSnapshot, folded: ReadonlySet<string>, width: number, now: number, feature?: TicketFeature, filtering = false, activity: readonly TicketActivity[] = []): MonitorRow[] {
   const rows: MonitorRow[] = [], features = feature ? [feature] : data.tickets ?? [], codes = featureCodes(features);
-  const all = features.flatMap((f) => f.tickets.map((ticket) => ({ ticket, feature: f })));
+  const attempts = ticketAttempts(features, activity, now, data.ledger);
+  const all = features.flatMap((f) => f.tickets.map((ticket) => ({ ticket, feature: f, attempt: attempts.get(ticket)! })));
   if (!all.length) return rows;
   const column = Math.max(...[...codes.values()].map(visualLength)), done = data.ticketTotals?.doneTickets ?? all.filter(({ ticket }) => ticket.state === 'done').length;
   const total = data.ticketTotals?.totalTickets ?? all.length;
@@ -146,22 +149,22 @@ export function ticketRows(data: ProjectSnapshot, folded: ReadonlySet<string>, w
     rows.push(boardRow(''), { ...section(`${open ? '' : mark('▸', '>') + ' '}${t(title)}`, width, String(items.length)), ...(fold ? { item: `project:fold:${fold}` } : {}) });
     if (open) items.forEach((x) => ticketRow(x));
   };
-  const ticketRow = ({ ticket, feature }: (typeof all)[number]) => {
-    const job = ticket.job, live = !!job && !SETTLED_JOB_STATES.has(job.state), dropped = ticket.state === 'dropped', lane = ticketLane(ticket);
+  const ticketRow = ({ ticket, feature, attempt }: (typeof all)[number]) => {
+    const dropped = attempt.badge === 'dropped', lane = ticketLane(ticket), status = attempt.statusText === 'working' && attempt.role
+      ? `${roleInk(attempt.role)(monitorText(attempt.role))} ${theme.board.muted(minuteAge(attempt.changedAt, now))}` : ticketAttemptText(attempt, now);
     const known = /^(done|closed|complete|resolved|wontfix|claimed|needs-triage|needs-info|ready-for-human|ready-for-agent)$/i.test(ticket.status);
     const target = ticket.blockers.length === 1 ? feature.tickets.find((r) => /^\d+$/.test(ticket.blockers[0]) && Number(r.number) === Number(ticket.blockers[0])) : undefined;
     const right = [
       lane === 'you' ? theme.board.attention(monitorText(ticket.status)) : '',
       ticket.blockers.length && (lane === 'blocked' || lane === 'queued') ? theme.board.muted(`${mark('←', '<')} ${monitorText(ticket.blockers.join(', '))}`) + (target ? ' ' + ticketGlyph(target) : '') : '',
-      job && (live || width >= 64) ? [roleInk(job.role)(monitorText(job.role)), live ? '' : theme.board.muted(t(job.state)), theme.board.muted(minuteAge(job.at ?? null, now))].filter(Boolean).join(' ') : '',
-      lane === 'working' && !live ? theme.board.active(t('working')) : '', dropped ? theme.board.muted(t('dropped')) : '',
+      status || (lane === 'working' ? theme.board.active(t('working')) : dropped ? theme.board.muted(t('dropped')) : ''),
       !known && lane !== 'you' ? theme.board.muted(monitorText(ticket.status)) : '',
       theme.board.muted(`${ticket.checked}/${ticket.total}`),
     ].filter(Boolean).join('  ');
-    const lead = `  ${lane === 'you' ? theme.board.attention('?') : ticketGlyph(ticket)} ${theme.board.muted(fit(codes.get(feature.slug)!, column))} `;
+    const lead = `  ${lane === 'you' ? theme.board.attention('?') : ticketGlyph({ state: attempt.badge })} ${theme.board.muted(fit(codes.get(feature.slug)!, column))} `;
     const number = monitorText(ticket.number), room = width - visualLength(lead) - visualLength(number) - 1 - (right ? visualLength(right) + 1 : 0);
-    const title = `${number} ${cutTicketTitle(ticket.title, room)}`, tid = `ticket:${feature.slug}:${ticketRowKey(ticket)}`, at = { item: `project:fold:${tid}`, files: [ticket.path] };
-    rows.push({ text: pair(`${lead}${dropped ? theme.board.muted(title) : title}`, right, width), ...at });
+    const title = `${number} ${cutTicketTitle(ticket.title, room)}`, tid = `ticket:${feature.slug}:${ticketRowKey(ticket)}`, at = { item: `project:fold:${tid}`, files: attempt.files };
+    rows.push({ text: pair(`${lead}${dropped ? theme.board.muted(title) : title}`, right, width), ...at, execJob: attempt.execJob });
     // For you: the latest comment is why, under the row. Enter shows what is checked and the whole comment here; o opens the file.
     const sub = (text: string) => rows.push({ text: fit(text, width), ...at });
     if (!folded.has(tid)) return lane === 'you' && ticket.comment ? sub(`      ${theme.board.muted(`${mark('“', '"')}${clampLines(ticket.comment, width - 9, 1).lines[0]}${mark('”', '"')}`)}`) : undefined;
@@ -176,7 +179,7 @@ export function ticketRows(data: ProjectSnapshot, folded: ReadonlySet<string>, w
   };
   const by = (id: string) => all.filter(({ ticket }) => ticketLane(ticket) === id);
   lane('For you', by('you'));
-  lane('Working', by('working').sort((a, b) => Number(!!b.ticket.job) - Number(!!a.ticket.job)));
+  lane('Working', by('working').sort((a, b) => Number(!!b.attempt.event) - Number(!!a.attempt.event)));
   lane('to try', by('try'));
   lane('Ready', by('ready'));
   lane('Queued', by('queued'), filtering ? undefined : feature ? `lane:queued:${feature.slug}` : 'lane:queued');
@@ -204,7 +207,7 @@ export function featureRow(feature: TicketFeature, width: number, open = false):
 /** One page: today's section content, without the section header (the crumb names the page). */
 export function pageRows(
   page: ProjectPage, data: ProjectSnapshot, state: MonitorState, width: number, now: number,
-  worktrees?: WorktreesSnapshot | null
+  worktrees?: WorktreesSnapshot | null, activity?: readonly TicketActivity[],
 ): MonitorRow[] {
   const rows: MonitorRow[] = [boardRow('')], folded = state.project.folded;
   const item = (r: ProjectItem, i: number, glyph = '') => rows.push(projectItem(r, i, glyph, width, now));
@@ -228,7 +231,7 @@ export function pageRows(
     for (const feature of data.tickets) {
       const open = folded.has(featureItem(feature).slice('project:fold:'.length));
       rows.push(featureRow(feature, width, open));
-      if (open) rows.push(...ticketRows(data, folded, width, now, feature).slice(1));
+      if (open) rows.push(...ticketRows(data, folded, width, now, feature, false, activity).slice(1));
     }
     rows.push(...ticketAcceptRows(data, width));
   } else if (page === 'tree') {
@@ -260,5 +263,5 @@ export function projectRows(
   // The list reads each project's own overview; the shown project's full snapshot is not needed for it.
   if (projectListOpen(state, projects)) return projectListRows(projects, width, now);
   if (!data) return [];
-  return page ? pageRows(page, data, state, width, now, worktrees) : projectOverviewRows(data, state, width, now, activity);
+  return page ? pageRows(page, data, state, width, now, worktrees, activity) : projectOverviewRows(data, state, width, now, activity);
 }

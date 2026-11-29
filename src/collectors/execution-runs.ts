@@ -2,7 +2,8 @@
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { batchActive, isBatchId, type Batch, type ItemResult } from '../mcp/batch-state.js';
-import type { Job } from '../mcp/job-contracts.js';
+import type { Job, JobStatus } from '../mcp/job-contracts.js';
+import { jobRow } from './thin-jobs.js';
 import { activeLand, isFlowId, isLandWait, type LandFlow } from '../mcp/land-state.js';
 import type { PrewalkInputs, ScoutOutcome } from '../mcp/prewalk-flow.js';
 import {
@@ -16,7 +17,7 @@ import {
   type TicketQueue,
   type TicketQueueItem,
 } from '../mcp/ticket-queue-state.js';
-import { getJobIndexCache, JOB_ID_RE, type JobIndexCache } from '../roles/job-index-cache.js';
+import { filterTimedOutQuestions, getJobIndexCache, JOB_ID_RE, type JobIndexCache } from '../roles/job-index-cache.js';
 import { isOpenTicketRun } from '../unattended/state.js';
 import type { ComposedCursor } from '../workflows/composed-state.js';
 import { SEALED_REPAIR_LIMIT, type Cursor, type Run } from '../workflows/engine.js';
@@ -68,7 +69,11 @@ export {
 export const ENDED_MS = 24 * 60 * 60_000;
 const STEP_KEYS = ['tickets', 'review', 'accept'] as const;
 const STEP_STATES = new Set<RunStepState>(['waiting', 'running', 'asking', 'done', 'failed', 'skipped', 'cancelled']);
-const CLEAN_STATUS_STATES = new Set(['idle_grace', 'done', 'closed']);
+function observedJob(cache: JobIndexCache, jobId: string) {
+  const s = cache.readStatus<JobStatus>(jobId), j = cache.readJob<Job>(jobId);
+  const status = s.status === 'ok' ? s.value : undefined, job = j.status === 'ok' ? j.value : undefined;
+  return { status, row: jobRow(job ?? {}, status), job };
+}
 const scan = headerScanner();
 
 export type RunStepKey = (typeof STEP_KEYS)[number];
@@ -300,13 +305,9 @@ function workerStatusInfo(
   worker?: OwnerWorker,
   qa?: { home: string; step: string; decisions?: readonly RunDecision[] },
 ): WorkerStatusInfo {
-  const status = cache.readStatus<{ state?: string; started_at?: string; settled_at?: string; ended_at?: string }>(jobId);
-  const v = status.status === 'ok' ? status.value : undefined;
-  const observed = v?.state;
-  const terminal: RunStepState | undefined = observed === 'failed' ? 'failed'
-    : observed === 'stopped' ? 'cancelled'
-      : observed && CLEAN_STATUS_STATES.has(observed) ? 'done'
-        : observed === 'queued' ? 'waiting' : undefined;
+  const { status: v, row } = observedJob(cache, jobId);
+  const observed = row.state ?? undefined;
+  const terminal = ({ failed: 'failed', stopped: 'cancelled', done: 'done', queued: 'waiting', working: undefined } as const)[row.display_state];
   if (terminal) {
     const changedAt = terminal === 'waiting' ? undefined
       : (worker?.settledAt ?? parseTime(v?.ended_at) ?? parseTime(v?.settled_at) ?? worker?.startedAt ?? parseTime(v?.started_at) ?? undefined);
@@ -428,17 +429,18 @@ function workerQuestion(
   if ((waiting || !asking) && JOB_ID_RE.test(jobId)) {
     try {
       const qa = cache.readQa(jobId);
-      if (qa.openIds.length) return { asking: true, answerAt };
+      const receipt = cache.readJob<Job>(jobId);
+      if (filterTimedOutQuestions(qa.openIds, receipt.status === 'ok' ? receipt.value.timed_out_questions : undefined).length) return { asking: true, answerAt };
       if (waiting && qa.allQuestionFiles.length) {
         // The answer may be on disk before the runner stamps answered_at or the worker updates STATUS.
         const seen = new Set(worker?.files?.filter(f => f.kind === 'question' && (f.state === 'answered' || f.state === 'departure')).map(f => f.rel));
         for (const file of qa.allQuestionFiles) {
-          if (seen.has(`qa/${file}`)) continue;
+          if (seen.has(`qa/${file}`) || qa.openIds.includes(file.slice(0, -3))) continue;
           const path = join(home, 'jobs', jobId, 'qa', file.replace(/\.md$/, '.answer.md'));
           const stat = fs.lstatSync(path, { throwIfNoEntry: false });
           if (stat?.isFile()) answerAt = maxTime(answerAt, Math.floor(stat.mtimeMs));
         }
-        return { asking: false, answerAt, delivered: true };
+        return { asking: false, answerAt, ...(answerAt !== undefined && { delivered: true }) };
       }
     } catch { /* An unreadable Q&A directory is not evidence of delivery. */ }
   }
@@ -571,19 +573,18 @@ function projectTicketItem(
         ...(changedAt !== undefined ? { changedAt } : {}),
         ...(!delivered && workState(worker, now) === 'stalled' ? { stalled: true } : {}) };
     }
-    const status = cache.readStatus<{ state?: unknown; error?: unknown; started_at?: string; settled_at?: string; ended_at?: string }>(item.job);
-    const v = status.status === 'ok' ? status.value : undefined;
-    const statusState = typeof v?.state === 'string' ? v.state : undefined;
-    if (statusState === 'failed' || statusState === 'stopped') {
+    const { status: v, row } = observedJob(cache, item.job);
+    const statusState = row.state ?? undefined;
+    if (row.display_state === 'failed' || row.display_state === 'stopped') {
       const error = typeof v?.error === 'string' ? v.error : undefined;
       const changedAt = parseTime(v?.ended_at) ?? parseTime(v?.settled_at) ?? itemChangedAt ?? parseTime(v?.started_at) ?? undefined;
       return { ...base, stage: 'failed', ...(changedAt !== undefined ? { changedAt } : {}), ...(error ? { reason: error } : {}) };
     }
-    if (statusState && CLEAN_STATUS_STATES.has(statusState)) {
+    if (row.display_state === 'done') {
       const changedAt = parseTime(v?.settled_at) ?? parseTime(v?.ended_at) ?? itemChangedAt ?? parseTime(v?.started_at) ?? undefined;
       return { ...base, stage: 'settled', ...(changedAt !== undefined ? { changedAt } : {}) };
     }
-    if (statusState === 'queued') return { ...base, stage: 'queued' };
+    if (row.display_state === 'queued') return { ...base, stage: 'queued' };
     const { asking, delivered, answerAt } = workerQuestion(home, cache, item.job, { ticket: item.ticket, answeredAt: item.answered_at }, decisions, statusState);
     const changedAt = asking ? (parseTime(v?.started_at) ?? itemChangedAt ?? undefined)
       : delivered ? answerAt : maxTime(parseTime(v?.started_at), itemChangedAt, answerAt);

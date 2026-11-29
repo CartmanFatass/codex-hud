@@ -9,6 +9,7 @@ import { receiptLabel } from '../roles/roster.js';
 import type { Job } from '../mcp/job-contracts.js';
 import { getJobIndexCache } from '../roles/job-index-cache.js';
 import { jobRow } from './thin-jobs.js';
+import { observeDisplayJobs } from './job-changes.js';
 
 type Client = 'codex' | 'claude';
 export interface Watermark { label?: string; remaining: number; resetsAt?: number }
@@ -133,7 +134,7 @@ function roleRadar(hudHome: string, today: string): ControlRadar['roleStats'] {
     if (!job || dayOf(created) !== today) continue;
     const statusRes = jobCache.readStatus(id);
     const status = statusRes.status === 'ok' ? statusRes.value : undefined;
-    const row = jobRow(job, status);
+    const row = jobRow({ ...job, reaped_at: undefined }, status); // Cleanup is not a successful task outcome.
     if (!row.role) continue;
     const stats = groups.get(row.role) ?? { total: 0, ok: 0, failed: 0, quietEscalated: 0, avgMinutes: null, elapsed: 0, timed: 0, places: new Map() };
     groups.set(row.role, stats);
@@ -187,7 +188,7 @@ export function collectControlRadar(hudHome: string, env: NodeJS.ProcessEnv, now
   // Keep signatures only for this scan's candidates, including on homes with long histories.
   const cache: Cache = { previous: previous?.cache, next: new Map() };
   const quotas = quotaRadar(join(hudHome, 'display', 'state'), nowMs, cache);
-  const piToday = piRadar(pi, day, cache), roleStats = roleRadar(hudHome, day);
+  const piToday = piRadar(pi, day, cache), roleStats = observeDisplayJobs(hudHome, `radar:${day}`, () => roleRadar(hudHome, day));
   const value = quotas || piToday || roleStats ? { ...(quotas && { quotas }), ...(piToday && { piToday }), ...(roleStats && { roleStats }) } : undefined;
   last = { home: hudHome, pi, day, now: nowMs, cache: cache.next, value };
   return value;

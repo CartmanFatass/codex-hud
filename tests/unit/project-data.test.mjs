@@ -473,7 +473,7 @@ test('recently landed reads the stored landing time, not file times or Git', asy
   const data = await collector.collect('home', EMPTY_BOARD, NOW);
   assert.deepEqual(data.ledger.map((r) => [r.state, r.landed, r.at, r.commit]), [['try', true, at, commit], ['accepted', true, at, commit]]);
   const scanned = new Map(data.tickets.map((f) => [f.slug, f]));
-  assert.deepEqual(collectFeatureActivity(scanned, data.ledger, [], NOW).get('feature').map((e) => [e.result, e.at]), [['landed', at], ['landed', at]]);
+  assert.deepEqual(collectFeatureActivity(scanned, data.ledger, [], NOW).get('feature').map((a) => [a.event?.result, a.changedAt]), [['landed', at], ['landed', at]]);
   assert.deepEqual(calls, []);
 });
 

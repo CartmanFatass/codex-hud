@@ -1,6 +1,7 @@
 /** Bounded project job activity and live worker records for Execution. */
 import { executionSnapshot, type ExecutionSnapshot, type ExecutionView } from '../collectors/execution.js';
 import type { ProjectSnapshot } from '../collectors/project-board.js';
+import { observeDisplayJobs } from '../collectors/job-changes.js';
 import type { WorkboardSnapshot } from '../collectors/workboard-types.js';
 import { inspectorFeatureBack, type MonitorState } from '../render/monitor-state.js';
 import type { SubagentTree } from '../types.js';
@@ -19,7 +20,8 @@ export function subpageProjectRoot(state: MonitorState, fallbackRoot: string, mo
 /** True when a sub-page reads the project-wide job board instead of the calling pane's board. */
 export function usesProjectJobBoard(state: MonitorState): boolean {
   return Boolean(
-    (state.activeTab === 'execution' && state.subpage)
+    ((state.activeTab === 'execution' || state.activeTab === 'project') && state.subpage?.kind === 'inspector' && state.subpage.from === 'execution')
+    || (state.activeTab === 'execution' && state.subpage)
     || (state.subpage?.kind === 'inspector' && state.subpage.from === 'feature'),
   );
 }
@@ -43,8 +45,11 @@ export class PanelExecution {
   async refresh(inspecting?: string, now = Date.now(), activityOnly = false, project?: ProjectSnapshot): Promise<void> {
     const open = this.open;
     if (!open || !(await open.jobs.refresh(inspecting)) || this.open !== open) return;
-    const snapshot = executionSnapshot(this.home, open.jobs.workboard(this.noAgents),
+    const board = open.jobs.workboard(this.noAgents);
+    const memo = observeDisplayJobs(this.home, open, () => ({ board: undefined as WorkboardSnapshot | undefined, resolve: project?.resolveTicket, snapshot: undefined as ExecutionSnapshot | undefined }));
+    const snapshot = (activityOnly && memo.board === board && memo.resolve === project?.resolveTicket && memo.snapshot) || executionSnapshot(this.home, board,
       { root: open.root, pane: this.pane, complete: open.jobs.jobsObserved, activityOnly, project }, now);
+    if (activityOnly) Object.assign(memo, { board, resolve: project?.resolveTicket, snapshot });
     this.ticketFacts = { ticketActivity: snapshot.ticketActivity, ticketLandings: snapshot.ticketLandings };
     if (!activityOnly) this.snapshot = snapshot;
   }

@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { ProjectCollector } from '../collectors/project-board.js';
+import { executionSnapshot } from '../collectors/execution.js';
 import { STATE_BYTES } from '../collectors/state-ledger.js';
 import { writePrivateFile } from '../utils/atomic-fs.js';
 import { readThinJobs } from '../collectors/thin-jobs.js';
@@ -49,7 +50,9 @@ export async function writeBoard(run: BoardRun): Promise<string> {
   const root = fs.realpathSync(run.cwd);
   const project = await new ProjectCollector(root, run.hudHome, run.env).collect('export', run.workboard, run.now);
   if (!project) throw new Error('no project facts');
-  const html = renderHtmlBoard({
+  const activity = executionSnapshot(run.hudHome, run.workboard, { root, pane: run.env.HERDR_PANE_ID ?? null,
+    complete: !run.workboard.coverage.incomplete, activityOnly: true, project }, run.now).ticketActivity;
+  const html = renderHtmlBoard({ activity,
     projectName: basename(root), root, project, workboard: run.workboard, generatedAt: run.now, lang: run.lang,
     reviewText: readReview(project.docs.find((d) => d.label === 'review')?.path),
   });

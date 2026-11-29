@@ -1,6 +1,6 @@
 /** Shared ticket identity and file evidence. No project scan or Git call. */
 import { basename } from 'node:path';
-import type { TicketRecord } from '../tickets/store.js';
+import { parseTicketRef, type TicketRecord } from '../tickets/store.js';
 import type { ProjectTicket } from './project-board.js';
 
 /** JSON rows share a file, but never a cursor or checklist toggle. */
@@ -8,8 +8,8 @@ export const ticketRowKey = (ticket: Pick<ProjectTicket, 'number' | 'path'>) =>
   ticket.path.endsWith('.json') ? ticket.number : basename(ticket.path);
 export function targetKey(id: string): string {
   const token = id.trim().toLowerCase();
-  const m = /^([a-z0-9-]+)[/#](\d+)$/.exec(token) ?? /^([a-z0-9-]+)-(\d+)$/.exec(token);
-  return m ? `${m[1]}/${Number(m[2])}` : token;
+  const ref = parseTicketRef(token.replace(/[-#](\d+)$/, '/$1'));
+  return ref ? `${ref.feature}/${ref.number}` : token;
 }
 
 export function ticketHeading(text: string, number: number) {
@@ -119,7 +119,6 @@ export function storedTicketEvidence(ticket: TicketRecord, path: string, sourceP
     ...(ticket.claimed_at ? { claimedAt: Date.parse(ticket.claimed_at) } : {}),
     items, checked, total: items.length,
     ...(landing ? {
-      landingAt,
       recordedLanding: true,
       landing: {
         at: landingAt!,

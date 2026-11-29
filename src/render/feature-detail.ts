@@ -1,10 +1,9 @@
 /** Feature sub-page: crumb, stacked bar with legend, and tickets ordered by state with observed job status. No I/O. */
 import { basename } from 'node:path';
-import type { ExecutionRunJobTarget, LandProgress, TicketActivity } from '../collectors/execution.js';
-import { ENDED_MS } from '../collectors/execution-runs.js';
-import { SETTLED_JOB_STATES, type ProjectSnapshot, type ProjectTicket, type SliceState, type TicketFeature } from '../collectors/project-board.js';
-import { targetKey, ticketRowKey } from '../collectors/ticket-evidence.js';
-import { ticketSliceState } from '../collectors/ticket-rollup.js';
+import type { LandProgress, TicketActivity } from '../collectors/execution.js';
+import type { ProjectSnapshot, ProjectTicket, SliceState, TicketFeature } from '../collectors/project-board.js';
+import { ticketRowKey } from '../collectors/ticket-evidence.js';
+import { ticketAttempts, ticketSliceState, type TicketAttempt } from '../collectors/ticket-rollup.js';
 import { theme, truncateAnsi, visualLength } from './colors.js';
 import { t } from './i18n.js';
 import type { MonitorRow } from './monitor.js';
@@ -106,7 +105,7 @@ function landProgressText(progress: LandProgress | undefined, at: number | undef
   const ink = theme.board;
   if (!progress) return ink.active(t('landing'));
   if (progress.kind === 'lease') {
-    const age = compactAge(progress.since ?? at, now);
+    const age = compactAge(at, now);
     return `${ink.active(`${mark('◷', '~')} ${t('Lease wait')}`)}${age ? ` ${ink.muted(age)}` : ''}`;
   }
   const index = progress.index === undefined ? '' : ` ${progress.index}${progress.total === undefined ? '' : `/${progress.total}`}`;
@@ -145,68 +144,10 @@ function endedJobText(result: Extract<TicketActivity, { kind: 'ended' }>['result
   }
 }
 
-function ticketJobEvidence(
-  ticket: ProjectTicket,
-  entries: readonly TicketActivity[],
-  now: number,
-): { statusText?: string; execJob?: ExecutionRunJobTarget; endedAt?: number } {
-  const recent = (at: number) => at <= now && now - at <= ENDED_MS;
-  const gates = entries.filter((e): e is Extract<TicketActivity, { kind: 'gate' }> => e.kind === 'gate');
-  const lives = entries.filter((e): e is Extract<TicketActivity, { kind: 'live' }> => e.kind === 'live');
-  const ended = entries
-    .filter((e): e is Extract<TicketActivity, { kind: 'ended' }> => e.kind === 'ended' && recent(e.at))
-    .sort((a, b) => b.at - a.at || Number(!!b.execJob) - Number(!!a.execJob) || Number(!!b.result) - Number(!!a.result));
-  const execJobFor = (jobId: string | undefined): ExecutionRunJobTarget | undefined => {
-    if (!jobId) return undefined;
-    return lives.find((e) => e.jobId === jobId && e.execJob)?.execJob
-      ?? entries.find((e) => e.kind === 'ended' && e.jobId === jobId && e.execJob)?.execJob;
-  };
-  const latestEndedAt = ended[0]?.at;
-
-  if (gates.length) {
-    const gate = [...gates].sort((a, b) =>
-      Number(!!b.progress) - Number(!!a.progress)
-      || Number(!!b.execJob) - Number(!!a.execJob)
-      || (b.at ?? 0) - (a.at ?? 0))[0];
-    return {
-      statusText: landProgressText(gate.progress, gate.at, now),
-      execJob: gate.execJob ?? execJobFor(gate.jobId),
-      endedAt: latestEndedAt,
-    };
-  }
-  if (lives.length) {
-    const live = [...lives].sort((a, b) =>
-      Number(!!b.execJob) - Number(!!a.execJob) || (b.at ?? 0) - (a.at ?? 0))[0];
-    return {
-      statusText: liveJobText(live.state, live.startedAt ?? live.at, now),
-      execJob: live.execJob,
-      endedAt: latestEndedAt,
-    };
-  }
-  if (ticket.job && !SETTLED_JOB_STATES.has(ticket.job.state)) {
-    const state = ticket.job.state === 'queued' ? 'queued'
-      : ticket.job.state === 'waiting_orchestrator' || ticket.job.state === 'blocked' ? 'waiting'
-      : 'working';
-    return { statusText: liveJobText(state, ticket.job.at, now), endedAt: latestEndedAt };
-  }
-  const landingAt = ticket.landing?.at ?? ticket.landingAt;
-  const hasRecentLanding = landingAt !== undefined && recent(landingAt);
-  const latest = ended[0];
-  if (hasRecentLanding && (!latest || landingAt > latest.at || (landingAt === latest.at && (Boolean(ticket.landing?.job) || latest.result !== 'landed')))) {
-    return {
-      statusText: endedJobText('landed', landingAt, now),
-      execJob: execJobFor(ticket.landing?.job),
-      endedAt: landingAt,
-    };
-  }
-  if (latest) {
-    return {
-      statusText: endedJobText(latest.result, latest.at, now),
-      execJob: latest.execJob,
-      endedAt: latest.at,
-    };
-  }
-  return {};
+export function ticketAttemptText({ event, changedAt, statusText }: TicketAttempt, now: number): string {
+  return !event ? '' : event.kind === 'gate' ? landProgressText(event.progress, changedAt, now)
+    : event.kind === 'live' ? liveJobText(statusText as typeof event.state, changedAt, now)
+    : endedJobText(event.result, changedAt, now);
 }
 
 function formatTicketLanding(landing: NonNullable<ProjectTicket['landing']>, fallbackCommit?: string): string | undefined {
@@ -218,9 +159,9 @@ function formatTicketLanding(landing: NonNullable<ProjectTicket['landing']>, fal
   return parts.length ? parts.join(' · ') : undefined;
 }
 
-function ticketStateLabel(ticket: ProjectTicket): string {
+function ticketStateLabel(badge: ProjectTicket['state']): string {
   const ink = theme.board;
-  switch (ticket.state) {
+  switch (badge) {
     case 'try': return sliceInk('try')(t('to try'));
     case 'working': return ink.active(t('working'));
     case 'blocked': return ink.attention(t('blocked'));
@@ -262,7 +203,6 @@ export function featureDetailRows(
   now: number,
   project?: ProjectSnapshot,
   activity: readonly TicketActivity[] = [],
-  landings?: ReadonlyMap<string, number>,
 ): MonitorRow[] {
   const ink = theme.board;
   if (!project) return [boardRow(fit(`  ${ink.muted(t('Loading…'))}`, width))];
@@ -275,35 +215,13 @@ export function featureDetailRows(
   rows.push(boardRow(fit(`  ${ticketTrack(progress, barCells, false)}`, width)));
   rows.push(...legendRows(feature.tickets, width));
 
-  const byTicket = new Map<string, TicketActivity[]>();
-  for (const entry of activity) {
-    const key = targetKey(entry.ticket);
-    const list = byTicket.get(key);
-    if (list) list.push(entry);
-    else byTicket.set(key, [entry]);
-  }
-  const ledgerAt = new Map<string, number>();
-  for (const row of project.ledger) {
-    if (row.at !== undefined) ledgerAt.set(targetKey(row.id), row.at);
-  }
-
-  const enriched = feature.tickets.map((ticket) => {
-    const key = targetKey(`${feature.slug}/${ticket.number}`);
-    const entries = byTicket.get(key) ?? [];
-    const evidence = ticketJobEvidence(ticket, entries, now);
-    const latest = (result: 'landed' | 'done') => entries.reduce<number | undefined>((at, entry) =>
-      entry.kind === 'ended' && entry.result === result && entry.at <= now && (at === undefined || entry.at > at) ? entry.at : at, undefined);
-    const doneAt = ticket.state === 'done'
-      ? (ticket.landing?.at ?? ticket.landingAt) ?? landings?.get(key) ?? latest('landed') ?? ledgerAt.get(key) ?? latest('done') ?? ticket.job?.completedAt ?? ticket.at
-      : Math.max(evidence.endedAt ?? -Infinity, ledgerAt.get(key) ?? -Infinity, ticket.at);
-    return { ticket, evidence, doneAt };
-  });
+  const enriched = [...ticketAttempts([feature], activity, now, project.ledger)].map(([ticket, evidence]) => ({ ticket, evidence }));
 
   enriched.sort((a, b) => {
-    const rank = TICKET_ORDER[a.ticket.state] - TICKET_ORDER[b.ticket.state];
+    const rank = TICKET_ORDER[a.evidence.badge] - TICKET_ORDER[b.evidence.badge];
     if (rank) return rank;
-    if (a.ticket.state === 'done' || a.ticket.state === 'dropped') {
-      return b.doneAt - a.doneAt || Number(b.ticket.number) - Number(a.ticket.number) || a.ticket.path.localeCompare(b.ticket.path);
+    if (a.evidence.badge === 'done' || a.evidence.badge === 'dropped') {
+      return b.evidence.changedAt - a.evidence.changedAt || Number(b.ticket.number) - Number(a.ticket.number) || a.ticket.path.localeCompare(b.ticket.path);
     }
     return Number(a.ticket.number) - Number(b.ticket.number) || a.ticket.path.localeCompare(b.ticket.path);
   });
@@ -320,14 +238,14 @@ export function featureDetailRows(
   for (const { ticket, evidence } of enriched) {
     const item = `feature:ticket:${feature.slug}:${ticketRowKey(ticket)}`;
     const number = monitorText(ticket.number);
-    const prefix = `  ${ticketGlyph(ticket)} ${number} `;
+    const prefix = `  ${ticketGlyph({ state: evidence.badge })} ${number} `;
     const cleanTitle = monitorText(ticket.title);
     const minTitle = Math.min(visualLength(cleanTitle), 10);
-    const word = ticketStateLabel(ticket);
+    const word = ticketStateLabel(evidence.badge);
     const blockers = ticket.blockers.length
       ? ink.muted(`${mark('←', '<')} ${monitorText(ticket.blockers.join(', '))}`)
       : '';
-    const status = evidence.statusText;
+    const status = ticketAttemptText(evidence, now);
     const stateAndStatus = status ? `${word}  ${status}` : word;
     const rightCandidates = [
       ...(blockers ? [`${word} ${blockers}${status ? `  ${status}` : ''}`] : []),
@@ -338,11 +256,11 @@ export function featureDetailRows(
       ?? rightCandidates.at(-1) ?? '';
     const titleRoom = Math.max(0, width - visualLength(prefix) - (right ? visualLength(right) + 1 : 0));
     const title = cutTicketTitle(ticket.title, titleRoom);
-    const left = `${prefix}${ticket.state === 'dropped' ? ink.muted(title) : title}`;
+    const left = `${prefix}${evidence.badge === 'dropped' ? ink.muted(title) : title}`;
     rows.push({
       text: fit(pair(left, right, width), width),
       item,
-      files: [ticket.path],
+      files: evidence.files,
       ...(evidence.execJob ? { execJob: evidence.execJob } : {}),
     });
 
@@ -357,6 +275,7 @@ export function featureDetailRows(
         rows.push({ text: fit(`    ${ink.muted(t('no checklist'))}`, width), item, files: [ticket.path] });
       }
       const details: { label: string; text: string }[] = [];
+      if (evidence.unretainedJobId) details.push({ label: t('Job'), text: `${t('Job not retained')} · ${evidence.unretainedJobId}` });
       const landingText = ticket.landing ? formatTicketLanding(ticket.landing, ticket.commit) : undefined;
       if (landingText) details.push({ label: t('landed'), text: landingText });
       if (ticket.landedComment && ticket.landedComment !== landingText) {

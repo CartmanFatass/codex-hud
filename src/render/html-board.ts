@@ -3,11 +3,13 @@
  * and the panel's `w`. Pure: it takes collected facts and returns text. No script, font, image, link or fetch: the
  * Content-Security-Policy allows inline style and nothing else, and every dynamic string is escaped once, here.
  */
-import { SETTLED_JOB_STATES, SLICE_STATES, type LedgerSlice, type ProjectSnapshot, type ProjectTicket, type SliceState, type TicketFeature } from '../collectors/project-board.js';
+import { SLICE_STATES, type LedgerSlice, type ProjectSnapshot, type ProjectTicket, type SliceState, type TicketFeature } from '../collectors/project-board.js';
 import { acceptanceTasks, type AcceptanceTask } from '../collectors/acceptance-tasks.js';
 import { targetKey } from '../collectors/ticket-evidence.js';
 import type { DiffStatSummary } from '../collectors/diff-stat.js';
-import type { OwnerWorker, WorkboardSnapshot } from '../collectors/workboard-types.js';
+import type { WorkboardSnapshot } from '../collectors/workboard-types.js';
+import type { TicketActivity } from '../collectors/execution.js';
+import { ticketAttempts, type TicketAttempt } from '../collectors/ticket-rollup.js';
 import { age } from './monitor-labels.js';
 import { language, setLanguage, t, type Language } from './i18n.js';
 
@@ -16,6 +18,7 @@ export interface BoardInput {
   root: string;
   project: ProjectSnapshot;
   workboard?: WorkboardSnapshot;
+  activity?: readonly TicketActivity[];
   reviewText?: string;
   generatedAt: number;
   lang?: Language;
@@ -96,8 +99,8 @@ function diffBlock(diff: DiffStatSummary | undefined): string {
   return `<div class="diff"><h3>+${count(diff.totalAdded)} -${count(diff.totalDeleted)} · ${e(t('{n} files', { n: diff.totalFiles }))}</h3><ul>${rows}${more > 0 ? `<li class="plain"><span>${e(t('+{n} more files', { n: more }))}</span></li>` : ''}</ul></div>`;
 }
 
-function ticketRow(ticket: ProjectTicket): string {
-  const head = `<span class="num">${e(ticket.number)}</span>${e(ticket.title)} ${chip(ticket.state, t(ticket.state === 'try' ? 'to try' : ticket.state === 'queued' ? 'Queued' : ticket.state))}${ticket.total ? ` <span class="plain">${ticket.checked}/${ticket.total}</span>` : ''}`;
+function ticketRow(ticket: ProjectTicket, { badge, statusText, changedAt }: TicketAttempt, now: number): string {
+  const head = `<span class="num">${e(ticket.number)}</span>${e(ticket.title)} ${chip(badge, t(badge === 'try' ? 'to try' : badge === 'queued' ? 'Queued' : badge))}${statusText ? ` <span class="plain">${e(t(statusText))} ${e(ago(changedAt, now))}</span>` : ''}${ticket.total ? ` <span class="plain">${ticket.checked}/${ticket.total}</span>` : ''}`;
   const blockers = ticket.blockers.length ? `<p class="plain">${e(t('blocked by {ids}', { ids: ticket.blockers.join(', ') }))}</p>` : '';
   if (!ticket.items.length && !blockers) return `<div class="t">${head}</div>`;
   const items = ticket.items.slice(0, 12).map((i) => `<li class="${i.done ? 'd' : ''}">${e(i.text)}</li>`).join('');
@@ -105,14 +108,14 @@ function ticketRow(ticket: ProjectTicket): string {
 }
 
 /** A feature's meter and the tickets worth reading: the ones a slice names, else the unfinished ones (or all, when none is). */
-function feature(f: TicketFeature, only: ReadonlySet<number> | undefined, limit: number): string {
+function feature(f: TicketFeature, only: ReadonlySet<number> | undefined, limit: number, paint: (ticket: ProjectTicket) => string): string {
   const live = f.tickets.filter((x) => x.state !== 'dropped'), done = live.filter((x) => x.state === 'done').length;
   const open = f.tickets.filter((x) => x.state !== 'done' && x.state !== 'dropped');
   const shown = (only?.size ? f.tickets.filter((x) => only.has(Number(x.number))) : open.length ? open : only ? f.tickets : []).slice(0, limit);
-  return `<div class="feat"><div class="fh"><b>${e(f.slug)}</b><span class="plain">${done}/${live.length}</span><span class="meter"><i style="width:${pct(live.length ? 100 * done / live.length : 0)}"></i></span></div>${shown.map(ticketRow).join('')}</div>`;
+  return `<div class="feat"><div class="fh"><b>${e(f.slug)}</b><span class="plain">${done}/${live.length}</span><span class="meter"><i style="width:${pct(live.length ? 100 * done / live.length : 0)}"></i></span></div>${shown.map(paint).join('')}</div>`;
 }
 
-function tryCard(slice: LedgerSlice, project: ProjectSnapshot, now: number): string {
+function tryCard(slice: LedgerSlice, project: ProjectSnapshot, now: number, paint: (ticket: ProjectTicket) => string): string {
   const mentions = new Map<string, Set<number>>();
   const canonical = /^\.hud\/tickets\/([a-z0-9-]+)\.json$/.exec(slice.ticketPath ?? '');
   if (canonical) mentions.set(canonical[1], new Set([Number(targetKey(slice.id).split('/')[1])]));
@@ -124,27 +127,26 @@ function tryCard(slice: LedgerSlice, project: ProjectSnapshot, now: number): str
   }
   const tickets = [...mentions].flatMap(([slug, only]) => {
     const f = project.tickets.find((x) => x.slug === slug);
-    return f ? [feature(f, only, 8)] : [];
+    return f ? [feature(f, only, 8, paint)] : [];
   }).join('');
   const text = `<p>${e(slice.text)}</p>`;
   return `<article class="card try"><header><span class="id">${e(slice.id)}</span>${chip('try', slice.milestone)}<span class="meta">${slice.commit ? `<code>${e(slice.commit)}</code> · ` : ''}${e(ago(slice.at, now))}</span></header>${text}${diffBlock(slice.diff)}${tickets ? `<h3>${e(t('Tickets'))}</h3>${tickets}` : ''}</article>`;
 }
 
-function taskCard(task: AcceptanceTask, project: ProjectSnapshot, now: number): string {
+function taskCard(task: AcceptanceTask, project: ProjectSnapshot, now: number, paint: (ticket: ProjectTicket) => string): string {
   const name = task.key.startsWith('slice:') ? `— ${task.slices[0].id}` : task.milestone, n = task.slices.length;
   const summary = `<span class="id">${e(name)}</span> ${chip('try', t(n === 1 ? '{n} slice' : '{n} slices', { n }))} <span class="meta">${e(ago(task.oldest, now))}</span>`;
-  return `<article class="card try"><details><summary>${summary}</summary>${task.slices.map((r) => tryCard(r, project, now)).join('')}</details></article>`;
+  return `<article class="card try"><details><summary>${summary}</summary>${task.slices.map((r) => tryCard(r, project, now, paint)).join('')}</details></article>`;
 }
-
-const live = (w: OwnerWorker) => w.settledAt === null && !SETTLED_JOB_STATES.has(w.state) && w.state !== 'completed';
 
 export function renderHtmlBoard(input: BoardInput): string {
   const previous = setLanguage(input.lang ?? language());
   try { return page(input); } finally { setLanguage(previous); }
 }
 
-function page({ projectName, root, project, workboard, reviewText, generatedAt: now }: BoardInput): string {
-  const lang = language(), git = project.git;
+function page({ projectName, root, project, workboard, activity = [], reviewText, generatedAt: now }: BoardInput): string {
+  const lang = language(), git = project.git, attempts = ticketAttempts(project.tickets, activity, now, project.ledger);
+  const paint = (ticket: ProjectTicket) => ticketRow(ticket, attempts.get(ticket)!, now);
   const tries = project.ledger.filter((r) => r.state === 'try').reverse().sort((a, b) => (b.at ?? -1) - (a.at ?? -1));
   const tasks = acceptanceTasks(tries), pending = tasks.length;
   const displayCount = (s: SliceState) => s === 'try' ? pending : project.counts[s];
@@ -162,10 +164,10 @@ ${project.summary ? `<p class="lede">${e(project.summary)}</p>` : ''}
 <ul class="legend">${STATES.map(([s, l]) => `<li><i style="background:var(--${s === 'try' ? 'trying' : s})"></i><b>${count(displayCount(s))}</b> ${e(t(l))}</li>`).join('')}<li>${count(total)} ${e(t('slices'))}</li></ul></header>`;
 
   const activeIds = new Set(project.active.map((job) => job.jobId));
-  const workers = (workboard?.workers ?? []).filter((w) => live(w) && activeIds.has(w.evidence[0]?.sourceId));
+  const workers = (workboard?.workers ?? []).filter((w) => activeIds.has(w.evidence[0]?.sourceId));
   const needs = project.waiting.map((w) => `<article class="card ask"><header>${chip('try', 'STATE')}</header><p class="pre">${e((w.text ?? w.value).trim())}</p></article>`);
 
-  const slices = project.slices.filter((s) => s.ledgerState === 'working' || s.ledgerState === 'blocked');
+  const slices = project.slices.filter(s => (s.ledgerState === 'working' || s.ledgerState === 'blocked') && !activeIds.has(s.jobId ?? ''));
   const flight = [
     ...slices.map((s) => {
       const state = s.ledgerState === 'blocked' ? 'blocked' : 'working';
@@ -193,9 +195,9 @@ ${project.summary ? `<p class="lede">${e(project.summary)}</p>` : ''}
 <div class="page"><div class="wrap">${header}
 <nav class="badges" style="margin-top:18px">${nav.filter(([, , n]) => n).map(([id, label, n]) => `<a class="chip plain" href="#${id}">${e(t(label))} ${n}</a>`).join('')}</nav>
 ${needs.length ? section('needs', t('Needs you'), needs.length, `<div class="grid">${needs.join('')}</div>`) : ''}
-${pending ? section('try', t('To try'), pending, `<div class="grid">${tasks.map((task) => taskCard(task, project, now)).join('')}</div>`) : ''}
+${pending ? section('try', t('To try'), pending, `<div class="grid">${tasks.map((task) => taskCard(task, project, now, paint)).join('')}</div>`) : ''}
 ${flight.length ? section('flight', t('In flight'), flight.length, `<div class="grid s">${flight.join('')}</div>`) : ''}
-${features.length ? section('tickets', t('Tickets'), features.length, `<div class="card">${features.map((f) => feature(f, undefined, 12)).join('')}</div>`) : ''}
+${features.length ? section('tickets', t('Tickets'), features.length, `<div class="card">${features.map((f) => feature(f, undefined, 12, paint)).join('')}</div>`) : ''}
 ${reviewText ? section('review', t('Latest milestone review'), undefined, `${review ? `<p class="root">${e(review.value)}</p>` : ''}<div class="review">${lines}</div>`) : ''}
 <footer>${e(t('Static page written by hud board: no script, no network.'))}</footer></div></div></body></html>
 `;
