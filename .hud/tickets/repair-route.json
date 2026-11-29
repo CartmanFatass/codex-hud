@@ -152,7 +152,7 @@
       "number": 4,
       "title": "Missing-preset notices survive job retention; a healthy queued repair ends a missing episode",
       "kind": "impl",
-      "status": "needs-triage",
+      "status": "wontfix",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -171,9 +171,15 @@
           "done": false
         }
       ],
-      "comments": [],
+      "comments": [
+        {
+          "at": "2026-11-29T15:31:24.769Z",
+          "author": "main",
+          "text": "Main 2026-11-29: superseded by notices/01; both findings are in its acceptance."
+        }
+      ],
       "created_at": "2026-11-29T14:34:16.179Z",
-      "updated_at": "2026-11-29T14:34:16.179Z"
+      "updated_at": "2026-11-29T15:31:24.769Z"
     }
   ]
 }

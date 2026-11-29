@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "feature": "projection",
+  "tickets": [
+    {
+      "number": 1,
+      "title": "One open-run station graph for the map, Run Detail and station inspection",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Design review, projection area (D-2026-11-29-07). Merged from `tmp/tasks/DESIGN-REVIEW/deep/projection/oracle.md` (§5 ticket 2, cuts A and E) and `carbon.md` (ticket 1, cut 1). Standard: ARCHITECTURE §8 (preview is the action; one decision, one function).\n\nMake `ExecutionRun.metro` the only workflow graph. Delete `WorkflowNode[][]`, `queueWaves`, `legacyQueueMetroFlow` (`src/render/execution-metro.ts` about 1276-1420), the node renderers in `src/render/execution-workflow.ts` and the duplicate urgency order. Both reviews found no live run reaching them, and the owner sees no change. Width-only presentation adapters may stay in render (for example, moving `reduceMetroLanes` there). Station detail resolves live by `(runId, stationId | memberIds)`, and a station that has disappeared says unavailable instead of keeping an old gate under a new state. A non-ENOENT read failure of a flow or sidecar makes the snapshot incomplete or the station state unknown, never zero or waiting. Persisted `flows/*.json` writers and old headers stay readable.\n\nSize: about +210 / -380 source lines in at most 8 files, and 4-5 producer-shaped property tests (`writeTicketQueue`, `saveBatch`, `createFlow`, prewalk receipts). Stop rule: stop and report if this needs a change to a persisted flow writer schema or more than +350 added lines.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "For every open run that the producers write, at every width of at least 60, map cells, Run Detail rows and station detail members are projections of the one `run.metro` graph under one urgency order, and an ended run never gets a working graph from paint",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Station detail updates on the next frame as members advance, and a vanished station shows unavailable; a group never claims a stronger outcome than its members",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Corrupt or unreadable flow or index inputs give an incomplete snapshot or an unknown station, never zero waiting or 'waiting'",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T15:32:14.331Z",
+      "updated_at": "2026-11-29T15:32:14.331Z"
+    },
+    {
+      "number": 2,
+      "title": "One ticket observation join for Feature, Objective and Project",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "projection/01"
+      ],
+      "what": "Design review, projection area. Merged from `projection/oracle.md` §5 ticket 3 and `projection/carbon.md` ticket 2. Standard: ARCHITECTURE §8.\n\nExtract one job scope (`jobProjectRoot`, `worksWithin`) and reuse `jobRow` and the timed-out question filter across `thin-jobs`, `project-board`, `ticket-rollup`, `execution`, `execution-runs`, `roles/job-project`, `work-summary-snapshot` and `html-board`. Delete the page-local settled-state and landing-time selectors. Add `selectTicketAttempt(ticket, activity, home)`, which returns one tuple: badge, status text, changedAt, execJob, files and unretained job id. Feature, Objective, Project, Project objectives and the HTML board render that tuple and choose nothing themselves. Ref normalisation and lookup use `src/tickets/store.ts` facts, including archives. A legacy or unattributed row with an ambiguous match offers details only, not a worker action; unique legacy matches keep their display. Quiet ticks with no change to a watched directory stamp do no per-job reads.\n\nSize: about +240 / -310 source lines in at most 10 files, and 5 producer-driven invariant tests. Stop rule: stop and report if this touches the `.hud/objectives.json` or record-store contracts, or needs more than +350 added lines.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "On every ticket row on every page, the badge, relative time, Enter target and file target come from one winning record; a done ticket never shows an orphaned pre-landing job's working state, and an unbound landing cannot donate its date",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Across combinations of cwd, symlinked worktree roots, project_root, STATUS state, output_written and timed-out questions, the collectors and the board agree on project membership, active versus settled, and open-question count",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Consecutive quiet ticks with unchanged directory stamps do no per-job lstat or readFile across 2,000+ retained jobs",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T15:32:14.331Z",
+      "updated_at": "2026-11-29T15:32:14.331Z"
+    },
+    {
+      "number": 3,
+      "title": "Bind panel confirmations and job actions to the observed subject",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "projection/02",
+        "notices/02"
+      ],
+      "what": "Design review, projection area. Merged from `projection/oracle.md` §5 ticket 1 and cut B, and `projection/carbon.md` ticket 3 and cut 4. Standard: ARCHITECTURE §8 (preview is the action; unknown is not clear).\n\nA confirmed action must be a subset of what was offered for that subject, scope and revision. Answering a job question fences on `(jobId, qid, question stamp)` through notices/02's `resolveRequest`. Stopping a job names the reviewed incarnation (queued item or turn and launch), never the next occupant of the directory. The batch confirmation checks the actual batch id and the reviewed effects under the lock. `Accept all` acts on exactly the slice ids counted on the painted row, respecting the `/` filter and the view shown during a switch. Tab focus on a receipt without verified direct-exec evidence returns unavailable instead of trying a bare public TAB id, since shell-launched tab workers were retired by D-2026-11-26-01. Inspection stays available. `openEditorPane` targets are confined to the displayed project root and `$HUD_HOME`. No proof, a stale frame or a pre-effect refusal means zero writes or signals; uncertainty after submit means no automatic repeat. The panel reload codec preserves the active subpage and its routing.\n\nSize: about +200 / -160 source lines in at most 8 files, and 5 fencing and reload round-trip property tests. Stop rule: stop and report if this needs an edit to the supervisor runtime scripts, or more than +300 added lines.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Any change after paint (job settled, STATUS unreadable, question timed out or rewritten, tab recycled under another launch) makes answer, stop and tab actions fail closed with zero side effects; the affirmative path reaches the existing owner control exactly once",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "The slice set changed by Accept all equals the slice ids painted on the row, under a filter and during a project switch, or the change is refused with a visible notice; editor targets outside the project root and $HUD_HOME are refused",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Encoding and then decoding the panel place preserves the active subpage and its routing for every reachable state",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T15:32:14.331Z",
+      "updated_at": "2026-11-29T15:32:14.331Z"
+    }
+  ]
+}

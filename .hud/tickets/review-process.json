@@ -79,6 +79,106 @@
       "comments": [],
       "created_at": "2026-11-29T14:54:10.149Z",
       "updated_at": "2026-11-29T15:10:39.416Z"
+    },
+    {
+      "number": 3,
+      "title": "Review scope covers every commit a ticket published, not only the land tip",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "review-process/01"
+      ],
+      "what": "Milestone review j1804f5a4b1e43822, finding 1. `recordCompletedLand` / `queueLandCommit` (`src/mcp/ticket-queue-state.ts:170-182`) keep only `land.landed_sha`. `buildReviewBrief` (`src/mcp/workflow-lead.ts:158-200`) then gives `git show --stat <tip>` and a combined `git show <tips> --`. But the land runner cherry-picks every source commit (`src/mcp/land-runner.ts` `prepare()`, the `picks` loop), so a multi-commit ticket publishes several commits. Real example in this repo: role-presets/17 published `428738fa` and then `c1129308`. `git show --name-only c1129308 -- src/` lists nothing, yet the ticket changed 10 source files.\n\nChange: record the exact published commits for each landed ticket (after replay, and for train passengers each passenger's own commits only, never another passenger's or a records commit that isn't the ticket's). Keep that evidence on the queue item next to `land_commit`, so it survives the land receipt ageing out. Use it in both the per-ticket line and the combined command. A per-ticket line with more than one commit may list them, or give an exact `<first>~1..<last>` range only when the range is proven to hold just that ticket's commits. Legacy items that lack the new evidence keep today's behaviour, including the `land commit unavailable` line. Do not change the land gate or what gets published.\n\nOut of scope: what the reviewer judges, cross-repo tracker handling.\n\nSize: about 30-50 source lines plus unit tests in the existing workflow-lead/ticket-queue tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A ticket that landed two commits, with an unrelated feature's commit landed between or around them, gets a review brief whose scope and combined command include both ticket commits and exclude the unrelated commit",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Train passengers each list only their own published commits",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "A legacy queue item without the new evidence still produces a brief (single land commit or `land commit unavailable`), with no guessed range",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T15:37:43.407Z",
+      "updated_at": "2026-11-29T15:37:43.407Z"
+    },
+    {
+      "number": 4,
+      "title": "Next acceptance lead always sees the latest repeat-resume design/waiver declaration",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "review-process/02"
+      ],
+      "what": "Milestone review j1804f5a4b1e43822, finding 2. review-process/02 records the `design:` / `waiver:` text on main's resume decision \"so the next lead packet and hud_read show it\". `buildAcceptPacket` (`src/mcp/workflow-lead.ts`, `## Prior Decisions`) shows only `q.decisions.slice(-10)`. Ten question, blocker or assumption decisions during the admitted repair round push the declaration out of the packet. `accept_resumed` keeps the fact of the resume, not the reason.\n\nChange: the accept packet always shows the latest main accept-escalation resume that carries a `design:` or `waiver:` declaration, even when it has fallen outside the ten-entry window (for example as its own line or section). Do not dump the whole decision history. `hud_read` behaviour stays as landed.\n\nSize: about 10-20 source lines plus a unit test in `tests/unit/workflow-lead-acceptance.test.mjs`.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "With a design/waiver resume followed by 10+ other decisions, the next accept packet still shows that declaration",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "The Prior Decisions window stays at its current size; with no declared resume the packet is unchanged",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T15:37:43.407Z",
+      "updated_at": "2026-11-29T15:37:43.407Z"
+    },
+    {
+      "number": 5,
+      "title": "Commit-scoped milestone reviews no longer record start..HEAD as the reviewed range",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "review-process/01"
+      ],
+      "what": "Milestone review j1804f5a4b1e43822, finding 3. When the reviewer job has no `reviewed`, settlement falls back to `milestoneReviewRange(q)` = `q.start_head..HEAD` (`src/mcp/ticket-queue-step.ts`: `milestoneReviewRange` and the `reviews.push` at settlement). That range is stored on the run's review receipt and shown by `hud_read` and the Review panel (`src/render/execution-run-detail.ts` around the `reviewed` row). It attributes other features' commits to this review, which contradicts review-process/01 (start..HEAD is context only, not review scope).\n\nChange: for local (non-cross-repo) commit-scoped reviews, remove the start..HEAD fallback. Store `reviewed` only when the reviewer job declared an exact range, and otherwise leave it absent (missing evidence stays absent; see ARCHITECTURE §8). In the reviewer brief's context-range line, add that the reviewer must not submit the context range as its reviewed range. Cross-repo tracker handling is unchanged. No new report schema.\n\nSize: about 10-20 source lines plus unit tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A local commit-scoped milestone review whose job declared no reviewed range settles with no `reviewed` on its receipt, and neither `hud_read` nor the Review panel shows start..HEAD as reviewed",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "A review job that declared `reviewed` keeps it; cross-repo runs behave as before",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "The review brief's context-range line tells the reviewer not to declare it as the reviewed range",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T15:37:43.407Z",
+      "updated_at": "2026-11-29T15:37:43.407Z"
     }
   ]
 }

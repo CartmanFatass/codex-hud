@@ -1,7 +1,7 @@
 {
   "version": 1,
   "stance": "active",
-  "last_request_no": 0,
+  "last_request_no": 1,
   "objectives": [
     {
       "id": "pivot",
@@ -207,7 +207,31 @@
       "features": [
         "standalone"
       ]
+    },
+    {
+      "id": "design-review",
+      "title": "Design review: fewer rework rounds through single authorities",
+      "state": "active",
+      "evidence": [],
+      "features": [
+        "place-identity",
+        "notices",
+        "projection",
+        "queue-land",
+        "review-process",
+        "worker-guard"
+      ],
+      "declared_at": "2026-11-29T15:43:28.711Z"
     }
   ],
-  "requests": []
+  "requests": [
+    {
+      "id": "r1",
+      "text": "Choose the cuts in tmp/tasks/DESIGN-REVIEW/owner-cuts.md (17 rows; main recommends 14 yes, Q5 and Q7 no). N3 and Q6 also need your approval of the exact spec sentences listed there.",
+      "objective": "design-review",
+      "work_waits": true,
+      "waits_on": [],
+      "opened_at": "2026-11-29T15:44:12.424Z"
+    }
+  ]
 }
