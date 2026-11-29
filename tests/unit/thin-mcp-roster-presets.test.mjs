@@ -706,7 +706,7 @@ test('cli kind table holds launch facts and the registry accepts only a valid cl
   assert.equal(cleared.invalid, undefined);
 });
 
-test('a bad role file is skipped; roster and create name it without dropping other roles', async (t) => {
+test('roster and create diagnose bad role files and refused single places without dropping other roles', async (t) => {
   const f = await fixture(t);
   const rolesDir = join(f.env.HUD_HOME, 'roles');
   fs.mkdirSync(rolesDir, { recursive: true });
@@ -716,13 +716,13 @@ test('a bad role file is skipped; roster and create name it without dropping oth
   const secret = 'SECRET_ROLE_FILE_BODY_MUST_NOT_LEAK';
   const cases = [
     [`{${secret}`, 'unparseable JSON', null],
-    [JSON.stringify({ role: 'bad', harness: 'browser' }), 'unknown harness browser', 'bad'],
-    [JSON.stringify({ role: 'bad', harness: secret }), 'unknown harness invalid', 'bad'],
+    [JSON.stringify({ role: 'bad', harness: 'browser' }), 'unknown harness browser', 'bad', true],
+    [JSON.stringify({ role: 'bad', harness: secret }), 'unknown harness invalid', 'bad', true],
     [JSON.stringify({ harness: 'pi', note: secret }), 'missing role', null],
-    [JSON.stringify({ role: 'bad', harness: 'pi', split: false, can_continue: true }), 'bad pi fields', 'bad'],
-    [JSON.stringify({ role: 'bad', harness: 'cli', agent: 'nope', can_continue: true }), 'bad cli fields', 'bad'],
+    [JSON.stringify({ role: 'bad', harness: 'pi', split: false, can_continue: true }), 'bad pi fields', 'bad', true],
+    [JSON.stringify({ role: 'bad', harness: 'cli', agent: 'nope', can_continue: true }), 'bad cli fields', 'bad', true],
     [JSON.stringify({ role: 'bad', mcp_servers: [1] }), 'bad mcp_servers', 'bad'],
-    [JSON.stringify({ role: 'bad', harness: 'jev', tool: 'jev-ask' }), 'bad bro fields', 'bad'],
+    [JSON.stringify({ role: 'bad', harness: 'jev', tool: 'jev-ask' }), 'bad bro fields', 'bad', true],
     [
       JSON.stringify({
         role: 'bad',
@@ -734,9 +734,10 @@ test('a bad role file is skipped; roster and create name it without dropping oth
       }),
       'bad model/thinking/effort',
       'bad',
+      true,
     ],
   ];
-  for (const [body, reason, roleName] of cases) {
+  for (const [body, reason, roleName, refusedPlace] of cases) {
     fs.writeFileSync(badPath, body);
     const roster = await f.call('hud_roster');
     assert.equal(
@@ -753,8 +754,9 @@ test('a bad role file is skipped; roster and create name it without dropping oth
     assert.equal(JSON.stringify(roster.invalid).includes(secret), false, reason);
     assert.deepEqual(
       withoutHint(await f.call('hud_create', { role: roleName ?? 'bad', request_key: `bad-${reason}`, task: 'Synthetic task.' })),
-      roleName ? { ok: false, code: 'role_unavailable', path: badPath, reason } :
-        { ok: false, code: 'role_unavailable', reason: 'Role bad is not configured or is hidden in this project' },
+      refusedPlace ? { ok: false, code: 'no_available_place', reason, places: [], exhausted: [] } :
+        roleName ? { ok: false, code: 'role_unavailable', path: badPath, reason } :
+          { ok: false, code: 'role_unavailable', reason: 'Role bad is not configured or is hidden in this project' },
       reason
     );
   }

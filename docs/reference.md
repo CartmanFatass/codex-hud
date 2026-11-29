@@ -273,8 +273,7 @@ MCP never auto-loads from ambient configs. Request it with `mcp: true` on the jo
 A `pi_role` must be one of `sonic`, `implementer`, `reviewer`, `architect` (oracle), or `general`. In both modes the HUD profile supplies omitted model and thinking; the `general` pi profile leaves those fields to pi and is not a HUD role.
 A true split reserves a right helper pane.
 `--orchestrator`/`--notify` pi-argument overrides refuse.
-Use `preset`, `on`, `model` or `thinking` for placement instead of `--model`, `--models` or `--thinking` in a `hud_create` request's `pi_args`.
-In an owner-configured Pi place, `--model` and `--thinking` in `pi_args` take precedence over the place's model and thinking fields, but a one-job `model` or `thinking` override wins.
+A one-job `pi_args` override replaces only the extra Pi arguments, not the place's model or thinking.
 Retrying as another role drops the old placement overrides.
 Browser (`bro`) places reject pi options.
 
@@ -998,8 +997,8 @@ Invalid or unreadable switch data is a configuration error, not an all-on defaul
 Roles, `hud_roster` and `hud_create` use the same next-place evaluation: off, live quota and missing executables are skipped in order.
 With `pi:xai` off, `imp [daily]` can go to `agy` without changing the preset or deleting the pi place.
 Restoring xai lets it return to its original position, but not until any real quota mark is cleared or expires.
-To select a Pi account, write `model: "provider/model"`: HUD matches the provider before the first slash case-insensitively and leaves the rest verbatim; a bare model has no inferred provider.
-HUD refuses `--provider` in `pi_args` for that place or one-job override; other places in the role file are unaffected.
+Set Pi placement with `model: "provider/local-id"` and `thinking`: HUD matches the provider before the first slash case-insensitively and leaves the local ID verbatim; a bare model has no inferred provider.
+HUD refuses `--model`, `--thinking`, and `--provider` in `pi_args` for that place or one-job override; other places in the role file are unaffected.
 The same policy applies to per-job `preset`, `on` and `model` overrides; an explicit off target is refused, not silently rerouted.
 If no place can run, `hud_create` returns `no_available_place` before creating a job.
 

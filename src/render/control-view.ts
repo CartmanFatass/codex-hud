@@ -29,6 +29,11 @@ export function harnessErrorRow(data: ProjectSnapshot, width: number): MonitorRo
 export const needsAttention = (role: RoleFact) =>
   role.places.some((p) => p.state === 'exhausted') || !role.places.some((p) => p.state === 'active');
 export const roleName = (role: RoleFact) => monitorText(role.role);
+export function refusalRows(refused: RoleFact['refused'], width: number, extra: Partial<MonitorRow> = {}): MonitorRow[] {
+  return (refused ?? []).flatMap(({ index, reason }) =>
+    flowLines(t('Place {n} refused: {reason}', { n: index + 1, reason: monitorText(t(reason)) }), Math.max(1, width - 6))
+      .map(part => ({ ...extra, text: fit(`      ${theme.board.attention(part)}`, width) })));
+}
 /** A model as it reads: no snapshot date (`-20261101`, `-2026-11-01`, `-1017`), which the picker and the selected place still show whole. */
 export const shortModel = (model: string) => stripModelSnapshotDate(monitorText(model));
 export const presetName = (name?: string | null) => name && name !== 'default' ? monitorText(name) : '';

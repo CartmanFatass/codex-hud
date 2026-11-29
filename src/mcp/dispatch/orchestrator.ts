@@ -28,7 +28,7 @@ import { readReportMeta, validPreviewPath } from '../../roles/report-meta.js';
 import { EXPERIMENT_TAG_MAX_LENGTH } from '../../roles/tool-definitions.js';
 import {
   currentPreset, harnessDefaults, readExhausted, isQuotaFailure, markExhausted, describePlace, recordFailureExhaustion,
-  hasPiProviderFlag, piProviderRefusal,
+  piPlacementRefusal,
   type Role, type RolePlace,
 } from '../../roles/roster.js';
 import { loadSettings, readRepairPreset } from '../../settings.js';
@@ -78,8 +78,9 @@ import { cleanupDirectResume } from './direct-exec.js';
 import { dispatchBro } from './harness-bro.js';
 import { failCli, dispatchCli, supervisorPid, supervisorAlive, spawnCliSupervisor } from './harness-cli.js';
 import { plainSkillName, dispatchPi } from './harness-pi.js';
+import { piResumeArgs } from './pi-resume-args.js';
 import {
-  piOptionKeys, placementOverrides, hasPiPlacement, roleCwd, registry, launchPlan, evenPlanner, harnessSwitchFailure,
+  piOptionKeys, placementOverrides, roleCwd, registry, launchPlan, evenPlanner, harnessSwitchFailure,
   replayOptions, harnessesSourceFor, argsForPlace, validPiArgs,
 } from './places.js';
 import { ensureWatcher, launchError, launchFailure, canTryNext, rejectLaunch, resolveWorkspace, run, refusedBeforeInput, type DispatchResult } from './proc.js';
@@ -277,10 +278,8 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
   const role = legacy?.role ?? askedRole;
   if (legacy) input = { ...input, role, ...(input.preset === undefined && input.on === undefined && { preset: legacy.preset }) };
   if (role === 'general') return { ok: false, code: 'role_unavailable', reason: GENERAL_REMOVED };
-  if (hasPiProviderFlag(input.pi_args)) return { ok: false, code: 'invalid_arguments', error: piProviderRefusal };
-  if (!repair && hasPiPlacement(input.pi_args)) {
-    return { ok: false, code: 'invalid_arguments', error: 'Use preset, on, model or thinking instead of Pi placement flags in pi_args.' };
-  }
+  const refusal = piPlacementRefusal(input.pi_args, true);
+  if (refusal) return { ok: false, code: 'invalid_arguments', error: refusal };
   if (input.instructions !== undefined) {
     return { ok: false, code: 'invalid_arguments', error: 'instructions is no longer supported on create; choose the role whose instructions you want.' };
   }
@@ -293,7 +292,7 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
     const inherited = jobOptions(source);
     if (role !== source.role) {
       for (const key of placementOverrides) delete inherited[key];
-      if (hasPiPlacement(inherited.pi_args)) delete inherited.pi_args;
+      if (piPlacementRefusal(inherited.pi_args, true)) delete inherited.pi_args;
     }
     // Keep the original harness with its pinned model; an explicit on still wins below.
     if (inherited.model === undefined || input.preset !== undefined || input.model !== undefined) {
@@ -301,7 +300,8 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
     }
     if (input.on !== undefined) delete inherited.preset;
     args = { ...inherited, ...(input.task === undefined && input.brief_file === undefined ? { task: originalTask(source) } : {}), ...input, role };
-    if (hasPiProviderFlag(args.pi_args)) return { ok: false, code: 'invalid_arguments', error: piProviderRefusal };
+    const refusal = piPlacementRefusal(args.pi_args, true);
+    if (refusal) return { ok: false, code: 'invalid_arguments', error: refusal };
     repairOf = input.from_jobs === undefined ? source.repair_of : undefined;
     if (input.cwd === undefined && input.isolation !== 'none') {
       worktreeSource = continuationWorktreeSource(source.repair_of, source);
@@ -1359,7 +1359,7 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
     const launchArgs = argsForPlace(args, candidate.place, retryInput);
     if ('code' in prepared) continue; // Explicit harness-only options still constrain this dispatch.
     if (base.workflow_cheap && prepared.place.harness === 'bro') { reason = 'Workflow role now has a browser place; re-plan'; break; }
-    const { place, options, thinkingFromArgs } = prepared;
+    const { place, options } = prepared;
     // A plan can outlive the quota snapshot it was built with (e.g. while scouting).
     const skipExhausted = async (until: string) => {
       skipped.set(candidate.key, until);
@@ -1438,7 +1438,7 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
       inputAdmitted = true;
     }
     if (role === 'sonic' && place.harness !== 'bro' && !('code' in briefContext)) {
-      if (args.thinking !== undefined || thinkingFromArgs) nextJob.thinking_source = 'explicit';
+      if (args.thinking !== undefined) nextJob.thinking_source = 'explicit';
       else {
         const picked = await (sonicPick ??= pickSonicThinking(hudHome, task, chain.thinking_choices));
         // A quota mark can arrive while the Decision API call is in flight.
@@ -1640,8 +1640,9 @@ export async function resumeJob(current: Job, status: JobStatus, row: JobRow, me
     if (pending.length && !automatic && !answerRequest) return { ok: false, code: 'worker_reopening' };
     if (automatic && !pending.length) return;
     const result = await reopenJob(latest, fresh, row, message, matchKey, explicitKey, land, batch, answerRequest, automatic, answeredBy);
-    if (automatic && !result && !fs.existsSync(join(dir, jobFiles.stopRequested)))
-      writeCreateStatus(dir, { ...fresh, state: 'failed', exit_reason: 'Could not resume queued headless sends' });
+    const conflict = result?.code === 'pi_placement_conflict' ? result.reason : undefined;
+    if (automatic && (!result || conflict) && !fs.existsSync(join(dir, jobFiles.stopRequested)))
+      writeCreateStatus(dir, { ...fresh, state: 'failed', exit_reason: conflict ?? 'Could not resume queued headless sends' });
     return result;
   });
 }
@@ -1656,7 +1657,7 @@ async function startQueuedResume(id: string, admitted: () => void, pass: QueueAd
       matchKey, explicitKey, false, batch, undefined, automatic, 'orchestrator', { admitted, pass });
     if (result && 'queued' in result) return { started: false };
     if (result && 'ok' in result && result.ok) return { started: true };
-    const reason = 'Could not reopen the queued native session';
+    const reason = result?.code === 'pi_placement_conflict' ? result.reason : 'Could not reopen the queued native session';
     const restored = removeQueuedJob(dir, readCachedStatus(job.job).status?.state);
     if (automatic && !result && (restored === 'resume_cancelled' || hasHeadlessSends(dir)))
       writeCreateStatus(dir, { ...status, state: 'failed', exit_reason: reason });
@@ -1702,8 +1703,11 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
     batch_flow: automatic || answerRequest ? current.batch_flow : undefined,
     headless_task_fence: automatic ? taskFence(current) : undefined,
     send_outcomes: [...(current.send_outcomes ?? []), ...delivered, ...(automatic ? [] : [outcome])] };
-  if (place.harness === 'pi' && hasPiProviderFlag(next.pi_args))
-    return { ok: false, code: 'invalid_arguments', error: piProviderRefusal };
+  if (place.harness === 'pi') {
+    const replay = piResumeArgs(current);
+    if ('reason' in replay) return { ok: false, code: 'pi_placement_conflict' as const, reason: replay.reason };
+    next.pi_args = replay.extras;
+  }
   const answerFile = answerRequest && join(dir, jobFiles.qa, `${answerRequest}.answer.md`);
   if (answerRequest && answerFile) {
     if (!jobCache.readQa(dir).openIds.includes(answerRequest)) return { ok: false, code: 'question_not_open' };

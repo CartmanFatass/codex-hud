@@ -11,6 +11,7 @@ import { SHIPPED_MODELS_CATALOG } from '../models/catalog.js';
 import { cliAgents } from './cli-kinds.js';
 import { isModelToken, modelSourceStatus, type ModelListCache } from './model-discovery.js';
 import { placeKey } from './exhausted.js';
+import { implicitPiProfile } from './pi-defaults.js';
 import {
   attributePiModel,
   canonicalPiModel,
@@ -20,7 +21,6 @@ import {
   harnessDefaults,
   BRO_TOOLS,
   evaluatePlaces,
-  piPlacementFlags,
   qualifiedPiProvider,
   placeCatalog,
   roleRegistry,
@@ -72,7 +72,8 @@ export interface RoleFact {
   places: PlaceFact[];
   /** Null means the file chain; legacy equality can supply a displayed name. */
   preset?: string | null;
-  presets?: { name: string; next: string | null; offBy?: string; places?: PlaceFact[] }[];
+  refused?: { index: number; reason: string }[];
+  presets?: { name: string; next: string | null; offBy?: string; places?: PlaceFact[]; refused?: RoleFact['refused'] }[];
   fileChain?: PlaceFact[];
   chainPath?: string;
   missingPreset?: string;
@@ -169,7 +170,7 @@ export function controlFacts(
     const identity = {
       role: role.role, path: role.source_file,
       source: pinned ? 'project' : inside(join(hudHome, 'roles'), role.source_file) ? 'yours' : 'default',
-      group: pinned ? 'project' : role.run.every((p) => p.harness === 'bro') ? 'browser' : 'roles',
+      group: pinned ? 'project' : browserOnly(role) ? 'browser' : 'roles',
       ...(role.optionalEnabled === undefined ? {} : { optionalEnabled: role.optionalEnabled }),
     } satisfies Omit<RoleFact, 'places'>;
     if (role.optionalEnabled === false) {
@@ -224,13 +225,14 @@ export function controlFacts(
     };
     const editor = pinned ? undefined : {
       places: registry.editableRun(role).map((raw, i) => editorPlace(raw, places[i]!)),
-      targets: harnessOptions(role, table, catalog, BUNDLED).map((raw) => editorPlace(raw,
+      targets: harnessOptions(role, table, catalog, BUNDLED, registry.authoredPiRole(assigned.run)).map((raw) => editorPlace(raw,
         toFact(registry.assignment(role, now, undefined, context, { run: [raw] }).places[0]!, false))),
     };
     roles.push({
       ...identity,
       editor,
       places,
+      refused: registry.refusedPlaces(assigned.run),
       preset: assigned.preset,
       missingPreset: assigned.preset_missing,
       chainPath: assigned.chain_source_file,
@@ -239,6 +241,7 @@ export function controlFacts(
         const reviewed = run === role.run ? assigned : registry.assignment(role, now, undefined, context, { preset: name });
         return { name, next: destination(reviewed.places.find((p) => p.state === 'active')),
           places: reviewed === assigned ? places : reviewed.places.map((entry) => toFact(entry)),
+          refused: registry.refusedPlaces(run),
           ...(reviewed.places.length && reviewed.places.every((p) => p.state === 'off') ? { offBy: [...new Set(reviewed.places.map((p) => p.off_by))].join(' ') } : {}) };
       }),
       fileChain: role.presets?.some((p) => p.run === role.run)
@@ -350,8 +353,10 @@ function fromTable(entry: HarnessDefault | undefined, place: RolePlace): RolePla
   return out as unknown as RolePlace;
 }
 /** The places a role can run on, in the harness table's order: browser places for a browser role, else pi and each CLI it has instructions for. */
-function harnessOptions(role: Role, table: Record<string, HarnessDefault>, catalog: PlaceCatalog, bundled: string): RolePlace[] {
-  if (role.run.every((p) => p.harness === 'bro')) {
+const browserOnly = (role: Role) => role.run.length > 0 && role.run.every((p) => p.harness === 'bro');
+function harnessOptions(role: Role, table: Record<string, HarnessDefault>, catalog: PlaceCatalog, bundled: string,
+  authoredPiRole?: string): RolePlace[] {
+  if (browserOnly(role)) {
     const flow = role.run.every((p) => p.tool === 'jev-flow');
     return flow ? [fromTable(table.flow, { harness: 'bro', tool: 'jev-flow' })] : [
       ...catalog.bro.providers.map((provider) => fromTable(table[provider], { harness: 'bro', tool: 'jev-ask', provider })),
@@ -360,8 +365,8 @@ function harnessOptions(role: Role, table: Record<string, HarnessDefault>, catal
   }
   const options: RolePlace[] = [];
   const piRole = role.run.find((p) => p.harness === 'pi')?.pi_role ?? role.instructions ??
-    role.presets?.flatMap((p) => p.run).find((p) => p.harness === 'pi')?.pi_role;
-  if (piRole) options.push({ harness: 'pi', pi_role: piRole, split: false });
+    authoredPiRole ?? role.presets?.flatMap((p) => p.run).find((p) => p.harness === 'pi')?.pi_role;
+  if (piRole) options.push({ harness: 'pi', pi_role: implicitPiProfile(piRole), split: false });
   const file = instructionsFile(role, bundled);
   if (file && fs.existsSync(file))
     for (const agent of catalog.cli.agents) options.push(fromTable(table[agent], { harness: 'cli', agent }));
@@ -374,10 +379,8 @@ export function previewDraft(run: DraftPlace[], lists: ModelLists, now: number):
     let place = raw;
     let provider;
     if (raw.harness === 'pi') {
-      const flags = piPlacementFlags(raw.pi_args);
-      const authored = ('model' in flags ? flags.model : undefined) ?? raw.model;
-      const model = authored === undefined ? undefined : canonicalPiModel(authored, providerNames);
-      const thinking = ('thinking' in flags ? flags.thinking : undefined) ?? raw.thinking;
+      const model = raw.model === undefined ? undefined : canonicalPiModel(raw.model, providerNames);
+      const thinking = raw.thinking;
       provider = model === undefined ? defaultProvider : qualifiedPiProvider(model);
       place = { ...raw, model };
       fact = { ...fact, model: model ?? defaultModel ?? fact.model, provider: provider ?? null,

@@ -11,7 +11,7 @@ import { handleMonitorInput, renderMonitor } from '../../dist/render/monitor.js'
 import { finishChain } from '../../dist/render/chain-input.js';
 import { editPreset, previewDraft } from '../../dist/roles/role-control.js';
 import { WorkbenchInputDecoder } from '../../dist/utils/workbench-input.js';
-import { plain, onControl, TREE } from '../fixtures/project-page.mjs';
+import { chainOverlay, plain, onControl, TREE } from '../fixtures/project-page.mjs';
 import { enableOptionalRoles, rolePlacesFixture as fixture, until } from '../helpers/thin-mcp-harness.mjs';
 const bundled = resolve('packages/hud-mcp');
 
@@ -164,7 +164,7 @@ test('provider flags refuse only their places, without falling through to bundle
   const f = await fixture(t), home = f.env.HUD_HOME, file = join(home, 'roles', 'imp.json');
   const pi = (model) => ({ harness: 'pi', model });
   const refused = { harness: 'pi', pi_role: 'general', pi_args: ['--Provider=fixture'] };
-  const hint = '--provider is not supported; write model: "<provider>/<model>"';
+  const hint = '--provider is not supported in pi_args; write model: "<provider>/<model>"';
   const ownerModels = ['openai/gpt-6.2-sol', 'ds/qwen3.8-flash', 'colab-dspine/Qwen/Qwen3.8-27B-FP8'];
   const saved = { role: 'imp', instructions: 'implementer', can_continue: true, run: [refused, ...ownerModels.map(pi)],
     presets: [{ name: 'default', run: [refused] }, { name: 'nested', run: [refused, pi(ownerModels[2])] }] };
@@ -202,6 +202,89 @@ test('provider flags refuse only their places, without falling through to bundle
   const empty = await create({ task: 'Never dispatch the bundled role.' });
   assert.deepEqual([empty.code, empty.reason, empty.job], ['no_available_place', hint, undefined]);
   assert.equal((await create({ task: 'The sibling preset still works.', preset: 'nested' })).used_place, `pi (${ownerModels[2]})`);
+  const refreshed = await new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, now);
+  const allRefused = refreshed.roles.find(r => r.role === 'imp');
+  assert.equal(allRefused.group, 'roles');
+  assert.deepEqual(allRefused.editor.places, []);
+  const piTarget = allRefused.editor.targets.find(p => p.raw.harness === 'pi');
+  assert.ok(piTarget, 'an empty chain still offers normal Pi add targets');
+  assert.ok(allRefused.editor.targets.every(p => p.raw.harness !== 'bro'));
+  assert.ok(editPreset(home, f.root, f.env, { role: 'imp', op: 'run', run: [piTarget.raw], revision: allRefused.revision }).ok);
+  assert.deepEqual(imp(await roster()).run, [piTarget.raw]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)).run, [refused, piTarget.raw], 'adding a usable place leaves the bad place available for repair in the file');
+});
+
+test('a valueless Pi flag stays in its owner chain and a quick model pick round-trips to dispatch', async t => {
+  const f = await fixture(t), home = f.env.HUD_HOME, now = Date.now();
+  const put = (path, value) => { fs.mkdirSync(join(path, '..'), { recursive: true }); fs.writeFileSync(path, JSON.stringify(value)); };
+  const file = join(home, 'roles/imp.json');
+  const refused = { harness: 'pi', model: 'synthetic/refused', pi_args: ['--thinking'] };
+  const fallback = { harness: 'pi', model: 'synthetic/fallback', thinking: 'low', pi_args: ['--verbose'] };
+  const next = 'synthetic/picked';
+  const own = { role: 'imp', instructions: 'implementer', can_continue: true, run: [refused, fallback] };
+  put(file, own);
+  put(join(home, 'display/model-lists.json'), { version: 1, fetchedAt: now, pi: [fallback.model, next] });
+  const roster = () => f.call('hud_roster', { detail: true });
+  const before = await roster();
+  const assigned = before.roles.find(r => r.role === 'imp');
+  assert.equal(assigned.source_file, file);
+  assert.deepEqual(assigned.places.map(p => p.model.value), [fallback.model]);
+  assert.match(before.invalid.find(r => r.path === file)?.reason, /--thinking.*write the thinking field/);
+  const create = task => f.call('hud_create', { role: 'imp', task });
+  assert.equal((await create('Use the owner fallback.')).used_place, `pi (${fallback.model})`);
+
+  const project = await new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, now);
+  const role = project.roles.find(r => r.role === 'imp');
+  assert.deepEqual(role.editor.places.map(p => p.raw.model), [fallback.model]);
+  const draw = state => renderMonitor({ state, tree: TREE, project, width: 100, height: 30, nowMs: now });
+  const send = (frame, key, text) => handleMonitorInput(frame.state, { type: 'key', key, text }, { frame, nowMs: now });
+  let frame = draw(onControl({ cursor: 'project:role:imp' }, { overlay: chainOverlay(role) }));
+  frame = draw(send(frame, 'place-model').state);
+  frame = draw(send(frame, 'none', next).state);
+  frame = draw(send(frame, 'end').state);
+  const { action } = send(frame, 'enter');
+  assert.deepEqual([action.type, action.modelIndex, action.run[0].model], ['preset-edit', 0, next]);
+  assert.equal(editPreset(home, f.root, f.env, action).ok, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), { ...own, run: [refused, { ...fallback, model: next }] });
+  assert.equal((await roster()).roles.find(r => r.role === 'imp').model, next);
+  const launched = await create('Use the picked field.');
+  const receipt = JSON.parse(fs.readFileSync(join(launched.task_dir, 'job.json')));
+  assert.deepEqual([receipt.model, receipt.place.model, receipt.place_key, receipt.thinking], [next, next, `pi:${next}`, 'low']);
+  const { args } = f.commands().find(({ args }) => args[0] === 'agent' && args[1] === 'start' && args[2] === `${launched.job}-primary`);
+  assert.deepEqual(args.flatMap((arg, i) => arg === '--model' ? [args[i + 1]] : []), [next]);
+  assert.ok(args.includes('--verbose'));
+});
+
+test('Roles renders the council preset of a refused first seat and keeps its valid sibling', async t => {
+  const f = await fixture(t), home = f.env.HUD_HOME, now = Date.now();
+  const file = join(home, 'roles/council.json');
+  const refused = { harness: 'pi', model: 'synthetic/refused', pi_args: ['--MODEL=synthetic/other'] };
+  const sibling = { harness: 'pi', model: 'synthetic/sibling' };
+  fs.mkdirSync(join(home, 'roles'), { recursive: true });
+  const own = { role: 'council', members: ['fable', 'sibling'], presets: [
+    { name: 'fable', run: [refused] }, { name: 'sibling', run: [sibling] },
+  ] };
+  fs.writeFileSync(file, JSON.stringify(own));
+  const collect = () => new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, now);
+  const project = await collect();
+  const council = project.roles.find(r => r.role === 'council');
+  assert.deepEqual([council.preset, council.places, council.editor.places], ['fable', [], []]);
+  assert.match(council.presets.find(p => p.name === 'fable').refused[0].reason, /--model.*write model/);
+  assert.equal(council.presets.find(p => p.name === 'sibling').next, 'pi/synthetic');
+  const state = onControl({ cursor: 'project:role:council' });
+  const view = renderMonitor({ state, tree: TREE, project, width: 116, height: 34, nowMs: now });
+  assert.match(plain(view).join('\n'), /council \[fable\] → none[\s\S]*Place 1 refused: --model/);
+
+  // A usable fallback under the refused candidate is still indexed against the real fable preset.
+  const backup = { ...sibling, model: 'synthetic/backup' };
+  own.presets[0].run.push(backup);
+  fs.writeFileSync(file, JSON.stringify(own));
+  const updated = (await collect()).roles.find(r => r.role === 'council');
+  assert.deepEqual(updated.editor.places.map(p => [p.raw.model, p.fact.model]), [[backup.model, backup.model]]);
+  assert.ok(editPreset(home, f.root, f.env, { role: 'council', op: 'select', name: 'sibling', revision: updated.revision }).ok);
+  const selected = (await collect()).roles.find(r => r.role === 'council');
+  assert.deepEqual(selected.editor.places.map(p => [p.raw.model, p.fact.model]), [[sibling.model, sibling.model]]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)).members, own.members, 'selecting an editor preset never changes council members');
 });
 
 test('a 136,626-byte model catalog gives Roles, draft and dispatch the same provider switch', async t => {

@@ -70,6 +70,7 @@ if (advisor) {
   assert.ok(!args.includes('--skill') && !args.includes('--append-system-prompt'));
 } else fs.writeFileSync(join(dir, 'role-section'), opts.sections.role);
 const prompt = args.at(-1);
+fs.writeFileSync(join(dir, 'pi-argv.json'), JSON.stringify(args));
 fs.appendFileSync(file, JSON.stringify({ prompt }) + '\\n');
 console.log(JSON.stringify({ id, prompt }));
 const gate = fresh ? 'first' : 'next', home = process.env.HOME;
@@ -181,6 +182,51 @@ test('question, follow-up and land repair reopen the same tabless pi session; ex
   assert.equal((await f.call('hud_close', { job: repair.job })).exit_code, 0);
   assert.equal(cliState(repair.task_dir).state, 'stopped');
   assert.ok(noTab(f));
+});
+
+test('Pi resumes agreeing legacy args from the same receipt, but refuses a conflict before launch', { timeout: 30000 }, async t => {
+  const f = await fixture(t);
+  f.overrideBin('pi', fakePi);
+  const model = 'synthetic/override', thinking = 'low';
+  const job = await f.call('hud_create', { role: 'imp', mode: 'headless', task: 'Synthetic placement check.', model, thinking });
+  const dir = job.task_dir, file = join(dir, 'job.json');
+  await closed(job, t.signal);
+  const session = cliState(dir).session_id;
+  const send = text => f.call('hud_send', { job: job.job, text });
+  const checkArgv = extra => {
+    const argv = read(join(dir, 'pi-argv.json'));
+    for (const [flag, value] of [['--model', model], ['--thinking', thinking]])
+      assert.deepEqual(argv.flatMap((arg, i) => arg === flag ? [argv[i + 1]] : []), [value]);
+    assert.equal(argv.includes('--verbose'), extra);
+    assert.ok(!argv.some(arg => /^--(?:provider|model=|thinking=)/i.test(arg)));
+  };
+  assert.equal((await send('Resume with the intentional one-job model.')).continuation, 'resumed');
+  await closed(job, t.signal);
+  checkArgv(false);
+  const agree = ['--verbose', '--model', model, `--Thinking=${thinking}`, '--PROVIDER=Synthetic'];
+  write(file, JSON.stringify({ ...read(file), pi_args: agree }));
+  const resumed = await send('Resume with matching legacy args.');
+  assert.equal(resumed.continuation, 'resumed', JSON.stringify(resumed));
+  assert.equal(resumed.ok, true);
+  await closed(job, t.signal);
+  assert.equal(cliState(dir).session_id, session);
+  assert.deepEqual(read(file).pi_args, ['--verbose']);
+  checkArgv(true);
+
+  for (const [pi_args, field] of [
+    [['--model=synthetic/other', '--thinking', thinking], 'model'],
+    [[`--model=${model}`, '--thinking', 'high'], 'thinking'],
+  ]) {
+    const conflicting = { ...read(file), pi_args };
+    const argv = read(join(dir, 'pi-argv.json'));
+    write(file, JSON.stringify(conflicting));
+    const result = await send(`Refuse the conflicting ${field}.`);
+    assert.equal(result.code, 'pi_placement_conflict', JSON.stringify(result));
+    assert.match(result.reason, new RegExp(`legacy --${field}.*disagrees with the receipt`));
+    assert.deepEqual(read(file), conflicting);
+    assert.deepEqual(read(join(dir, 'pi-argv.json')), argv);
+    assert.equal(cliState(dir).state, 'closed');
+  }
 });
 
 test('selection advisor popup hides and reopens one native conversation, with independent jobs and explicit end', { timeout: 30000 }, async t => {
@@ -383,7 +429,7 @@ test('headless presets resolve profile defaults and report Sonic ready once on a
   }
   write(join(roles, 'custom.json'), JSON.stringify({ role: 'custom', can_continue: true, run: [{ harness: 'pi', pi_role: 'security-reviewer' }] }));
   const invalid = await f.call('hud_create', { role: 'custom', mode: 'headless', task: 'Not launched.' });
-  assert.equal(invalid.code, 'role_unavailable');
+  assert.equal(invalid.code, 'no_available_place');
   assert.match(invalid.reason, /Unknown pi_role; expected sonic, implementer, reviewer, architect, general/);
 });
 

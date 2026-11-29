@@ -70,7 +70,7 @@ test('hud_create jobs creates multiple jobs in input order with per-item errors 
   const rejected = await f.call('hud_create', { role: 'reviewer', task: 'No launch.', pi_args: ['--thinking=low'] });
   assert.ok(rejected.hint, 'first create supplies the delivery hint once');
   assert.deepEqual(withoutHint(rejected), { ok: false, code: 'invalid_arguments',
-    error: 'Use preset, on, model or thinking instead of Pi placement flags in pi_args.' });
+    error: '--thinking is not supported in pi_args; write the thinking field' });
   for (const fields of [{ experiment: 42 }, { arm: 'a'.repeat(65) }]) {
     const result = await f.call('hud_create', { role: 'imp', task: 'Reject invalid tags.', ...fields });
     assert.equal(result.code, 'invalid_arguments');

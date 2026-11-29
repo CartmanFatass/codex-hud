@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import { cliKinds } from '../../roles/cli-kinds.js';
 import { HarnessSwitchError } from '../../roles/harness-switches.js';
-import { currentPreset, readExhausted, roleRegistry, hasPiProviderFlag, piPlacementFlags, piProviderRefusal, piSwitches, type RolePlace, type Role } from '../../roles/roster.js';
+import { currentPreset, readExhausted, roleRegistry, piPlacementRefusal, piSwitches, type RolePlace, type Role } from '../../roles/roster.js';
 import { defaultImpRoute, pickEvenPreset } from '../imp-routing.js';
 import type { PiOptions, Job, JobRoute } from '../job-contracts.js';
 import { hudHome, bundled, json } from '../store/job-store.js';
@@ -42,7 +42,7 @@ function placeOptions(args: Args, candidate: Assignment['places'][number], advis
   if (place.harness === 'bro' && (args.model !== undefined || args.thinking !== undefined || args.isolation === 'worktree'))
     return invalid(args.isolation === 'worktree' ? 'worktree isolation is local-only' : undefined);
   if (args.thinking !== undefined) place.thinking = required(args, 'thinking');
-  const options: PiOptions = place.harness === 'pi' ? { split: place.split ?? false, pi_args: place.pi_args ?? [] } : {};
+  const options: PiOptions = place.harness === 'pi' ? { split: place.split ?? false } : {};
   for (const key of piSwitches) {
     const value = args[key];
     if (value !== undefined) {
@@ -51,10 +51,11 @@ function placeOptions(args: Args, candidate: Assignment['places'][number], advis
     } else if (key !== 'skills' && place.harness === 'pi' && place[key] !== undefined) options[key] = place[key];
   }
   if (args.pi_args !== undefined && place.harness !== 'pi') return invalid();
-  const piArgs = advisor ? undefined : args.pi_args === undefined ? options.pi_args : args.pi_args;
+  const piArgs = place.harness !== 'pi' ? undefined : advisor ? [] : args.pi_args === undefined ? place.pi_args ?? [] : args.pi_args;
   if (piArgs !== undefined) {
-    if (hasPiProviderFlag(piArgs)) return invalid(piProviderRefusal);
     if (!validPiArgs(piArgs)) return invalid();
+    const refusal = piPlacementRefusal(piArgs);
+    if (refusal) return invalid(refusal);
     if (piArgs.some((value) => /^--(?:orchestrator|notify)(?:=|$)/.test(value)))
       return invalid('pi_args cannot override --orchestrator or --notify caller binding');
     if (args.role === 'sonic' && piArgs.some(value => value === '--' || /^(-c|-r|--(?:continue|resume|fork|session|no-session|session-id|mode|task-dir|dispatch-slot|role-output))(?:=|$)/.test(value)))
@@ -63,16 +64,13 @@ function placeOptions(args: Args, candidate: Assignment['places'][number], advis
       return invalid('pi_args cannot override the headless session lifecycle');
     options.pi_args = piArgs;
   }
-  if (advisor && place.harness === 'pi') options.pi_args = [];
-  const flags = piPlacementFlags(place.pi_args);
-  return { place, options, thinkingFromArgs: 'thinking' in flags && flags.thinking !== undefined };
+  return { place, options };
 }
 
 // An in-place land retry uses its original worktree but still belongs to the registered main project's roster.
 export const roleCwd = (job: Job) => job.worktree?.main_root ?? (job.land_turn ? job.project_root : undefined) ?? job.cwd;
 export const piOptionKeys = [...piSwitches, 'pi_args'] as const;
 export const placementOverrides = ['preset', 'on', 'model', 'thinking'] as const;
-export const hasPiPlacement = (args: unknown) => Array.isArray(args) && args.some(arg => typeof arg === 'string' && /^--(?:models?|thinking)(?:=|$)/.test(arg));
 export const replayOptions = ['mode', 'on', 'model', 'thinking', 'isolation', 'idle_grace_s', 'kind', 'context_files', 'prewalk', ...piOptionKeys] as const;
 
 const matchPlace = (p: RolePlace, target: RolePlace) =>

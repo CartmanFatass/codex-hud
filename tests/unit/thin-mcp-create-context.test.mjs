@@ -143,11 +143,11 @@ test('hud_create marks a pre-spawn budget rejection exhausted and tries the next
   assert.equal(exhausted['cli:grok:synthetic-first'].reason, `invalid_request: ${reason}`);
 });
 
-test('Pi quota refusals mark the resolved provider and local model rather than the configured field', async t => {
+test('Pi quota refusals mark the full configured provider and local model', async t => {
   const f = await fixture(t);
   const model = 'anthropic/claude-fixture', fallback = 'openai/gpt-fixture';
   fallbackRole(f, 'quota-check', [
-    { harness: 'pi', model: fallback, pi_args: [`--model=openrouter/${model}`] },
+    { harness: 'pi', model: `openrouter/${model}` },
     { harness: 'pi', model: fallback },
   ]);
   writeFixtureFile(join(f.env.HOME, 'quota-pi-model'), `openrouter/${model}`);
@@ -162,11 +162,16 @@ test('Pi quota refusals mark the resolved provider and local model rather than t
 
 test('create refuses caller Pi placement flags and does not inherit placement overrides on role change', async t => {
   const f = await fixture(t);
-  const owner = { harness: 'pi', pi_role: 'implementer', model: 'synthetic/owner', thinking: 'high', pi_args: ['--thinking', 'high'] };
+  const owner = { harness: 'pi', pi_role: 'implementer', model: 'synthetic/owner', thinking: 'high', pi_args: ['--verbose'] };
   fallbackRole(f, 'reviewer', [owner]);
-  for (const flag of ['--model', '--thinking=low', '--models']) {
-    const result = await f.call('hud_create', { role: 'reviewer', task: 'Read only.', pi_args: [flag, 'synthetic/caller'] });
-    assert.equal(result.code, 'invalid_arguments', flag);
+  for (const [pi_args, hint] of [
+    [['--model', 'synthetic/caller'], /write model/], [['--MODEL=synthetic/caller'], /write model/],
+    [['--ThInKiNg=low'], /write the thinking field/], [['--thinking'], /write the thinking field/],
+    [['--models', 'synthetic/caller'], /write model/],
+  ]) {
+    const result = await f.call('hud_create', { role: 'reviewer', task: 'Read only.', pi_args });
+    assert.equal(result.code, 'invalid_arguments', pi_args[0]);
+    assert.match(result.error, hint);
   }
   const original = await f.call('hud_create', { role: 'imp', task: 'Synthetic retry.', on: 'pi', model: 'synthetic/override', thinking: 'low' });
   writeFixtureFile(join(original.task_dir, 'STATUS.json'), JSON.stringify({ state: 'failed' }));
@@ -177,12 +182,12 @@ test('create refuses caller Pi placement flags and does not inherit placement ov
   assert.deepEqual(receipt.place.pi_args, owner.pi_args);
 });
 
-test('one-job Pi model and thinking overrides beat configured Pi flags', async t => {
+test('one-job Pi model and thinking overrides beat configured fields without replacing extra arguments', async t => {
   const f = await fixture(t);
-  const pi_args = ['--model=synthetic/flag', '--thinking', 'high'];
-  fallbackRole(f, 'imp', [{ harness: 'pi', model: 'synthetic/place', thinking: 'medium', pi_args }]);
+  fallbackRole(f, 'imp', [{ harness: 'pi', model: 'synthetic/place', thinking: 'medium', pi_args: ['--verbose'] }]);
   const job = await f.call('hud_create', { role: 'imp', task: 'Synthetic override.', model: 'synthetic/caller', thinking: 'low' });
   const { args } = f.commands().find(({ args }) => args[0] === 'agent' && args[1] === 'start');
+  assert.ok(args.includes('--verbose'));
   for (const [flag, value] of [['--model', 'synthetic/caller'], ['--thinking', 'low']]) {
     assert.deepEqual(args.flatMap((arg, i) => arg === flag ? [args[i + 1]] : []), [value]);
   }

@@ -4,7 +4,7 @@ import type { ProjectSnapshot } from '../collectors/project-board.js';
 import { placeDestination, type PlaceFact, type RoleFact } from '../roles/role-control.js';
 import type { MonitorControl, MonitorData, MonitorFrame, MonitorRow, MonitorState } from './monitor.js';
 import { CONTROL_VIEWS, controlRoleItem, controlRoleOf, type ControlViewState } from './monitor-state.js';
-import { glyph, needsAttention, presetName,
+import { glyph, needsAttention, presetName, refusalRows,
   radarFacts, radarRows, radarSummary, roleModelDestination, roleName, harnessErrorRow } from './control-view.js';
 import { projectItem } from './project-view.js';
 import { boardRow, footerLayout, kvRows, mark, pack, section, type FooterHints } from './workboard-rows.js';
@@ -87,7 +87,8 @@ export function roleRows(role: RoleFact, width: number, now: number): MonitorRow
   const note = why ? why.offBy ? t('{id} off', { id: why.offBy }) : `${target(why)} ${reason(why, now)}` : '';
   const missing = role.missingPreset ? t('Preset {name} missing; using file chain', { name: monitorText(role.missingPreset) }) : '';
   return [{ ...extra, text: pair(line, tag, width) }, ...[note && monitorText(note), missing].filter(Boolean)
-    .flatMap((message) => flowLines(message, width - 6).map((part) => ({ ...extra, text: fit(`      ${theme.board.attention(part)}`, width) })))];
+    .flatMap((message) => flowLines(message, width - 6).map((part) => ({ ...extra, text: fit(`      ${theme.board.attention(part)}`, width) }))),
+    ...refusalRows(role.refused, width, extra)];
 }
 
 function jobUsageRows(stats: ProjectSnapshot['jobStats'], width: number): MonitorRow[] {
@@ -114,7 +115,7 @@ function jobUsageRows(stats: ProjectSnapshot['jobStats'], width: number): Monito
 }
 
 function controlList(data: ProjectSnapshot, view: ControlViewState, width: number, now: number): MonitorRow[] {
-  const needs = (r: RoleFact) => r.optionalEnabled !== false && (!!r.missingPreset || needsAttention(r));
+  const needs = (r: RoleFact) => r.optionalEnabled !== false && (!!r.missingPreset || !!r.refused?.length || needsAttention(r));
   const attention = data.roles.filter(needs).sort((a, b) => Number(!active(a)) - Number(!active(b)));
   const healthy = (['roles', 'project', 'browser'] as const).flatMap((group) =>
     data.roles.filter((r) => r.group === group && r.optionalEnabled !== false && !needs(r)));

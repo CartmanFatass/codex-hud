@@ -21,7 +21,7 @@ function fixture(t) {
   return { hud, cwd, put, file, own, registry, role };
 }
 
-test('presets validate names, duplicates and every run like the role run', (t) => {
+test('presets validate names, duplicates and chain structure', (t) => {
   const f = fixture(t);
   for (const [presets, reason] of [
     [{}, 'bad presets'],
@@ -29,13 +29,25 @@ test('presets validate names, duplicates and every run like the role run', (t) =
     [[{ name: 'x'.repeat(33), run: [pi] }], 'bad preset name'],
     [[{ name: 'x', run: [pi] }, { name: 'x', run: [pi] }], 'duplicate preset x'],
     [[{ name: 'x', run: [] }], 'preset x: bad run places'],
-    [[{ name: 'x', run: [{ harness: 'pi', split: 'no' }] }], 'preset x: bad pi fields'],
-    [[{ name: 'x', run: [{ harness: 'cli', agent: 'agy', thinking: 1 }] }], 'preset x: bad model/thinking/effort'],
   ]) {
     f.put(f.file, { ...f.own, presets });
     assert.deepEqual(f.registry().invalid(), [{ path: f.file, reason }]);
     assert.equal(f.role().source_file, join(bundled, 'roles/imp.json'), 'invalid owner file leaves the shipped role in force');
   }
+});
+
+test('a bad place in an unused preset never changes the active chain or uncovers the shipped preset', (t) => {
+  const f = fixture(t);
+  f.put(f.file, { ...f.own, presets: [{ name: 'default', run: [
+    { harness: 'pi', split: 'no' }, null, { harness: 'cli', agent: 'agy', thinking: 1 },
+  ] }] });
+  const reg = f.registry(), imp = reg.roles().get('imp');
+  assert.equal(imp.source_file, f.file);
+  assert.deepEqual(imp.run, [pi]);
+  const selected = reg.assignment(imp, 0, undefined, undefined, { preset: 'default' });
+  assert.deepEqual(selected.run, []);
+  assert.equal(selected.reason, 'bad pi fields; bad run places; bad model/thinking/effort');
+  assert.deepEqual(reg.invalid(), ['bad pi fields', 'bad run places', 'bad model/thinking/effort'].map(reason => ({ path: f.file, reason })));
 });
 
 test('presets merge shipped, owner, registered project by name; omission inherits', (t) => {

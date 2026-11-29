@@ -7,10 +7,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import test from 'node:test';
-import { ProjectCollector } from '../../dist/collectors/project-board.js';
 import { reportSignature, turnToken } from '../../dist/mcp/cli-judge.js';
-import { handleMonitorInput, renderMonitor } from '../../dist/render/monitor.js';
-import { editPreset } from '../../dist/roles/role-control.js';
 import { LEASE_FALLBACK_MS, takeLease } from '../../dist/roles/lease.js';
 import { readReportMeta } from '../../dist/roles/report-meta.js';
 import { ask, waitSonic } from '../../packages/hud-mcp/bin/worker-tools.mjs';
@@ -37,7 +34,6 @@ import {
 } from '../helpers/thin-mcp-harness.mjs';
 import { writeFixtureFile } from '../helpers/thin-mcp-files.mjs';
 import { git, initRepo } from '../fixtures/managed-worktree.mjs';
-import { chainOverlay, onControl, TREE } from '../fixtures/project-page.mjs';
 
 test('hud_ask does not block other worker MCP calls while Codex queue is slow', async (t) => {
   const f = await fixture(t);
@@ -394,38 +390,30 @@ test('sonic auto-thinking uses one capped judgment for each new job and falls ba
   fs.writeFileSync(creds, 'OPENAI_API_KEY=synthetic-key\n', { mode: 0o600 });
   check(await create(), 'high', 'default');
   assert.equal(fs.existsSync(inputs), false, 'off by default even with a key');
-  settings(true);
-  check(await create({ thinking: 'low' }), 'low', 'explicit');
-  assert.equal(fs.existsSync(inputs), false, 'explicit effort does not call the API');
   const home = f.env.HUD_HOME, sonicRoleFile = join(home, 'roles', 'sonic.json');
   const sonicRole = JSON.parse(fs.readFileSync(sonicRoleFile));
-  const authored = { ...sonicRole, run: [{ ...sonicRole.run[0], pi_args: ['--thinking', 'high'] }] };
-  writeFixtureFile(sonicRoleFile, JSON.stringify(authored));
-  check(await create(), 'high', 'explicit');
-  check(await create({ on: 'pi' }), 'high', 'explicit');
-  const nextModel = 'fixture/sonic-next', now = Date.now();
-  const cache = join(home, 'display', 'model-lists.json');
-  fs.mkdirSync(join(cache, '..'), { recursive: true });
-  writeFixtureFile(cache, JSON.stringify({ version: 1, fetchedAt: now, pi: [nextModel] }));
-  const project = await new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, now);
-  const role = project.roles.find(role => role.role === 'sonic');
-  const draw = state => renderMonitor({ state, tree: TREE, project, width: 90, height: 30, nowMs: now });
-  const send = (frame, key, text) => handleMonitorInput(frame.state, { type: 'key', key, text }, { frame, nowMs: now });
-  let frame = draw(onControl({ cursor: 'project:role:sonic' }, { overlay: chainOverlay(role) }));
-  frame = draw(send(frame, 'place-model').state);
-  frame = draw(send(frame, 'none', nextModel).state);
-  frame = draw(send(frame, 'end').state);
-  const { action } = send(frame, 'enter');
-  assert.deepEqual([action.type, action.modelIndex, action.run[0].model], ['preset-edit', 0, nextModel]);
-  assert.equal(editPreset(home, f.root, f.env, action).ok, true);
-  assert.deepEqual(JSON.parse(fs.readFileSync(sonicRoleFile)), { ...authored, run: [{ ...authored.run[0], model: nextModel }] });
-  for (const options of [{}, { on: 'pi' }]) {
-    const reply = await create(options);
-    check(reply, 'high', 'explicit');
-    assert.equal(reply.used_place, `pi (${nextModel})`);
-    assert.deepEqual(JSON.parse(fs.readFileSync(join(reply.task_dir, 'job.json'))).pi_args, ['--thinking', 'high']);
+  const clean = { ...sonicRole.run[0], thinking: 'medium', pi_args: ['--verbose'] };
+  const legacy = { ...clean, model: 'fixture/refused', pi_args: ['--model=fixture/flag', '--thinking', 'high'] };
+  for (const run of [[legacy, clean], [clean]]) {
+    writeFixtureFile(sonicRoleFile, JSON.stringify({ ...sonicRole, run }));
+    const reply = await create({ pi_args: [] });
+    check(reply, 'medium', 'default');
+    const receipt = JSON.parse(fs.readFileSync(join(reply.task_dir, 'job.json')));
+    assert.deepEqual([receipt.model, receipt.place.model, receipt.place_key, receipt.pi_args],
+      [clean.model, clean.model, `pi:${clean.model}`, []]);
+    const roster = await f.call('hud_roster', { detail: true });
+    const sonic = roster.roles.find(r => r.role === 'sonic');
+    assert.deepEqual(sonic.places.map(p => p.model.value), [clean.model]);
+    if (run.length > 1) assert.match(roster.invalid.find(entry => entry.path === sonicRoleFile)?.reason, /--model.*write model/);
+    await until(() => f.commands().some(cmd => cmd.dir === reply.task_dir), t.signal);
+    const { args } = f.commands().find(cmd => cmd.dir === reply.task_dir);
+    for (const [flag, value] of [['--model', clean.model], ['--thinking', 'medium']])
+      assert.deepEqual(args.flatMap((arg, i) => arg === flag ? [args[i + 1]] : []), [value]);
+    assert.ok(!args.includes('--verbose'));
   }
-  assert.equal(fs.existsSync(inputs), false, 'authored effort still suppresses auto-thinking after the picker save');
+  settings(true);
+  check(await create({ thinking: 'low' }), 'low', 'explicit');
+  assert.equal(fs.existsSync(inputs), false, 'explicit caller effort does not call the API');
   writeFixtureFile(sonicRoleFile, JSON.stringify(sonicRole));
   fs.unlinkSync(creds);
   check(await create(), 'high', 'default');

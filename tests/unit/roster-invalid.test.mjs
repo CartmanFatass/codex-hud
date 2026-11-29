@@ -21,7 +21,7 @@ const pi = (role, model) => ({
   ...(model ? { model } : {}),
 });
 
-test('a later valid role file overrides; a later invalid file does not remove it', (t) => {
+test('a later owner definition wins even if its only place is refused', (t) => {
   const root = fs.mkdtempSync(join(tmpdir(), 'roster-invalid-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const { bundled, hud } = layout(root);
@@ -43,8 +43,8 @@ test('a later valid role file overrides; a later invalid file does not remove it
 
   const reversed = { [join(bundled, 'roles')]: ['early.json'], [join(hud, 'roles')]: ['late.json', 'bad.json'] };
   const after = roleRegistry(hud, root, {}, undefined, (dir) => reversed[dir] ?? [], bundled);
-  assert.equal(after.roles().get('writer').model, 'late');
-  assert.equal(after.roles().get('writer').source_file, late);
+  assert.deepEqual(after.roles().get('writer').run, []);
+  assert.equal(after.roles().get('writer').source_file, bad);
   assert.deepEqual(after.invalid(), [{ path: bad, reason: 'unknown harness nope' }]);
 
   const namedOnly = roleRegistry(
@@ -55,7 +55,7 @@ test('a later valid role file overrides; a later invalid file does not remove it
     (dir) => (dir === join(hud, 'roles') ? ['bad.json', 'also-missing.json'] : []),
     bundled
   );
-  assert.equal(namedOnly.roles().has('writer'), false);
+  assert.deepEqual(namedOnly.roles().get('writer').run, []);
   assert.deepEqual(namedOnly.invalidRole('writer'), { path: bad, reason: 'unknown harness nope' });
   fs.writeFileSync(join(hud, 'roles', 'also.json'), JSON.stringify({ role: 'writer', harness: 'cli' }));
   const both = roleRegistry(

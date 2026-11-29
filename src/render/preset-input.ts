@@ -2,7 +2,7 @@ import type { WorkbenchInput } from '../utils/workbench-input.js';
 import { placeDestination, type RoleFact } from '../roles/role-control.js';
 import { validPresetName, type PresetChange } from '../roles/roster.js';
 import type { MonitorContext, MonitorOutcome, MonitorRow, MonitorState } from './monitor.js';
-import { glyph, placeRows, presetTag, withDestination } from './control-view.js';
+import { glyph, placeRows, presetTag, refusalRows, withDestination } from './control-view.js';
 import { monitorRowAt } from './monitor-input.js';
 import { fit, flowLines, monitorText, pair, squeeze } from './monitor-text.js';
 import { theme, visualLength } from './colors.js';
@@ -24,7 +24,7 @@ const nameOf = (name: string | null) => name === null ? t('file chain') : monito
 const nextText = (next: string | null) => next === null ? theme.board.attention(t('none')) : monitorText(next);
 const matches = (sheet: Extract<PresetInput, { mode: 'list' }>) => [
   ...(sheet.role.presets ?? []),
-  { name: null, next: nextOf(sheet.role.fileChain ?? sheet.role.places), offBy: undefined },
+  { name: null, next: nextOf(sheet.role.fileChain ?? sheet.role.places), offBy: undefined, refused: undefined },
 ].filter(({ name }) => nameOf(name).toLowerCase().includes(sheet.text.toLowerCase()) ||
   (name === null && 'custom'.includes(sheet.text.toLowerCase())));
 
@@ -116,11 +116,12 @@ export function presetSheet(sheet: PresetInput, width: number, room: number): {
     const notes = [...lines(muted(t('⏎ applies · an all-off preset: none'))), ...lines(muted(t('Global role · all projects')))];
     const selected = found[sheet.at]?.name;
     const full = selected && selected.length > Math.max(4, width - visualLength(nextText(found[sheet.at]!.next)) - 8) ? lines(nameOf(selected)) : [];
-    const tail = entries.length + 2 + notes.length <= room - error.length - full.length ? [boardRow(''), ...notes] : [];
-    const size = Math.max(1, room - 1 - tail.length - error.length - full.length);
+    const refused = refusalRows(found[sheet.at]?.refused, width).slice(0, Math.max(0, room - 2 - error.length - full.length));
+    const tail = entries.length + 2 + notes.length <= room - error.length - full.length - refused.length ? [boardRow(''), ...notes] : [];
+    const size = Math.max(1, room - 1 - tail.length - error.length - full.length - refused.length);
     const start = Math.max(0, Math.min(entries.length - size, sheet.at - Math.floor(size / 2)));
     return { rule, hints, cursor: item(sheet.at), rows: [field('/ ', sheet.text, String(entries.length)), ...error,
-      ...(entries.length ? entries.slice(start, start + size) : lines(t('No matching presets'))), ...full, ...tail] };
+      ...(entries.length ? entries.slice(start, start + size) : lines(t('No matching presets'))), ...full, ...refused, ...tail] };
   }
   if (sheet.mode === 'delete') {
     const chain = sheet.role.fileChain ?? sheet.role.places;
