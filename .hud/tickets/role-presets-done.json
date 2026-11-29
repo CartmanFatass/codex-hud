@@ -1,0 +1,967 @@
+{
+  "version": 1,
+  "feature": "role-presets-done",
+  "tickets": [
+    {
+      "number": 1,
+      "title": "Every role takes presets and one-job overrides",
+      "kind": "impl",
+      "status": "done",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "objective": "pivot",
+      "what": "Spec §2.1 as of 1fa04750 (D-2026-11-28-02). Today only `general` accepts one-job `preset`/`on`/`model`/`thinking` on hud_create (src/mcp/dispatch/orchestrator.ts ~259-290, tool schema in src/roles/tool-definitions.ts, docs/reference.md ~224-253). Make it uniform: every role runs on its active preset by default; hud_create (and ticket dispatch / queue runs via a new optional ticket field `preset`) may name another preset of that role; `on`/`model`/`thinking` work for any role (the tool description says: only when the owner asks). An explicit preset or override wins over imp fixed/even/auto placement and is recorded on the job (`route.source: \"caller\"` or the existing equivalent) and in hud_read detail. Retry keeps the chosen preset as general does today. Unknown preset names are an error listing the role's presets. Do not remove `general` here (a later ticket does). Keep the MCP tool schema byte budget test green (trim descriptions rather than raise the budget). Update docs/reference.md. Budget ~120 source lines, 4 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: hud_create for imp, oracle and reviewer with `preset` runs that preset's first available place and records it; without it the active preset runs",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Test: a ticket with `preset` dispatches on that preset; imp even/auto placement is bypassed when a preset is named",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "Test: an unknown preset is refused with the role's preset list; `on`/`model`/`thinking` work on a non-general role",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "docs/reference.md updated; the land gate passes",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-28T21:41:23.299Z",
+        "job": "j7e3c81b0bf41d3e2",
+        "flow": "f7e3c81b0bf41d3e2",
+        "replay_base": "a9a0d83f62f1db695798aa92f07c9fa9eff30c35",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-28T20:55:06.930Z",
+      "updated_at": "2026-11-28T21:41:23.299Z"
+    },
+    {
+      "number": 2,
+      "title": "Repairs run as imp on the repair preset; legacy single-model roles map to presets",
+      "kind": "impl",
+      "status": "done",
+      "owner_try": false,
+      "live_try": "After landing, main moves ~/.hud/roles frontier-imp, prototyper, innovator into presets (backup first) and checks hud_roster",
+      "approved_removals": [],
+      "blocked_by": [
+        "role-presets-done/01"
+      ],
+      "objective": "pivot",
+      "what": "Spec §2.1 (D-2026-11-28-02). Repair escalation today routes to role `frontier-imp` (docs/reference.md ~330-335, src/mcp/dispatch/orchestrator.ts, src/mcp/local-tickets.ts, src/tickets/store.ts). Change it to: a repair job runs as `imp` on the owner's repair preset, a setting `repairPreset` (default `frontier`; Settings → Models row with i18n); if that preset is missing, unavailable or exhausted, fall back to normal imp placement and record why in `route.fallback` as today. Keep `route.source: \"repair-route\"`. Legacy role names in stored tickets and requests: `frontier-imp` → imp + repair preset, `prototyper` → imp + preset `neon`, `innovator` → oracle + preset `carbon`; map them when reading tickets and on hud_create (no rewrite of stored files), and drop them from the ticket `role` enum for new tickets (imp, frontend-imp stay). Owner role files are NOT edited by code; main migrates ~/.hud/roles after landing. Sidebar glyph rules that list these roles (src/roles/sidebar-tokens.ts) keep working for old records. Update docs/reference.md. Budget ~80 source lines, 3 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: a repair ticket assigned to imp runs on preset `frontier` with route.source repair-route; with the preset missing it falls back to imp placement with route.fallback",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Test: a stored ticket with role `frontier-imp`/`prototyper`/`innovator` dispatches as imp/imp/oracle on frontier/neon/carbon; new tickets cannot use those role names",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "docs/reference.md updated; the land gate passes",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-28T23:04:49.020Z",
+        "job": "jefaa81111b65f2cf",
+        "flow": "fefaa81111b65f2cf-2",
+        "replay_base": "9460a3f92eb1a6e115f2dd92b8fcb1d8d7145a64",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-28T20:55:06.930Z",
+      "updated_at": "2026-11-28T23:04:49.020Z"
+    },
+    {
+      "number": 3,
+      "title": "Remove general, instruction borrowing and imp overflow; move internal users",
+      "kind": "impl",
+      "status": "done",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [
+        "the general role and its cap (rolecaps.general",
+        "advanced row)",
+        "borrowing another role's instructions (`instructions` on hud_create",
+        "instructions_from)",
+        "overflow from imp to general (impoverflow setting and overflow_from)"
+      ],
+      "blocked_by": [
+        "role-presets-done/02"
+      ],
+      "objective": "pivot",
+      "what": "Spec §2.1 and 'Removed by this spec' (owner approved 2026-11-28, D-2026-11-28-02). Remove: the shipped `general` role (packages/hud-mcp/roles/general.json, its instructions if unused elsewhere), `roleCaps.general` and its Settings row, `instructions` borrowing on hud_create and `instructions_from`, and imp->general overflow (`impOverflow`, `overflow_from`, src/roles/concurrency.ts, orchestrator ~478-490, ~618, ~835-840). First list every internal use of role `general` (rg in src/ and packages/): at least council seats (orchestrator ~506 uses general for non-browser seats), batch, composed-step and prewalk paths. Move each to an existing role with a one-job override (council seats: oracle with the seat's `on`/model; keep browser seats on `pro`). A stored job or ticket naming `general` still reads and displays (old records); new hud_create with role general is refused with a pointer to presets. Update roster, Control → Roles, docs/reference.md, i18n, and tests that pin general. Report every removed visible item on the `Removes:` line (must match the approved list).",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "rg finds no dispatch path that launches role `general`; council, batch, composed and prewalk tests pass on their new roles",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Test: hud_create role general is refused with a presets hint; an old job record with role general still renders in hud_read and the panel",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "Settings no longer shows general cap or imp overflow; docs/reference.md and i18n updated; the land gate passes",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T00:04:29.568Z",
+        "job": "j6ca481df64af30ec",
+        "flow": "f6ca481df64af30ec-2",
+        "replay_base": "05038b8c425cfbb49e202cd51bcb2a2eceff9f85",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-28T20:55:06.930Z",
+      "updated_at": "2026-11-29T00:04:29.568Z"
+    },
+    {
+      "number": 4,
+      "title": "Subscription pools by model family and a machine-wide worker cap",
+      "kind": "impl",
+      "status": "done",
+      "owner_try": false,
+      "live_try": "Start 6 imp jobs on sol with a small brief and watch the 6th queue (pool 5), then check the statusline queued count",
+      "approved_removals": [],
+      "blocked_by": [
+        "role-presets-done/03"
+      ],
+      "objective": "pivot",
+      "what": "Spec §2.1 (D-2026-11-28-03). Replace per-role defaults with two limits, counted machine-wide over jobs in a working state (same states roleCaps counts today, src/roles/concurrency.ts): (1) subscription pools: a job's pool comes from the model of the place it will run on: GPT family (openai/gpt-*, Codex CLI models) -> `gpt`, Gemini (gemini-*, Antigravity) -> `gemini`, Claude (claude-*, anthropic/*) -> `claude`; other providers (DeepSeek, Qwen, etc.) are in no pool. Settings: `pools` sizes (default gpt 5, gemini 5, claude 5; 0 = unlimited) and an optional owner map from model pattern to pool name (e.g. split two GPT accounts). A full pool queues the job oldest-first; it does NOT fall down the place chain (quota/unavailable fallback is unchanged). Exception: imp `even` placement may skip a pool-full preset to the next even preset (balancing is its purpose); fixed placement and named presets queue. (2) `machineCap` (default 6) on all running workers except sonic. Sonic (role sonic, worker sonic children, prewalk scouts) is outside both and keeps `roleCaps.sonic`. Per-role caps stay optional with no defaults (imp's default 3 goes). The queued reason names the full pool or the machine cap (hud_read, Inspector). Settings → Advanced rows with i18n; docs/reference.md. Budget ~150 source lines, 4 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: with gpt pool 2, a third job on a GPT place queues and starts when one settles; a Gemini job starts meanwhile; the queued reason names the pool",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Test: machineCap 3 queues a 4th non-sonic job across pools; sonic jobs start regardless of pools and machine cap but respect roleCaps.sonic",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "Test: imp even placement skips a pool-full preset; fixed placement queues instead of using the next place",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "Settings rows, i18n and docs/reference.md updated; the land gate passes",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T00:51:55.404Z",
+        "job": "j4c39ec776d7244bb",
+        "flow": "f4c39ec776d7244bb-2",
+        "replay_base": "b1e0a1ebdc99c494c0f46aafb5f20f445a40cc03",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-28T20:55:06.930Z",
+      "updated_at": "2026-11-29T00:51:55.404Z"
+    },
+    {
+      "number": 5,
+      "title": "hud handoff switch and /handoff: on-request main-session successor",
+      "kind": "impl",
+      "status": "done",
+      "owner_try": false,
+      "live_try": "From a scratch main session in a test herdr workspace, run /handoff and check that the successor reads the file, acks, the old tab closes and a running sonic job moves to the new pane",
+      "approved_removals": [],
+      "blocked_by": [
+        "handoff/04"
+      ],
+      "objective": "pivot",
+      "what": "Spec §2.1 (D-2026-11-28-01), design source tmp/tasks/WORKFLOW-HANDOFF-PROPOSAL/proposal.md §A.4.4-5 minus everything automatic (no token trigger, draft detection, wake freeze, mutation fence, autoCompactWindow). (1) `hud handoff switch <file>`: refuses unless the file is a stamped handoff (handoff/04) under the repo's tmp/handoff/. Runs detached (spawned with its own session, stdio ignored) so closing the old tab cannot kill it; one switch per pane via an abstract lock. Reads the predecessor main process launch (binary, args, cwd, account env such as CLAUDE_CONFIG_DIR/CODEX_HOME/HUD_HOME) from /proc after verifying pid+start against `herdr pane get` for the caller pane; strips session-binding flags (--resume, --session-id, --continue, -c, Codex resume) and HUD_JOB_DIR; never adds permission flags. Never writes env values to disk or logs. Starts the successor via herdr agent.start in the same workspace, waits until ready, sends one prompt: read <file>, then run `hud handoff ack <file>`. Waits for the ack (bounded, e.g. 10 min), then closes the old tab after re-verifying its identity. Records the successor pane in $HUD_HOME/handoff/<old pane>.json (private, bounded 32 files / 7 days) so job adoption (src/roles/job-project.ts adoptProjectJobs) gives the old pane's jobs and questions to that successor, not to another main session in the project. Any failure before close: stop the partial new tab, keep the old session, record the reason. (2) claude-mod `/handoff [slug]` (integrations/claude-mod/hooks/commands.ts): asks main to write the handoff per the hud-handoff skill, run `hud handoff stamp`, then `hud handoff switch`. Update the hud-handoff skill (main successor via /handoff) and docs/reference.md. Tests with a synthetic herdr. Budget ~250 source lines, 4 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test (synthetic herdr): happy path starts the successor with the cloned launch minus session flags, waits for ack, closes the old tab, and adoption assigns the old pane's job to the successor even when another main pane in the project calls first",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Test: spawn failure or ack timeout stops the new tab and keeps the old session; the switcher survives the old tab's process group being killed",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "Test: an unstamped file or a file outside tmp/handoff/ is refused; no permission flag is added; no env value is written",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "/handoff command, skill and docs/reference.md updated; the land gate passes",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-28T22:21:38.832Z",
+        "job": "j5521f165205e90f2",
+        "flow": "f5521f165205e90f2",
+        "replay_base": "5ba68ad3563370aa9605d1cb07d17967ba72a475",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-28T20:55:06.930Z",
+      "updated_at": "2026-11-28T22:21:38.832Z"
+    },
+    {
+      "number": 6,
+      "title": "Repair handoff switch: herdr-valid agent name, verified Pi launch, cross-project custody",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "From a scratch main session in a test herdr workspace, run /handoff and check that the successor reads the file, acks, the old tab closes and a running sonic job moves to the new pane",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets-done/05"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j3f8cd5d33d2bdaad findings 1, 2, 4 (read that report). (1) Blocker: src/cli/handoff-switch.ts names the agent `handoff-${randomUUID()}` (44 chars); the herdr fork's valid_agent_name (herdr-hud src/app/agents.rs:32-37) requires /^[a-z][a-z0-9_-]*$/ and <=32 bytes, so every real switch fails at agent.start. Use a short unique valid name and make the synthetic herdr agent.start in tests/unit/hud-handoff.test.mjs enforce the same rule. (2) Clients that rewrite argv (the Node Pi CLI sets process.title, so /proc shows exe `node`, cmdline `[\"pi\"]`) cannot be cloned from /proc: do not start a bare executable. Use a verified source of the original launch where one exists (e.g. a private bounded launch record written at startup by the HUD integration of that client, or a resolvable script path); when no verified launch exists, refuse the switch before starting anything, keep the old session and record the reason. Never infer or add permission/model flags. Add a test with this process shape. (3) Cross-project custody: a verified pane-to-pane handoff record must transfer all jobs and questions whose caller pane is the predecessor, regardless of the job's project (adoptProjectJobs filter src/roles/job-project.ts:39-40, receipt lookup src/roles/select-send.ts ~1030-1052); ordinary orphan adoption keeps its project filter. Test: a job dispatched by main in project A into registered project B goes to A's successor, not to another main in B. Budget ~120 source lines, 3 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: synthetic herdr rejects agent names that herdr's valid_agent_name rejects; the switch uses a valid name and the happy path passes",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Test: a predecessor with exe node and cmdline [\"pi\"] is never relaunched as bare node; without a verified launch the switch refuses before starting and keeps the old session",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "Test: a cross-project job of the predecessor pane is adopted by the successor, not by another main in the job's project; orphan adoption still filters by project",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "docs/reference.md notes any client the switch refuses; the land gate passes",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T01:29:06.153Z",
+        "job": "jd7c60e35cd4eb627",
+        "flow": "fd7c60e35cd4eb627",
+        "replay_base": "4368d773f9b5955beb8fd9b3fd12d72f69ad15af",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T01:04:00.838Z",
+      "updated_at": "2026-11-29T01:29:06.153Z"
+    },
+    {
+      "number": 7,
+      "title": "Repair admission: council seats and resumes reserve slots; queued repair keeps its fallback; default queue restart",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "Start 6 imp jobs on sol with a small brief and watch the 6th queue (pool 5), then check the statusline queued count",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets-done/04",
+        "role-presets-done/02"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j3f8cd5d33d2bdaad findings 3, 5, 7 (read that report). (3) machineCap/pools must cover the actual model workers: council seat jobs (currently bypass via enforceCap `!parentJob` in src/mcp/dispatch/orchestrator.ts ~807 and isCountedJob excluding parent_job children in src/roles/concurrency.ts) reserve pool + machine slots; the council container itself does not count. A native resume that goes closed->working (orchestrator ~1640-1648) must get a slot or queue while keeping its native identity. Workflow leads and land-repair replacements stay exempt (a lead answering a waiting worker must never deadlock behind the cap): state that exemption in docs/reference.md. Sonic stays outside. (5) A repair that queues for capacity and whose repair preset then becomes missing/unavailable/exhausted before input must run the same brief on normal imp placement with route.fallback recording why (orchestrator ~1120-1138 only retries even placements; the queued launcher lacks the initial startup-quota fallback). A merely full pool still waits. (7) With no default imp cap, src/mcp/ticket-queue.ts stores max_parallel 0 for an unspecified limit and resumeQueueAfterAnswer passes 0 back, which startTicketQueue rejects (<1) and the catch swallows, leaving the run paused. Omit the limit on restart when it means unlimited (or store undefined); test answering a handed-back question on a run started without max_parallel. Budget ~120 source lines, 4 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: with machineCap/pool full, a council's model seats queue (container not counted); a closed job's native resume queues with its identity kept and starts when a slot frees",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Test: a queued repair whose repair preset becomes exhausted before input runs on normal imp placement with route.fallback; a full pool alone keeps it queued",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "Test: answering a handed-back question on a queue run started without max_parallel resumes the run",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "docs/reference.md states the lead and land-repair exemptions; the land gate passes",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T01:35:03.829Z",
+        "job": "jf6104a766cce07e8",
+        "flow": "ff6104a766cce07e8",
+        "replay_base": "a156fc2b43d52d923b2db02458f9ae2c7666745c",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T01:04:00.838Z",
+      "updated_at": "2026-11-29T01:35:03.829Z"
+    },
+    {
+      "number": 8,
+      "title": "Repair Pi placement: one resolved model/thinking for argv, receipt and pool admission",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets-done/01",
+        "role-presets-done/04"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j3f8cd5d33d2bdaad finding 6 (read that report). A Pi place keeps its configured pi_args (src/mcp/dispatch/places.ts ~41-61) and src/mcp/dispatch/pi-worker-argv.ts ~109-118 gives --model/--thinking in those args precedence over job.model/job.thinking, while pool admission (orchestrator ~132-141) uses the candidate model. Result: an owner-requested override (model/thinking on hud_create) can silently not apply, and a configured --model can charge the wrong pool. Resolve the final placement once (one-job override beats place pi_args for model/thinking; otherwise the place's flag wins) and use that one value for argv, the job receipt/hud_read detail, and pool admission. Coordinate with the sibling admission repair ticket in this run: build on your base and keep the change local to placement resolution. Budget ~60 source lines, 2 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: a Pi place with --thinking high in pi_args and a caller thinking low override launches with low and records low",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Test: a Pi place whose pi_args name a model of another family is admitted against that model's pool and the receipt shows that model",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "The land gate passes",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T01:22:59.967Z",
+        "job": "jeff39039e1f5af2e",
+        "flow": "feff39039e1f5af2e",
+        "replay_base": "13244cf655815cae8ba69ad9e3035341c3f92133",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T01:04:00.838Z",
+      "updated_at": "2026-11-29T01:22:59.967Z"
+    },
+    {
+      "number": 9,
+      "title": "Repair ticket store: keep raw legacy roles on write; drop stale instruction-borrowing docs",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets-done/02",
+        "role-presets-done/03"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j3f8cd5d33d2bdaad finding 8 and its docs note (read that report). src/tickets/store.ts validateTicketFeature runs Object.assign(ticket, legacyRolePlacement(ticket.role)) and serializeTicketFeature reuses it, so editing ticket 1 rewrites an untouched sibling from `frontier-imp` to `imp` + today's repair preset (pinning it against later repairPreset changes) and overwrites any stored preset. Keep the stored role/preset raw on the write path; apply the legacy projection only where tickets are read for display, dispatch or placement, and never let it override an explicitly stored preset. Also remove the stale instruction-borrowing guidance in docs/reference.md (~523) and docs/ARCHITECTURE.md (~310) left after role-presets/03. Budget ~40 source lines, 2 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: editing one ticket in a feature leaves a sibling stored with role frontier-imp byte-identical; dispatch still maps it to imp + current repairPreset",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Test: a legacy-role ticket with an explicit stored preset dispatches on that preset",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "No instruction-borrowing guidance remains in docs/reference.md or docs/ARCHITECTURE.md; the land gate passes",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T01:40:59.528Z",
+        "job": "jabe8c0c5f0b7a577",
+        "flow": "fabe8c0c5f0b7a577",
+        "replay_base": "f192fa102dcb4d471b11785705533fcca0af1b01",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T01:04:00.838Z",
+      "updated_at": "2026-11-29T01:40:59.528Z"
+    },
+    {
+      "number": 10,
+      "title": "Repair handoff: capture the installed Pi bundle entry and keep the transfer marker across receipt saves",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "From a scratch Pi main session started with the current package in a test herdr workspace, run /handoff and check that a launch record exists for the pane, the successor reads the file, acks, the old tab closes and a running sonic job moves to the new pane",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets-done/06"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review je8e35c9468c0dd33 findings 1 and 2 (read that report). (1) src/roles/pi-launch.ts:12 `piScript` accepts only `pi-coding-agent/dist/cli.js`, but the installed managed Pi 1.6.0 package (`@earendil-works/pi-coding-agent`) declares `\"bin\": {\"pi\": \"dist/bundle/cli.js\"}` and `node_modules/.bin/pi` resolves there, so recordPiLaunch writes nothing and every handoff from a real Pi main refuses. Accept the entry the package's own `bin.pi` declares (read the nearest pi-coding-agent package.json, bounded, and check that realpath(entry) equals the declared bin path), or at least both known layouts; keep readPiLaunch's verification and the no-record refusal. Add a test with the `dist/bundle/cli.js` layout next to tests/unit/hud-handoff.test.mjs:174. (2) Adoption writes `handoff_from` (src/roles/job-project.ts:76) and implicit waits rely on it for cross-project inherited jobs (src/mcp/mcp/session-state.ts:76-81), but save() in src/mcp/store/job-store.ts:75-81 preserves only the on-disk caller pane, so a stale in-memory object saved after transfer (e.g. a council parent saved after a member settles, src/mcp/dispatch/council.ts:96-104) drops `handoff_from` and the job vanishes from the successor's waits/changes. When save() takes the receipt's caller pane, take its `handoff_from` with it. Test: transfer a cross-project job, then save() the pre-transfer object and check the receipt keeps the successor pane and handoff_from. Budget ~40 source lines, 2 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: a Pi launch from the `dist/bundle/cli.js` package layout writes a launch record that readPiLaunch accepts; a process with no record still refuses",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Test: saving a pre-transfer job object after a cross-project handoff keeps the successor caller pane and handoff_from on the receipt",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "The land gate passes",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T04:37:47.211Z",
+        "job": "jf995e9946feaa54f",
+        "flow": "ff995e9946feaa54f",
+        "replay_base": "b056d508216a77449e6b8443bc9047d2ed11da30",
+        "gates": 5
+      },
+      "comments": [
+        {
+          "at": "2026-11-29T04:18:34.166Z",
+          "author": "main",
+          "text": "Main 2026-11-29: run qc8ffbea4edde1f1f restarts repair_rounds at 0 because the previous two runs ended on a reaper close refusal (reap-handback/01-02). This is the third milestone review round for role-presets (reviews j3f8cd5d33d2bdaad, je8e35c9468c0dd33). A repeated fallback or placement-identity gap goes to main, as lead ja43dffedcfe6a5b4 asked."
+        }
+      ],
+      "created_at": "2026-11-29T01:53:04.116Z",
+      "updated_at": "2026-11-29T04:37:47.211Z"
+    },
+    {
+      "number": 11,
+      "title": "Repair queued work: keep the repair fallback after scouts and show queued native resumes on the project board",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "Start 6 imp jobs on sol with a small brief and watch the 6th queue (pool 5); check the statusline queued count and that `hud panel` project board lists the queued job as queued, not closed",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets-done/07"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review je8e35c9468c0dd33 findings 3 and 5 (read that report). (3) A queued launch passes `repairFallback` to launchReservedJob only on the no-scout path (src/mcp/dispatch/orchestrator.ts:1260); after scouts, runReservedPrewalk calls launchReservedJob without it (line 430), so the late-exhaustion and pre-input quota handlers (lines ~1285, 1348-1356, 1455-1460) have no fallback and a repair with a caller-named scout can wait, finish its scout, then fail on a startup quota refusal without running its brief. Reconstruct the repair policy from the reserved route at target launch, including after prewalk recovery (a hook passed only in memory does not survive recovery). Test: a queued repair with a scout hits a pre-input quota refusal after the scout and runs the same brief on normal imp placement with route.fallback recording why. (5) Queueing a native continuation keeps the prior turn's `reaped_at` (orchestrator ~1736-1741); statusline and watcher handle this, but src/collectors/project-board.ts:688 drops the job from active work and :720 maps the linked ticket job state to `closed`. Use the current queued-resume state (`queued_resume` + status `queued`) on both board paths without discarding the reap evidence. Test the board shape. Budget ~50 source lines, 2 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: a queued repair with a scout that meets a pre-input quota refusal after the scout runs its brief on normal imp placement and records route.fallback",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Test: a queued native continuation that keeps its prior reaped_at appears in project board active work and its linked ticket job state is queued",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "The land gate passes",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T04:43:01.063Z",
+        "job": "j7d2599a2ca0f98ff",
+        "flow": "f7d2599a2ca0f98ff",
+        "replay_base": "2d4b9fd3134d37effaa1bc4cd3c54a459849fd90",
+        "gates": 5
+      },
+      "comments": [
+        {
+          "at": "2026-11-29T04:18:34.187Z",
+          "author": "main",
+          "text": "Main 2026-11-29: third milestone round for role-presets, see the comment on role-presets/10."
+        }
+      ],
+      "created_at": "2026-11-29T01:53:04.116Z",
+      "updated_at": "2026-11-29T04:43:01.063Z"
+    },
+    {
+      "number": 12,
+      "title": "Repair Pi placement: resolve the model before provider switch and exhaustion classification",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets-done/08"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review je8e35c9468c0dd33 finding 4 (read that report). src/mcp/dispatch/places.ts:144,166-170 resolves Pi --model/--thinking after src/roles/roster.ts:742-754 has already classified the candidate, so provider switches (`switch_ids`), the exhaustion key and state are computed from the replaced model: with pi:anthropic switched off, a place whose pi_args name anthropic/... still returns state active with switch_ids [pi, pi:openai] and key pi:openai/..., and a quota refusal marks the wrong model. Resolve the final Pi model (one-job override beats place pi_args; otherwise the place's --model flag beats place.model) before roster evaluation, so availability, switch_ids, the exhaustion key, pool admission, argv and the receipt all use one value, and remove the post-classification model patch. No new setting, no roster UI change. Budget ~40 source lines, 2 tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Test: a Pi place whose pi_args --model names a provider that is switched off is not active, and its switch_ids/key name that provider and model",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Test: a quota refusal on such a place marks the exhaustion key of the resolved model, not place.model",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "The land gate passes",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T04:43:01.063Z",
+        "job": "j0248ea42c0400daf",
+        "flow": "f0248ea42c0400daf",
+        "replay_base": "2d4b9fd3134d37effaa1bc4cd3c54a459849fd90",
+        "gates": 5
+      },
+      "comments": [
+        {
+          "at": "2026-11-29T04:18:34.208Z",
+          "author": "main",
+          "text": "Main 2026-11-29: third milestone round for role-presets, see the comment on role-presets/10."
+        }
+      ],
+      "created_at": "2026-11-29T01:53:04.116Z",
+      "updated_at": "2026-11-29T04:43:01.063Z"
+    },
+    {
+      "number": 13,
+      "title": "Handoff successor argv keeps only verified launch options, never prior messages or session bindings",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "Scratch Pi main in a test herdr workspace: start a Sonic job, run /handoff; the launch record is used, the successor's first and only input is the handoff pointer, it acks, the old tab closes and the Sonic job moves to the new pane.",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets-done/10"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j5b5730603b3f45a8 finding 1. `freshArgs` in `src/cli/handoff-switch.ts` (about lines 54-76) filters the predecessor's argv with a blocklist: it keeps positional messages, everything after `--`, and Pi's `--fork <session>`. Since role-presets/10 made installed-Pi capture work, a successor can be started with the predecessor's original task and fork target and run it before reading the handoff pointer (reviewer verified with Pi 1.6.0's parser: `fork` and `messages` both survive).\n\nFix: replace the blocklist with an allowlist per client (Claude, Codex, Pi) of launch options that set placement and environment (model, provider, thinking/effort, permission mode, config/MCP flags and the like) together with their values. Drop positional arguments, everything after `--`, and every session-binding option (`--fork`, `--session`, `--resume`, `--continue` and their client equivalents). If an argument cannot be classified with certainty (unknown option, ambiguous value arity), refuse before `agent.start` and keep the old session, as the existing refusals do. Never add flags the predecessor did not have.\n\nTests: extend the bundled-Pi entry test to assert the exact successor argv for `pi --model example/model --fork session-fixture -- 'Apply the original change'` (model kept; fork, `--` and message gone) and that the successor's only input is the handoff pointer; one unknown-option refusal per client.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "The successor argv for the reviewer's Pi example keeps `--model example/model` and drops `--fork`, `--` and the message",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Positional messages and session bindings are dropped for Claude, Codex and Pi",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "An unclassifiable argument refuses before any start and keeps the old session",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "The successor's first input is only the handoff pointer",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T05:04:54.514Z",
+        "job": "j6d8bcf6e693bbef2",
+        "flow": "f6d8bcf6e693bbef2",
+        "replay_base": "b78f90afbf4d7255e87fd95326fe77d46894e16b",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T04:50:59.708Z",
+      "updated_at": "2026-11-29T05:04:54.514Z"
+    },
+    {
+      "number": 14,
+      "title": "Pi place identity: an explicit provider is never overridden by parsing the model ID",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets-done/12"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j5b5730603b3f45a8 finding 2; third round of a Pi placement-identity gap (08, 12), escalated to main. Main's ruling, 2026-11-29: explicit beats inferred, and nothing is inferred when something explicit exists.\n\n`resolvePiPlacement` (`src/roles/roster.ts`, about 526-530) treats any `/` in the model as a provider prefix and drops an explicit `--provider`. Model IDs may contain `/` inside one provider (`--provider openrouter --model anthropic/claude-fixture` is OpenRouter's model), so HUD launches, classifies, counts and keys quota against the wrong account.\n\nRules (keep the single pre-classification resolver from 12; one resolved value feeds argv, roster classification, switch IDs, exhaustion key, receipt and pool admission):\n1. Place has `--provider P`: provider is P and the model string is P-local, verbatim, never split. A one-job `model` override replaces only the model; `--provider P` stays in argv. This reverses role-presets/12's assumption that the override drops the place's provider.\n2. No `--provider` anywhere: pass the model to Pi unchanged. Identity takes `a` as provider for `a/b` only when `a` is a provider Pi is configured with (the same provider list HUD already reads for Pi); otherwise the provider is unknown and the model is the whole string. No other heuristic.\n3. Thinking and other flags keep their current precedence.\nNo new settings.\n\nTests: the reviewer's two-provider catalog (OpenRouter `anthropic/claude-fixture` and direct Anthropic `claude-fixture`): the OpenRouter place resolves to OpenRouter in argv, roster, receipt and quota key, and disabling direct Anthropic does not refuse it. Bare override on a provider-pinned place keeps the provider. Unpinned `anthropic/x` with anthropic configured resolves to anthropic; unpinned `foo/x` with no provider foo keeps the whole string.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "`--provider openrouter --model anthropic/claude-fixture` resolves to OpenRouter in argv, roster classification, receipt and quota key",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Disabling direct Anthropic does not refuse the OpenRouter place",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "A one-job model override on a provider-pinned place keeps `--provider` in argv",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "Without `--provider`, a prefix counts as provider only when Pi is configured with it",
+          "done": true
+        },
+        {
+          "id": 5,
+          "text": "docs/reference.md states the rule in one or two sentences",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T05:23:37.509Z",
+        "job": "j7d085c8cd0a47ec8",
+        "flow": "f7d085c8cd0a47ec8-2",
+        "replay_base": "aa9f70978510b268cd661ab3f759f4932d91ec56",
+        "gates": 5
+      },
+      "comments": [
+        {
+          "at": "2026-11-29T04:51:21.230Z",
+          "author": "main",
+          "text": "Main 2026-11-29: fourth milestone round for role-presets (reviews j3f8cd5d33d2bdaad, je8e35c9468c0dd33, j5b5730603b3f45a8). The rule in this ticket is main's ruling; if the next review finds another Pi identity gap, the lead escalates again rather than adding a fifth heuristic."
+        }
+      ],
+      "created_at": "2026-11-29T04:50:59.708Z",
+      "updated_at": "2026-11-29T05:23:37.509Z"
+    },
+    {
+      "number": 15,
+      "title": "One canonical Pi place identity: provider folded into the model ID at read time",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets-done/14"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j1419eb1e15ec62d6, findings 1-4; fifth round of Pi place-identity gaps, escalated to main. Main's ruling, 2026-11-29, replaces the explicit-provider branch of role-presets/14: the cause is that several paths (dispatch, advisor, Roles picker, draft preview, switches, exhaustion) each derive provider and model on their own. Stop that: one canonical form, computed once at read time.\n\nCanonical Pi place model: `provider/local-id`, where the provider is the first `/` segment and the remainder is the provider-local ID, verbatim (it may itself contain `/`, e.g. `colab-dspine/Qwen/Qwen3.8-27B-FP8` in the owner's roles). This is what every owner role file already uses; none uses `--provider`.\n\n1. Normalize where role, preset and place config is read (one function): a place or one-job override with `--provider P` in `pi_args` becomes model `P/<model>` and the flag leaves `pi_args`. Installed Pi resolves `P/<model>` to the same account (verified by the reviewer with Pi 1.6.0's resolver, including a local ID that itself starts with another provider name). Provider spelling is mapped case-insensitively to the configured provider name, so `OpenRouter` becomes `openrouter`. A bare model with no `/` and no `--provider` keeps today's behaviour (no inferred provider).\n2. Every consumer reads the canonical model and splits only at the first `/`: argv, roster classification, `switch_ids`, exhaustion and quota key, receipt, pool admission, the selection advisor (whose suppression of arbitrary Pi extras no longer drops the account), the Roles model picker (a qualified catalog choice is already canonical, so pick -> save -> re-read -> dispatch round-trips; picking another provider's row changes the provider) and `previewDraft` (key from the canonical draft place; no separate quota-key reconstruction).\n3. Delete the explicit-provider branches and provider-prefix rules added by role-presets/12 and 14 that this makes redundant. The Roles editor writes the canonical form when it saves a place.\n4. docs/reference.md: one or two sentences stating the canonical form and that `--provider` is folded in.\n\nTests: the reviewer's two-provider catalog through dispatch, advisor admission and argv (no live model call), the case variant against a disabled and an exhausted `pi:openrouter`, picker pick -> save -> re-read -> dispatch on a formerly pinned place, and draft preview with a mark on `pi:openrouter/anthropic/claude-fixture`. The owner's real role shapes (`openai/gpt-6.2-sol`, `ds/qwen3.8-flash`, `colab-dspine/Qwen/Qwen3.8-27B-FP8`) resolve unchanged.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "`--provider` in a place or one-job override is folded into `provider/model` at read time; no other path inspects `--provider`",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "A case variant of a configured provider maps to its configured name for switches and exhaustion",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "Advisor admission and argv use the same canonical account as ordinary dispatch",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "Picker pick -> save -> re-read -> dispatch round-trips the advertised account and ID",
+          "done": true
+        },
+        {
+          "id": 5,
+          "text": "Draft preview keys quota from the canonical place; the independent reconstruction is gone",
+          "done": true
+        },
+        {
+          "id": 6,
+          "text": "The owner's existing role model strings resolve unchanged",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T05:57:14.105Z",
+        "job": "j50aba105a8429f97",
+        "flow": "f50aba105a8429f97",
+        "replay_base": "31f8366ebea372d4161d92b0f047d4acd1766b66",
+        "gates": 5
+      },
+      "comments": [
+        {
+          "at": "2026-11-29T05:33:48.890Z",
+          "author": "main",
+          "text": "Main 2026-11-29, clarifying: the first `/` segment is the provider whether or not Pi's discovery cache lists it. This drops role-presets/14 rule 2's \"only when Pi is configured with it\" check (which made `openai/gpt-6.2-sol` resolve to provider null without a cache, see project-page fixture 872260e7) and restores `pi:<prefix>` switch rows for preset prefixes. The configured list is used only to map a case variant to its configured spelling. Bare models without `/` still get no provider. Out of scope: whether default family pools should count non-native-provider models (lead todo on concurrency.ts:63)."
+        }
+      ],
+      "created_at": "2026-11-29T05:33:36.567Z",
+      "updated_at": "2026-11-29T05:57:14.105Z"
+    },
+    {
+      "number": 16,
+      "title": "Pi places: refuse `--provider`, stop rewriting pi_args, one shared catalog reader",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [
+        "`--provider` support in pi place and one-job override pi_args (owner",
+        "d-2026-11-29-01)"
+      ],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets-done/15"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j5b6a17cbee6bdbb8 (findings 1-5), sixth round; owner decision D-2026-11-29-01 replaces the folding approach of role-presets/15.\n\n1. A Pi account is named only by `model: \"provider/local-id\"` (first `/` segment is the provider; remainder verbatim). Remove the `--provider` fold from role-presets/15 and every remaining `--provider` handling path for Pi placement.\n2. A role place whose `pi_args` contains `--provider` (any spelling, `--provider=x` too) is refused at read time as that place only: it is skipped with a diagnostic `--provider is not supported; write model: \"<provider>/<model>\"`, shown where invalid places already surface (Roles, hud_roster). Other places and presets in the same file keep working; the file is never skipped as a whole, and a refused place never falls through to a bundled role definition. A one-job override with `--provider` is refused at `hud_create` with the same hint. This settles findings 1, 3 and 4.\n3. HUD and the Roles editor no longer rewrite `pi_args` (no thinking or provider migration on save); a model-only picker save changes only `model`. An explicit `--thinking` in pi_args keeps suppressing Sonic auto-thinking across read, save, re-read and the `on:pi` spread (finding 5). Remove the non-enumerable provenance symbol if it is no longer needed.\n4. Provider case mapping and the Pi catalog are read through one shared reader with one byte limit, used by scan, draft preview and dispatch (finding 2). Do not widen unrelated role-file reads.\n5. docs/reference.md: state the `provider/model` form and the `--provider` refusal in one or two sentences; remove text describing the fold.\n\nTests: `--provider` place refused alone while siblings in the file still dispatch; one-job `--provider` refused at create; owner role shapes (`openai/gpt-6.2-sol`, `ds/qwen3.8-flash`, `colab-dspine/Qwen/Qwen3.8-27B-FP8`) unchanged; picker model-only save keeps `--thinking high` and Sonic auto-thinking stays off; the reviewer's 136,626-byte catalog gives the same switch state in Roles, draft and dispatch.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "No code path folds or interprets `--provider` for Pi placement",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "A `--provider` place is refused alone with the hint; siblings in the same file still dispatch and nothing falls through to a bundled role",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "A one-job override with `--provider` is refused at create with the hint",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "A model-only picker save leaves pi_args unchanged and Sonic auto-thinking stays off for an explicit `--thinking`",
+          "done": true
+        },
+        {
+          "id": 5,
+          "text": "Roles, draft preview and dispatch read the catalog through one reader and agree on a catalog above 64 KiB",
+          "done": true
+        },
+        {
+          "id": 6,
+          "text": "The owner's existing role model strings resolve unchanged",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T11:15:56.757Z",
+        "job": "j360d76e68b3f5194",
+        "flow": "f360d76e68b3f5194",
+        "replay_base": "a8dfa6eecc36083419a3c8f89c8257301c1bb7d5",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T10:56:18.873Z",
+      "updated_at": "2026-11-29T11:15:56.757Z"
+    },
+    {
+      "number": 17,
+      "title": "Pi placement only from model/thinking fields; a refused place never breaks Roles or uncovers a bundled role",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [
+        "`--model`",
+        "`--thinking` and `--provider` in pi place and one-job override pi_args (owner",
+        "d-2026-11-29-01 and d-2026-11-29-02)"
+      ],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets-done/16"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j0b5954d25ee1bac3, findings 1-6; seventh round. Owner decision D-2026-11-29-02 extends 29.01.\n\nA. One source for Pi placement (findings 1, 2, 6). A Pi place's model comes only from `model` (`provider/local-id`) and its effort only from `thinking`. Refuse, per place, any `pi_args` carrying `--model`, `--thinking` or `--provider` (any spelling, `=` form too) with a hint naming the field to use; a one-job `pi_args` override with those flags is refused at `hud_create`. Non-placement `pi_args` still pass through, and a one-job `pi_args` override replaces only those. Then delete the code that reads placement from argv: the independent argument-source selection in assignment and `placeOptions`, `thinkingFromArgs` / the explicit-effort provenance derived from argv, and flag parsing in `pi-worker-argv.ts` beyond emitting `job.model`/`job.thinking`. Keep today's Sonic auto-thinking semantics for the `thinking` field unchanged. The picker's model-only write is then always effective. Resume: a receipt whose `pi_args` contain placement flags that agree with its `model`/`thinking` resumes; if they disagree, `reopenJob` refuses with a clear reason instead of choosing one. A new receipt with an intentional one-job model override is unaffected.\n\nB. A refused place stays contained (findings 3, 4, 5). Per-place validation errors (including a placement flag without a value, like `--thinking` alone) refuse that candidate only; they never fail the whole owner file and never let the bundled role of the same name take over. A typo in an unused preset does not change the active chain. Roles: an empty chain (all places refused) keeps its role group and its normal add targets, so the owner can add a working place; distinguish empty from browser-only/Flow-only in `role-control.ts`. A council whose first seat is refused still maps editable places from the council's actual source preset, and `controlFacts` never throws; the refused seat shows its diagnostic.\n\nC. docs/reference.md: one or two sentences on placement fields and the refusal; remove any text describing placement via pi_args.\n\nTests: empty one-job `pi_args` override on a place that once had argv placement (now refused at read) and on a clean place: model, key, effort source, receipt and worker argv agree; picker pick -> save -> re-read -> dispatch; both legacy receipt shapes (agree resumes, disagree refuses); council with a refused first seat renders and keeps the valid sibling; all-refused imp chain offers Pi add targets; `--thinking` without value in an owner chain keeps the owner's valid fallback and does not select the shipped imp. Owner role shapes resolve unchanged.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "No dispatch, Roles or resume path reads model, thinking or provider from pi_args",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "A place or one-job override with a placement flag in pi_args is refused alone with a hint",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "Resuming a legacy receipt whose pi_args placement disagrees with its fields is refused with a reason; agreeing receipts resume",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "A refused place never fails the whole owner file or lets a bundled role take over",
+          "done": true
+        },
+        {
+          "id": 5,
+          "text": "Roles renders a council with a refused first seat and an all-refused chain with its normal add targets, without throwing",
+          "done": true
+        },
+        {
+          "id": 6,
+          "text": "Picker model-only save round-trips to dispatch",
+          "done": true
+        },
+        {
+          "id": 7,
+          "text": "The owner's existing roles resolve unchanged",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T12:24:24.050Z",
+        "job": "jcf38d2f4bbe17c47",
+        "flow": "fcf38d2f4bbe17c47-2",
+        "replay_base": "3aab8a3a6d6773f16e0929060c865ac11dd20f00",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T11:52:14.826Z",
+      "updated_at": "2026-11-29T12:24:24.050Z"
+    },
+    {
+      "number": 18,
+      "title": "Refuse `--models` as placement, drop the legacy resume comparison, keep authored add targets for empty chains",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [
+        "`--models` in pi place pi_args",
+        "resume of receipts whose pi_args carry placement flags (d-2026-11-29-02 and main's note under it)"
+      ],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets-done/17"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j0c553a131aa93984, findings 1-3; eighth round. Ruling under D-2026-11-29-02 (see main's note in docs/decisions-log.md).\n\n1. `--models` (any spelling, `=` form too) is a placement flag like `--model`, `--thinking` and `--provider`: refused per place with a hint at read time, and at `hud_create` for one-job overrides, through the same single list of placement flags (one constant, used by place validation, one-job validation and resume). Installed Pi selects the first scoped model when the default is out of scope, so a scoped place could start on a switched-off account.\n2. Resume: delete the per-flag legacy comparison in `src/mcp/dispatch/pi-resume-args.ts` (including the `:${thinking}` suffix equivalence). A receipt whose `pi_args` contain any placement flag is refused with one clear reason (`legacy Pi placement flags in pi_args; start a new job`). No such receipt exists on the owner machine. Receipts without placement flags resume as today. Keep this check off the fresh-launch path.\n3. Roles: when filtering leaves a role with no usable places, derive the group and add targets from the authored places (harness family and Pi profile / Flow kind as written), not from `role.instructions` and not from the filtered run. An all-refused Pi role offers a Pi add target with the authored `pi_role` that passes `placeReason` on save; a Flow-only role with a mistyped `kind` still offers the Flow add target. Never offer a target whose save would fail validation.\n\nTests: scoped `--models` place refused alone, siblings dispatch; one-job `--models` refused; legacy receipt with placement flags refused, receipt without them resumes; the reviewer's analyst/reviewer all-refused role offers a saveable `pi_role: reviewer` target; mistyped-kind Flow role offers the Flow target.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "`--models` is refused per place and per one-job override through one shared placement-flag list",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "A receipt with placement flags in pi_args refuses resume with one reason; the per-flag comparison code is gone",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "An all-refused role's add targets come from its authored places and save without a validation error",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "A Flow-only role with a mistyped kind still offers the Flow add target",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T12:47:43.611Z",
+        "job": "j0909e83b78ac6476",
+        "flow": "f0909e83b78ac6476",
+        "replay_base": "58f810002c3cf83dae605a0fa959b302a2e93813",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T12:35:07.675Z",
+      "updated_at": "2026-11-29T12:47:43.611Z"
+    },
+    {
+      "number": 19,
+      "title": "Roles: a role with refused places is read-only with a diagnostic; remove repair targets",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [
+        "Roles editor repair/add targets for roles with refused places (owner, D-2026-11-29-03)"
+      ],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets-done/18"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review jadf4296fbd6505c3, findings 1-2; ninth round. Owner decision D-2026-11-29-03.\n\nIn the Roles editor (`src/roles/role-control.ts`, `src/roles/roster.ts` writer, `src/render/chain-input.ts` and the panel actions), a role with one or more refused places (any place the registry refused: placement flags in pi_args, missing values, other per-place validation) is read-only:\n- It shows each refused place's diagnostic and the source file path to fix, in the existing invalid-place surface.\n- It offers no add target, no model pick, no reorder and no save for that role; any edit action on it answers with the same diagnostic and path. The draft preview does not run for it.\n- Valid sibling roles and roles without refused places edit exactly as today.\n- Dispatch is unchanged: refused places stay refused per place and never let a bundled role take over.\n\nDelete the code added by role-presets/17 and 18 that derives group and add targets for empty or partly refused chains from authored places, including the council source-preset mapping for refused seats and the legacy-to-run conversion path for repair, if nothing else uses them. `controlFacts` must still never throw for such roles (it returns the read-only state).\n\ndocs/reference.md: one sentence that a role with refused places is read-only in Roles until its file is fixed.\n\nTests: council override with a refused first seat (inheriting `members`): Roles renders it read-only with the diagnostic and path, no add target, no throw; legacy single-place file without `split`: read-only, save is impossible, the file is untouched; a valid sibling role in the same owner file still edits and saves; dispatch of the valid sibling unchanged.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A role with any refused place is read-only in Roles and shows each diagnostic with the file path",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "No add target, model pick, reorder or save is offered for it, and no edit path writes its file",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "controlFacts never throws for such roles",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "Roles without refused places edit and save as before",
+          "done": true
+        },
+        {
+          "id": 5,
+          "text": "The repair-target code from role-presets/17-18 is removed",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T13:17:21.595Z",
+        "job": "j1e6c7f39b0969d0c",
+        "flow": "f1e6c7f39b0969d0c",
+        "replay_base": "ca0b0d3287f91130ba74339ae993a2e8cfd6b2fb",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T12:58:17.103Z",
+      "updated_at": "2026-11-29T13:17:21.595Z"
+    }
+  ]
+}
