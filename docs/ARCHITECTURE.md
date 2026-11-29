@@ -444,6 +444,27 @@ No HUD collection writes into Codex's transcripts/configuration; explicit instal
 - Status collection must not run repository-provided Git commands/filters or fetch.
 - Keep collection bounds and incomplete-coverage facts; do not claim bounded body reads make directory enumeration or native-session totals constant-cost.
 
+**Domain modelling** (D-2026-11-29-07; from the 2026-11-29 review-history classification in `tmp/tasks/DESIGN-REVIEW/`)
+
+- One decision, one function: compute each domain identity, reference grammar, signature, eligibility rule and state
+  classification in one place. Consumers take its typed result and never re-parse strings, flags or fallback chains.
+- One codec per stored format: decode and encode each persisted JSON, Markdown or report-declaration format in one
+  module. Writes keep the authored fields they do not change. Inheritance and aliases resolve on read. An invalid
+  entry is refused where it is and never falls through to a lower layer.
+- Readback law: test a writer by reading its output back through the production reader (save, then re-read, gives
+  the draft), not by inspecting bytes.
+- Preview is the action: choose the displayed status, timestamp and target of an action together, from one record.
+  Previews, pickers and collectors project the planner's output and never compute a second model. Render never
+  rewrites state.
+- Evidence is bound to its subject and turn: fence continuation, approval, delivery, notice claims and cleanup on the
+  exact `(id, turn/epoch/head/signature)` or `(pid, start, boot, endpoint)` observed. Delivery and cleanup are not
+  settlement. Stage receipts before mutating state, and leave an indeterminate outcome pending.
+- Unknown is not clear: absent, refused, unknown, truncated and complete are distinct. Only complete positive evidence
+  authorizes an effect.
+- Tests for these rules feed producer-shaped input (large receipts, cut logs, multi-layer configs, wrapped
+  declarations), not idealised intermediate fixtures. Idle periodic drains stay O(1) and do not rewrite watched files
+  when nothing changed.
+
 **Privacy and repository**
 
 - Display surfaces do not call text models or the Decision API.

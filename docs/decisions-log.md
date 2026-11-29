@@ -46,6 +46,17 @@ separately attested owner decision. Short refs `DD.NN` expand to `D-2026-11-DD-N
     editable.
   - The three refactor tickets wait for the design-review hotspot results, so the new §8 rules go into their
     acceptance.
+- **D-2026-11-29-07** (workflow; ARCHITECTURE §8): Owner, on the two hotspot reports (oracle j587b92602733b9a9, 188
+  findings; carbon jc099a49899166bc5, 440 findings; `tmp/tasks/DESIGN-REVIEW/`).
+  - Deep reviews use the merged four areas, each run by oracle and carbon side by side:
+    1. ticket queue, land and unattended;
+    2. notices, tasks, permissions and delivery/cleanup (including runtime settlement writers and repair-route/04);
+    3. the collectors-to-render projection;
+    4. dispatch, after the place-identity tickets land.
+  - Main adds the merged domain-modelling rules to ARCHITECTURE §8.
+  - Two process changes are approved now:
+    - the milestone review brief lists the run's landed commits instead of `start_head..HEAD`;
+    - resuming a run after a repeated-kind escalation requires a design reference or an explicit reason.
 
 ## 2026-11-28
 
