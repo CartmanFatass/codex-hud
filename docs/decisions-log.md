@@ -37,6 +37,15 @@ separately attested owner decision. Short refs `DD.NN` expand to `D-2026-11-DD-N
   look: first an oracle classifies recurring findings, then the top 3-4 hotspot subsystems get deep design reviews
   against one checklist, and the other subsystems get a short pass. The results are domain-modelling rules for
   ARCHITECTURE §8, which has none today, and a refactor list the owner chooses from.
+- **D-2026-11-29-06** (§2.1 Roles): Owner, on the place-identity design (`tmp/tasks/PLACE-IDENTITY/design.md`, oracle
+  ja9fdca077e72d6e3). The design is one resolved-place module, one Roles writer and invariants I1-I7.
+  - Approved removal: cut C. Owner `harnesses.json#catalog.pi.models` rows no longer feed the offline Pi picker; the
+    key stays on disk, and configured and manual model IDs keep working. No owner rows existed.
+  - Cuts A, B, D, E and F are declined: case variants fold for identity, inherited-preset edits are materialised by
+    the writer, bare IDs and unset models stay distinct, and healthy legacy singles and partial councils stay
+    editable.
+  - The three refactor tickets wait for the design-review hotspot results, so the new §8 rules go into their
+    acceptance.
 
 ## 2026-11-28
 
