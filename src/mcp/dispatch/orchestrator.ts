@@ -54,7 +54,7 @@ import { adaptDecisionThinking, launchThinking, nearestThinking } from '../launc
 import { isRunningListTicket, readFlakesConfig, runningListAdmission } from '../flake-admission.js';
 import { registeredTicketRepo, routingTicketText, ticketBrief, ticketIsImpRepair, ticketObjective, unregisteredRepoReason } from '../local-tickets.js';
 import { legacyRolePlacement, type TicketRole } from '../../tickets/store.js';
-import { reusableWorktree, planWorktree, addWorktree, populateWorktree } from '../managed-worktree.js';
+import { reusableWorktree, planWorktree, addWorktree, populateWorktree, reapWorktree } from '../managed-worktree.js';
 import { callerPane, session, trackCreatedJob } from '../mcp/session-state.js';
 import {
   beginTask, taskLabel, registerBatchTask, finishTask, activeTasks, taskFence, extendTask, launchSummary, poolPickSummary,
@@ -1065,9 +1065,9 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
       if (session.taskClient && !parentJob) taskEntry = beginTask(job);
       else if (!job.scout_only && !job.council) void ensureQueueWatcher(pane, hudHome);
     };
-    const { job, result, reason, queued } = await launchAttempts(base, { cwd: landCwd ?? cwd, args, retryInput, chain, plan, worktree }, {
+    const { job, result, reason, queued, retry } = await launchAttempts(base, { cwd: landCwd ?? cwd, args, retryInput, chain, plan, worktree }, {
       even,
-      beforeInput: workflow?.beforeInput, herdr: admission.check,
+      beforeInput: workflow?.beforeInput, herdr: admission.check, waitForHerdr: isTicketAdmission,
       async prepare(job, browser, first) {
         if (first) {
           fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -1094,6 +1094,22 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
       },
       onUsedPlace: memberStarted, // Pre-input failures also have job IDs; only a used place spends the grant.
     });
+    if (retry) {
+      // No previous place took input. Release the reservation so the same request key can start fresh.
+      if (taskEntry) releaseTask(taskEntry);
+      if (parentJob && !job.scout_only && !job.council)
+        fs.rmSync(join(directory(parentJob), jobFiles.sonic, id), { force: true });
+      session.createdJobs.delete(id);
+      session.cursor.delete(id);
+      fs.rmSync(dir, { recursive: true, force: true });
+      jobCache.invalidateJob(id);
+      publishWorkSummary();
+      if (worktree && job.worktree && !reusedWorktree) {
+        const cleanup = await reapWorktree(id, { job: id, cwd: job.cwd, worktree: job.worktree }, hudHome);
+        if (!('worktree_removed_at' in cleanup)) return { ...retry, error: `${retry.error} Worktree retained at ${job.worktree.root}.` };
+      }
+      return retry;
+    }
     if (repairPreset && repairLaunchRefused(job, result, reason)) {
       // Preserve the refused attempt, but leave the public key for the job that takes the brief.
       job.request_key = derivedKey('repair-refused', request_key, id);
@@ -1194,7 +1210,7 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
       if (code) existing.dispatch_code = code;
       existing.stderr_tail = reason;
       save(existing);
-      writeCreateStatus(dir, { state: 'failed', role, exit_reason: code ?? 'dispatch_failed', error: reason, ended_at: new Date().toISOString() });
+      writeCreateStatus(dir, { state: 'failed', role, pre_input: true, exit_reason: code ?? 'dispatch_failed', error: reason, ended_at: new Date().toISOString() });
       return { started: false, failed: true, reason };
     };
     if (role === 'general') return failQueued(GENERAL_REMOVED);
@@ -1347,7 +1363,7 @@ async function launchReservedJob(base: Job, launch: ReservedLaunch, scoutOutcome
     ? reservedPlacement(base, launch, found) : { even: queued?.even, repairFallback: undefined };
   const poolEntry = base.prewalk?.find(entry => entry.kind === 'pool');
   const { job, result, reason, queued: waiting } = await launchAttempts(base, launch, {
-    even, repairFallback, callerToken: base.created_at, herdr: queued?.herdr,
+    even, repairFallback, callerToken: base.created_at, herdr: queued?.herdr, waitForHerdr: true,
     async prepare(job, browser) {
       let briefContext = queued && browser === (base.reserved_place?.placement?.place.harness === 'bro') ? queued.context : await contextFor(args, browser);
       let scoutNote = '';
@@ -1389,9 +1405,10 @@ async function launchAttempts(base: Job, { cwd, args, chain, plan, worktree }: R
     (DispatchInput & { standing?: StandingBriefRef; exclusive?: boolean })>;
   beforeInput?: WorkflowDispatch['beforeInput'];
   herdr?: HerdrWorkerPreflight;
+  waitForHerdr: boolean;
   onFirst(job: Job): void;
   onUsedPlace?: () => void;
-}): Promise<{ job: Job; result: DispatchResult; reason: string; queued?: true }> {
+}): Promise<{ job: Job; result: DispatchResult; reason: string; queued?: true; retry?: ReturnType<typeof herdrRetry> }> {
   const { job: id, role } = base, dir = directory(id), task = required(args, 'task');
   const attempts = base.attempts!;
   const candidates = [...plan.candidates];
@@ -1444,6 +1461,7 @@ async function launchAttempts(base: Job, { cwd, args, chain, plan, worktree }: R
     };
     const probe = !('code' in briefContext) && needsHerdr(place, nextJob.headless) ? herdr ??= await herdrWorkerPreflight() : undefined;
     const unanswered = probe?.kind === 'no_answer', preflight = probe && herdrRefusal(probe);
+    if (unanswered && !hooks.waitForHerdr) return { job, result, reason, retry: herdrRetry(probe.reason) };
     const fallback = (!first || placeKey !== base.reserved_place?.placement?.key && index > 0) && role !== 'sonic' && isCountedJob(base);
     if ((fallback || unanswered) && !('code' in briefContext)) {
       const blocked = unanswered ? HERDR_WAIT_REASON : await withAbstractLock('concurrency', hudHome, () => {
@@ -1627,6 +1645,7 @@ function finishLaunch(job: Job, dir: string, result: DispatchResult, reason: str
       ...(job.bro ? { provider: job.bro.provider === 'chatgpt' ? 'openai' : 'gemini' } : {}),
       exit_reason: launchUnknown && failure.code === 'dispatch_failed' ? 'launch_unknown' : failure.code,
       error: outcome.reason,
+      pre_input: result.preInput && !launchUnknown ? true : undefined,
       ...(launchUnknown ? { launch_unknown: job.launch_unknown } : {}),
       ended_at: new Date().toISOString(),
     };
@@ -1754,30 +1773,24 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
     batch_flow: automatic || answerRequest ? current.batch_flow : undefined,
     headless_task_fence: automatic ? taskFence(current) : undefined,
     send_outcomes: [...(current.send_outcomes ?? []), ...delivered, ...(automatic ? [] : [outcome])] };
-  if (needsHerdr(place, next.headless)) {
-    const probe = await (promotion ? promotion.pass.herdr ??= herdrWorkerPreflight() : herdrWorkerPreflight());
-    if (probe.kind === 'no_answer') {
-      if (!promotion) return herdrRetry(probe.reason);
-      promotion.pass.retryHerdr = true;
-      const queued = readCachedStatus(id).status;
-      if (queued?.state === 'queued' && queued.reason !== HERDR_WAIT_REASON) writeCreateStatus(dir, { ...queued, reason: HERDR_WAIT_REASON });
-      return { ok: true, sent: false, queued: true, job: id, continuation: 'resumed' as const };
-    }
-    const refusal = herdrRefusal(probe);
-    if (refusal) return { ok: false, code: refusal.code, error: refusal.stderr };
-  }
   const answerFile = answerRequest && join(dir, jobFiles.qa, `${answerRequest}.answer.md`);
-  if (answerRequest && answerFile) {
-    if (!jobCache.readQa(dir).openIds.includes(answerRequest)) return { ok: false, code: 'question_not_open' };
-    writePrivateFile(answerFile, message, { exclusive: true, mkdir: false });
+  const answer = message;
+  const writeAnswer = () => {
+    if (!answerFile) return;
+    writePrivateFile(answerFile, answer, { exclusive: true, mkdir: false });
     jobCache.invalidateQa(id);
-    if (jobCache.readQa(dir).openIds.length) {
+  };
+  if (answerRequest) {
+    const { openIds, allQuestionFiles } = jobCache.readQa(dir);
+    if (!openIds.includes(answerRequest)) return { ok: false, code: 'question_not_open' };
+    if (openIds.length > 1) {
+      writeAnswer();
       recordQuestionAnswer(dir, answerRequest, answeredBy, jobCache);
       if (carryTask) { carryTask.seenQuestions.add(`${answerRequest}.md`); extendTask(carryTask, current); }
       return { ok: true, written: true };
     }
     if (!current.answered_by?.[answerRequest]) next.answered_by = { ...current.answered_by, [answerRequest]: answeredBy };
-    if (jobCache.readQa(dir).allQuestionFiles.length > 1)
+    if (allQuestionFiles.length > 1)
       message = `Answer to ${answerRequest}: ${message}\nOther decisions are in ${join(dir, jobFiles.qa)}.`;
   }
   const queuedMessage = message;
@@ -1793,17 +1806,11 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
   const pidFile = join(dir, jobFiles.supervisorPid);
   const tabCli = current.cli && !current.headless;
   const priorPid = tabCli ? jobCache.readPid(pidFile) : null;
-  const reserve = () => {
-    // Retire the old tab before publishing the new working turn.
-    if (tabCli) fs.rmSync(pidFile, { force: true });
-    if (priorSession) fs.unlinkSync(join(dir, jobFiles.session));
-    writeCreateStatus(dir, { state: 'working' });
-    save(next, true);
-  };
-  if (!answerRequest && isCountedJob(next)) {
-    const admitted = await withAbstractLock('concurrency', hudHome, () => {
-      const queuedStatus = promotion && readCachedStatus(id).status;
-      if (promotion && (!queuedStatus || queuedStatus.state !== 'queued')) return false;
+  const counted = !answerRequest && isCountedJob(next);
+  const reserve = (probe?: HerdrWorkerPreflight) => {
+    const queuedStatus = promotion && readCachedStatus(id).status;
+    if (promotion && queuedStatus?.state !== 'queued') return false;
+    if (counted) {
       const settings = loadConcurrencySettings(), working = workingJobs();
       if (!queueCapacity(promotion?.pass, settings, working)) return false;
       const reason = workerLimit(settings, working, next.role) || poolLimit(settings, working, next);
@@ -1816,17 +1823,38 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
         } else if (queuedStatus && queuedStatus.reason !== reason) writeCreateStatus(dir, { ...queuedStatus, reason });
         return false;
       }
-      if (promotion && !claimQueued(dir)) return false;
-      reserve();
-      return true;
-    }, { timeoutMs: 10_000 });
-    if (admitted === 'queue_full') return { ok: false, code: admitted };
-    if (!admitted) {
-      ensureWatcher();
-      if (!session.taskClient && !automatic && !promotion) void ensureQueueWatcher(jobCallerPane(current), hudHome);
-      return { ok: true, sent: false, queued: true, job: id, continuation: 'resumed' as const };
     }
-  } else reserve();
+    if (needsHerdr(place, next.headless)) {
+      if (!probe) return NEED_HERDR_PING;
+      if (probe.kind === 'no_answer') {
+        if (!promotion) return herdrRetry(probe.reason);
+        promotion.pass.retryHerdr = true;
+        if (queuedStatus && queuedStatus.reason !== HERDR_WAIT_REASON) writeCreateStatus(dir, { ...queuedStatus, reason: HERDR_WAIT_REASON });
+        return false;
+      }
+      const refusal = herdrRefusal(probe);
+      if (refusal) return { ok: false as const, code: refusal.code, error: refusal.stderr };
+    }
+    if (promotion && !claimQueued(dir)) return false;
+    // The final answer is coupled to native resume; leave it open if the preflight refused.
+    writeAnswer();
+    // Retire the old tab before publishing the new working turn.
+    if (tabCli) fs.rmSync(pidFile, { force: true });
+    if (priorSession) fs.unlinkSync(join(dir, jobFiles.session));
+    writeCreateStatus(dir, { state: 'working' });
+    save(next, true);
+    return true;
+  };
+  const { decision: admitted } = await afterHerdrPing(async probe => counted
+    ? withAbstractLock('concurrency', hudHome, () => reserve(probe), { timeoutMs: 10_000 }) : reserve(probe),
+  () => promotion ? promotion.pass.herdr ??= herdrWorkerPreflight() : herdrWorkerPreflight());
+  if (typeof admitted === 'object') return admitted;
+  if (admitted === 'queue_full') return { ok: false, code: admitted };
+  if (!admitted) {
+    ensureWatcher();
+    if (!session.taskClient && !automatic && !promotion) void ensureQueueWatcher(jobCallerPane(current), hudHome);
+    return { ok: true, sent: false, queued: true, job: id, continuation: 'resumed' as const };
+  }
   promotion?.admitted();
   const taskEntry = session.taskClient && !next.batch_flow && !land && !carryTask ? beginTask(next, row.report_mtime, answerRequest) : undefined;
   const result = await launchPlace(next, role, next.place!, dir, message, undefined, undefined, { resume: { ...identity, message } });

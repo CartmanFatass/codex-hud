@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 import { watchCommand } from '../../dist/cli/watch.js';
 import { judge, procStat, REPORT_SETTLED_EXIT } from '../../dist/mcp/cli-judge.js';
 import { sonicState } from '../../dist/worker/sonic-jobs.js';
 import {
   cliState, cliToken, fakeCliWithChild, fixture, publishPiGrace, readCloseReaped, resultValue,
-  taskCall, taskRpc, until, workerClient, writeCliRole, writeRepairPreset,
+  taskCall, taskRpc, until, waitFixtureJob, workerClient, writeCliRole, writeRepairPreset,
 } from '../helpers/thin-mcp-harness.mjs';
 import { writeFixtureFile as write } from '../helpers/thin-mcp-files.mjs';
 
@@ -17,8 +19,8 @@ const starts = (f) => f.commands().filter(({ args }) => args[0] === 'agent' && a
 const dead = (pid) => !procStat(pid) || procStat(pid).state === 'Z';
 const reaped = (job) => !!readCloseReaped(job) && cliState(job.task_dir)?.exit_reason === REPORT_SETTLED_EXIT;
 
-async function cliFixture(t, agent = 'claude', resume_s, role = 'resumable') {
-  const f = await fixture(t);
+async function cliFixture(t, agent = 'claude', resume_s, role = 'resumable', options) {
+  const f = await fixture(t, options);
   write(join(f.env.HOME, 'manual-socket'), '');
   write(join(f.env.HOME, 'tab-seq'), '1');
   writeCliRole(f, role, 20, true, agent);
@@ -83,34 +85,62 @@ test('Imp closes without a read, resumes the exact Claude session, and escalates
   assert.equal(starts(f).at(-1).args.includes('--resume'), false);
 });
 
-test('a closed native resume queues at capacity and keeps its job and session', { timeout: 30_000 }, async t => {
-  const { f, job, worker, report } = await cliFixture(t);
+test('a closed native resume queues at capacity without pinging and keeps its job and session', { timeout: 30_000 }, async t => {
+  let responding = true;
+  const { f, job, worker, report } = await cliFixture(t, 'claude', 1620, 'imp', { herdrPing: reply => { if (responding) reply(); } });
   const dir = job.task_dir, nativeId = cliState(dir).agent_session_id;
   assert.equal(resultValue(await report('Prior native report.')).path, join(dir, 'report.md'));
   f.push(job.job, 'done');
   await until(() => reaped(job) && dead(worker.pid), t.signal);
-  write(f.env.HUD_SETTINGS_PATH, JSON.stringify({ machineCap: 1, autoPrewalk: false }));
-  const blocker = await f.call('hud_create', { role: 'imp', on: 'pi', task: 'Occupy the machine slot.' });
-  assert.equal(blocker.state, 'working');
+  const pings = () => f.socketRequests.filter(req => req.method === 'ping').length;
+  // Exercise reopenJob's answer path with the real tab receipt. Public hud_respond uses
+  // native reopening for headless workers, which do not need Herdr even on the last answer.
+  responding = false;
+  const beforeAnswer = pings(), qa = join(dir, 'qa'), closed = cliState(dir);
+  fs.mkdirSync(qa, { recursive: true });
+  write(join(qa, 'q1.md'), 'First synthetic question.');
+  write(join(qa, 'q2.md'), 'Second synthetic question.');
+  write(join(dir, 'STATUS.json'), JSON.stringify({ ...closed, state: 'waiting_orchestrator' }));
+  const dispatch = new URL('../../dist/mcp/dispatch/orchestrator.js', import.meta.url).href;
+  const store = new URL('../../dist/mcp/store/job-store.js', import.meta.url).href;
+  const script = `import { resumeJob } from ${JSON.stringify(dispatch)};
+    import { findJob, readRow } from ${JSON.stringify(store)};
+    const job = findJob(${JSON.stringify(job.job)}), { status, row } = readRow(job, false);
+    console.log(JSON.stringify(await resumeJob(job, status, row, 'Synthetic answer.', 'answer:q1', 'answer:q1', false, false, 'q1')));`;
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script], { cwd: f.root, env: f.env, encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(stdout), { ok: true, written: true });
+  assert.equal(fs.readFileSync(join(qa, 'q1.answer.md'), 'utf8'), 'Synthetic answer.');
+  assert.equal(fs.existsSync(join(qa, 'q2.answer.md')), false);
+  assert.equal(pings(), beforeAnswer);
+  fs.rmSync(qa, { recursive: true });
+  write(join(dir, 'STATUS.json'), JSON.stringify(closed));
+
+  write(f.env.HUD_SETTINGS_PATH, JSON.stringify({ roleCaps: { imp: 1 }, autoPrewalk: false }));
+  const blocker = waitFixtureJob(f, 1);
   const startCount = starts(f).length;
+  const beforeSend = pings();
   const send = () => f.call('hud_send', { job: job.job, text: 'Continue the original native session.', message_key: 'queued-turn' });
   const queued = await send();
   assert.equal(queued.queued, true);
   assert.equal(queued.continuation, 'resumed');
   assert.equal(queued.job, job.job);
   assert.equal((await send()).queued, true, 'the same key must not enqueue again');
-  assert.match((await f.call('hud_read', { job: job.job })).reason, /Machine worker cap/);
+  assert.match((await f.call('hud_read', { job: job.job })).reason, /imp.*cap/i);
   assert.equal(starts(f).length, startCount);
+  assert.equal(pings(), beforeSend);
   assert.equal(cliState(dir).state, 'queued');
   assert.equal(fs.readFileSync(join(dir, 'report.md'), 'utf8').trim(), 'Prior native report.');
+  assert.equal(json(dir, 'job.json').queued_resume.message, 'Continue the original native session.');
+  responding = true;
   const resumed = fakeCliWithChild(t, f);
-  await publishPiGrace(t, blocker, null);
+  blocker.status('done');
   await until(() => cliState(dir)?.pid === resumed.pid && json(dir, 'job.json').send_outcomes?.at(-1)?.exit_code === 0,
     8000, 'watcher did not start the queued native turn').catch(error => assert.fail(`${error}; ${JSON.stringify(cliState(dir))}`));
   assert.equal(starts(f).length, startCount + 1);
   const args = starts(f).at(-1).args;
   assert.equal(args[args.indexOf('--resume') + 1], nativeId);
   assert.equal(json(dir, 'job.json').queued_resume, undefined);
+
 });
 
 test('same-id oracle continuations replace the citation facts in the receipt and digest', { timeout: 60000 }, async t => {

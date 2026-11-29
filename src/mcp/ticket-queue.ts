@@ -21,6 +21,7 @@ import { activeLand, landAttempt, landFile, readLand, type LandFlow } from './la
 import { checkFeatureTickets, checkTicketPaths, declaredReadyTickets, registeredTicketRepo, ticketObjectiveOwner, ticketReadiness } from './local-tickets.js';
 import { dispatchBase, resolveWorkspace } from './dispatch/proc.js';
 import { BUNDLED_ROOT, jobFiles } from './paths.js';
+import type { JobStatus } from './job-contracts.js';
 import { jobCache } from './store/job-store.js';
 import { ensureJobWatcher } from './watch-pid.js';
 import {
@@ -101,8 +102,8 @@ function requireRoles(home: string, root: string, needed: Set<string>, env: Node
 function launchFailed(home: string, job: string | undefined) {
   if (!job) return false;
   try {
-    const status = readJsonFile(join(home, 'jobs', job, jobFiles.status)) as { state?: string; exit_reason?: string } | null;
-    return status?.state === 'failed' && ['dispatch_failed', 'herdr_fork_required', 'herdr_no_endpoint', 'untrusted_cwd', 'unsupported_harness', 'invalid_arguments'].includes(status.exit_reason ?? '');
+    const status = readJsonFile(join(home, 'jobs', job, jobFiles.status)) as JobStatus | null;
+    return status?.state === 'failed' && status.pre_input === true && !status.launch_unknown;
   } catch { return false; }
 }
 function jobCreatedAtMs(home: string, job: string): number | null {

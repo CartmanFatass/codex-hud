@@ -620,7 +620,7 @@ test('a resumed queue redispatches a launch failure with the original dispatcher
   const { flow } = await start(dispatcher.id);
   const [first] = await f.jobs(flow, 1);
   assert.deepEqual(f.job(first).dispatcher, dispatcher);
-  writeFixtureFile(join(f.dir(first), 'STATUS.json'), JSON.stringify({ state: 'failed', exit_reason: 'dispatch_failed', error: 'synthetic checkout timeout', ended_at: new Date().toISOString() }));
+  writeFixtureFile(join(f.dir(first), 'STATUS.json'), JSON.stringify({ state: 'failed', pre_input: true, exit_reason: 'dispatch_failed', error: 'synthetic pre-input failure', ended_at: new Date().toISOString() }));
   assert.equal((await f.end(flow)).state, 'failed');
   const { flow: resumed } = await start('00000000-0000-4000-8000-000000000043');
   const [again] = await f.jobs(resumed, 1);
@@ -644,6 +644,38 @@ test('hud_tickets run starts a new attempt after a failed Herdr preflight', { ti
   const [again] = await f.jobs(resumed, 1);
   assert.notEqual(again, first);
   assert.equal(f.job(again).ticket, 'sample/01');
+});
+
+test('a fresh ticket run replays proved pre-input failures but not unknown launches', { timeout: 30_000 }, async t => {
+  for (const code of ['workspace_not_found', 'agent_start_failed']) await t.test(code, async t => {
+    const f = await project(t, { done: [2, 3] });
+    const flag = join(f.env.HOME, 'fail-start');
+    writeFixtureFile(flag, JSON.stringify({ error: { code, message: 'Synthetic start rejection' } }));
+    const failed = await f.end((await f.start(1)).flow);
+    assert.equal(failed.state, 'failed');
+    const first = failed.tickets[0].job;
+    const status = f.status(first);
+    assert.equal(status.exit_reason, code);
+    assert.equal(fs.existsSync(join(f.dir(first), 'SESSION.txt')), false);
+    fs.unlinkSync(flag);
+
+    const { flow } = await f.start(1);
+    assert.notEqual(flow, failed.flow);
+    if (code === 'workspace_not_found') {
+      assert.equal(status.pre_input, true);
+      const [again] = await f.jobs(flow, 1);
+      assert.notEqual(again, first);
+      assert.equal(f.job(again).ticket, 'sample/01');
+      await until(() => f.job(again).dispatch_exit_code === 0, t.signal);
+    } else {
+      assert.equal(status.pre_input, undefined);
+      assert.ok(status.launch_unknown);
+      const ended = await f.end(flow);
+      assert.equal(ended.state, 'failed');
+      assert.deepEqual(ended.tickets.map(item => item.job), [first]);
+      assert.equal(f.socketRequests.filter(req => req.method === 'agent.start').length, 1);
+    }
+  });
 });
 
 test('a recovered queue intent with an old scratch path dispatches by ticket ID', { timeout: 30_000 }, async t => {

@@ -45,7 +45,7 @@
       "number": 2,
       "title": "Herdr preflight repair: pre-launch evidence for ticket reruns; direct/queued policy through fallback; resume queues before probing",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -59,27 +59,34 @@
         {
           "id": 1,
           "text": "A fresh hud_tickets run after a Herdr pre-spawn rejection with a code outside the old allowlist (e.g. workspace_not_found) starts a new job; a launch-unknown failure is still not replayed automatically; ticket-queue no longer decides from a list of error-code strings",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "A direct hud_create whose Herdr probe first happens at a fallback place and gets no answer returns retryable herdr_no_answer, writes no queued receipt and records no failed job; a queued admission in the same situation stays queued",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "With the role cap full and the ping withheld, hud_send to a resumable closed job queues the continuation on the same job (queued: true) without probing; answering one of several open questions does not probe Herdr",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "npm test, npm run test:mjs and check:fixtures pass",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T17:59:29.376Z",
+        "job": "j64c5e8c23289caf6",
+        "flow": "f64c5e8c23289caf6",
+        "replay_base": "a2ebdcb1dbe17364a617da7a46c8f889d1b981b5",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T17:08:25.821Z",
-      "updated_at": "2026-11-29T17:08:25.821Z"
+      "updated_at": "2026-11-29T17:59:29.376Z"
     }
   ]
 }

@@ -211,6 +211,7 @@ export type JobStatus = {
   updated_at?: string;
   exit_reason?: string | null;
   error?: string | null;
+  pre_input?: true; // Dispatch proved no worker input was delivered.
   launch_unknown?: string;
   blocked?: boolean;
   blocked_at?: string;

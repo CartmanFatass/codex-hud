@@ -701,20 +701,21 @@ test('a pre-input headless launch failure falls through to a tab on the standard
   assert.equal(receipt(result).model, 'synthetic/daily');
 });
 
+const headlessRejectProbe = `
+  import fs from 'node:fs';
+  import { join } from 'node:path';
+  import { syncBuiltinESMExports } from 'node:module';
+  const open = fs.openSync;
+  fs.openSync = function(path, ...rest) {
+    if (typeof path === 'string' && path.endsWith('stdout.jsonl') && fs.existsSync(join(process.env.HOME, 'fail-headless-open'))) {
+      throw new Error('Synthetic headless runner pre-input failure');
+    }
+    return open.call(this, path, ...rest);
+  };
+  syncBuiltinESMExports();
+`;
+
 test('standard/headless falls back to the active tab on validation or pre-input rejection', async t => {
-  const headlessRejectProbe = `
-    import fs from 'node:fs';
-    import { join } from 'node:path';
-    import { syncBuiltinESMExports } from 'node:module';
-    const open = fs.openSync;
-    fs.openSync = function(path, ...rest) {
-      if (typeof path === 'string' && path.endsWith('stdout.jsonl') && fs.existsSync(join(process.env.HOME, 'fail-headless-open'))) {
-        throw new Error('Synthetic headless runner pre-input failure');
-      }
-      return open.call(this, path, ...rest);
-    };
-    syncBuiltinESMExports();
-  `;
   const { f } = await setup(t, body => answer(body, 'standard', 'headless'), { probe: headlessRejectProbe });
   role(f, routing);
   const rejectFlag = join(f.env.HOME, 'fail-headless-open');
@@ -736,6 +737,42 @@ test('standard/headless falls back to the active tab on validation or pre-input 
   await until(() => read(join(delivered.task_dir, 'STATUS.json')).state === 'failed', t.signal);
   assert.equal(receipt(delivered).route.mode, 'headless');
   assert.equal(receipt(delivered).attempts.length, 1);
+});
+
+test('an unanswered tab fallback is retryable for direct creates but waits for ticket admission', { timeout: 30_000 }, async t => {
+  let responding = false;
+  const f = await setupWorkflowProject(t, { count: 1, fixtureOptions: {
+    probe: headlessRejectProbe, herdrPing: reply => { if (responding) reply(); },
+  } });
+  const api = await fakeDecisionServer(t, body => answer(body, 'standard', 'headless'));
+  configureFakeDecision(f, api.baseUrl);
+  role(f, routing);
+  settings(f);
+  write(join(f.env.HOME, 'fail-headless-open'), '');
+
+  const direct = () => create(f, 'Synthetic direct fallback.', { request_key: 'direct-fallback', isolation: 'worktree' });
+  const reply = await direct();
+  assert.equal(reply.ok, false);
+  assert.equal(reply.code, 'herdr_no_answer');
+  assert.equal(reply.retryable, true);
+  assert.deepEqual(fs.readdirSync(join(f.home, 'jobs')).filter(id => /^j[0-9a-f]{16}$/.test(id)), []);
+  assert.deepEqual(fs.readdirSync(`${f.root}-wt`), []);
+
+  const module = new URL('../../dist/mcp/dispatch/orchestrator.js', import.meta.url).href;
+  const script = `import { dispatchTicketJob } from ${JSON.stringify(module)};
+    console.log(JSON.stringify(await dispatchTicketJob({ role: 'imp', ticket: 'sample/01', request_key: 'queued-fallback' }, process.env.HERDR_PANE_ID)));`;
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    '--import', `data:text/javascript,${encodeURIComponent(headlessRejectProbe)}`, '--input-type=module', '-e', script,
+  ], { cwd: f.root, env: f.env, encoding: 'utf8' });
+  const queued = JSON.parse(stdout);
+  assert.equal(queued.queued, true, stdout);
+  assert.match(read(join(queued.task_dir, 'STATUS.json')).reason, /Herdr did not answer ping; retrying/);
+  assert.match(receipt(queued).attempts[0].reason, /Synthetic headless runner pre-input failure/);
+  assert.equal(f.socketRequests.some(req => req.method === 'agent.start'), false);
+
+  responding = true;
+  assert.equal((await direct()).state, 'working');
+  await until(() => receipt(queued).dispatch_exit_code === 0, t.signal);
 });
 
 test('API error and timeout are visible; explicit headless wins and asks only for tier', { timeout: 18000 }, async t => {
