@@ -125,8 +125,8 @@ test('hud_create marks a pre-spawn budget rejection exhausted and tries the next
   const job = await f.call('hud_create', { role: 'fallback-check', request_key: 'fallback', task: 'Synthetic fallback.' });
   assert.equal(job.state, 'working');
   assert.deepEqual(job.attempts, [
-    { index: 0, place: 'cli/grok (synthetic-first)', reason: `invalid_request: ${reason}` },
-    { index: 1, place: 'pi (synthetic/second)' },
+    { index: 0, place: 'cli/grok (synthetic-first)', key: 'cli:grok:synthetic-first', reason: `invalid_request: ${reason}` },
+    { index: 1, place: 'pi (synthetic/second)', key: 'pi:synthetic/second', thinking: 'high' },
   ]);
   assert.equal(job.used_place, 'pi (synthetic/second)');
   assert.deepEqual(fs.readdirSync(join(f.env.HUD_HOME, 'jobs')), [job.job]);
@@ -147,8 +147,8 @@ test('Pi quota refusals mark the full configured provider and local model', asyn
   const f = await fixture(t);
   const model = 'anthropic/claude-fixture', fallback = 'openai/gpt-fixture';
   fallbackRole(f, 'quota-check', [
-    { harness: 'pi', model: `openrouter/${model}` },
-    { harness: 'pi', model: fallback },
+    { harness: 'pi', model: `openrouter/${model}`, thinking: 'none' },
+    { harness: 'pi', model: fallback, thinking: 'high' },
   ]);
   writeFixtureFile(join(f.env.HOME, 'quota-pi-model'), `openrouter/${model}`);
   const create = task => f.call('hud_create', { role: 'quota-check', task });
@@ -156,8 +156,13 @@ test('Pi quota refusals mark the full configured provider and local model', asyn
   const { places } = JSON.parse(fs.readFileSync(join(f.env.HUD_HOME, 'exhausted.json')));
   assert.deepEqual(Object.keys(places), [`pi:openrouter/${model}`]);
   assert.match(job.attempts[0].reason, /HTTP 429/);
+  assert.deepEqual(job.attempts.map(attempt => [attempt.key, attempt.thinking]), [
+    [`pi:openrouter/${model}`, 'off'], [`pi:${fallback}`, 'high'],
+  ]);
   assert.equal(job.used_place, `pi (${fallback})`);
-  assert.deepEqual((await create('Skip the exhausted model.')).attempts, [{ index: 1, place: `pi (${fallback})` }]);
+  assert.deepEqual((await create('Skip the exhausted model.')).attempts, [
+    { index: 1, place: `pi (${fallback})`, key: `pi:${fallback}`, thinking: 'high' },
+  ]);
 });
 
 test('create refuses caller Pi placement flags and does not inherit placement overrides on role change', async t => {
@@ -365,8 +370,8 @@ test('hud_create retains every pre-input cause on one failed job and stays withi
   assert.equal(job.state, 'failed');
   assert.equal(job.used_place, null);
   assert.deepEqual(job.attempts, [
-    { index: 0, place: 'cli/grok (synthetic-first)', reason: trust },
-    { index: 1, place: 'pi (synthetic/second)', reason: 'invalid_request: synthetic Pi launcher failure' },
+    { index: 0, place: 'cli/grok (synthetic-first)', key: 'cli:grok:synthetic-first', reason: trust },
+    { index: 1, place: 'pi (synthetic/second)', key: 'pi:synthetic/second', thinking: 'high', reason: 'invalid_request: synthetic Pi launcher failure' },
   ]);
   assert.ok(job.reason.includes(trust) && job.reason.includes('synthetic Pi launcher failure'));
   assert.deepEqual(fs.readdirSync(join(f.env.HUD_HOME, 'jobs')), [job.job]);

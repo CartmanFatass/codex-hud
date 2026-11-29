@@ -29,6 +29,10 @@ import { identityQuotaKey, modelIdentity, piModelKey, piProviderId, piProviderKe
 import { classifyPool, poolMatchInput } from './pool.js';
 import { readPlacementSettings } from '../../settings.js';
 export { subscriptionPool } from './pool.js';
+export { plan, placementIntent, readFrozenPlan, validPiArgs, type Seat } from './plan.js';
+export { projectAttempt, decodeJobPlacement, finalizeAttempt, legacyPiConflict, attemptPoolInput, receiptLabel,
+  type Attempt, type LaunchRole } from './attempt.js';
+export { classifyPool } from './pool.js';
 export { piModelKey, piProviderKey, piProviderSwitch, qualifiedPiProvider, splitPiModel, switchIds, placeSwitch, placeKey, quotaKey } from './identity.js';
 
 export {
@@ -501,7 +505,7 @@ function mergeHarnessDefaults(base: Record<string, unknown>, override: Record<st
   }
   return result;
 }
-function missingCommand(place: RolePlace, has: (command: string) => boolean): string | undefined {
+export function missingCommand(place: RolePlace, has: (command: string) => boolean): string | undefined {
   if (place.harness === 'pi') return has('pi') ? undefined : 'pi';
   if (place.harness === 'cli') {
     if (!has('herdr')) return 'herdr';
@@ -876,7 +880,7 @@ export function roleRegistry(
     }));
     return { configured, context, view, invalid: invalid(), catalog: context.catalog(loaded().ownerRuns) };
   }
-  function assignment(role: Role, nowMs = Date.now(), overrideModel?: string, context = routing(nowMs), choice?: ChainChoice,
+  function selection(role: Role, nowMs = Date.now(), overrideModel?: string, context = routing(nowMs), choice?: ChainChoice,
     inheritedModel = false) {
     const stored = sources.get(role);
     const layer = stored?.layers.at(-1);
@@ -891,10 +895,10 @@ export function roleRegistry(
         canContinue = Boolean(layer?.raw.can_continue);
       } else if (choice.source) source = choice.source;
     }
-    const evaluated = evaluatePlaces(run.map((configured, index) => {
-      const value = overrideModel !== undefined && configured.harness !== 'bro'
-        ? resolvePlace(role, { ...configured, model: overrideModel }, source, context, origins.get(configured), overrideModel)
-        : placeView(role, configured, context, source);
+    const values = run.map(configured => overrideModel !== undefined && configured.harness !== 'bro'
+      ? resolvePlace(role, { ...configured, model: overrideModel }, source, context, origins.get(configured), overrideModel)
+      : placeView(role, configured, context, source));
+    const evaluated = evaluatePlaces(values.map((value, index) => {
       const { place, model, thinking, state_trust, key, mark, missing, switch_ids, provider, provider_source } = value;
       return { index, place, model, thinking, state_trust, key, until: mark?.until, quota_reason: mark?.reason,
         missing, switch_ids, provider, provider_source };
@@ -903,7 +907,7 @@ export function roleRegistry(
     const activeEntry = chosen ?? evaluated[0];
     const active = activeEntry?.place ?? { harness: role.harness };
     const { model, thinking } = activeEntry ?? { model: { value: null, source: null }, thinking: { value: null, source: null } };
-    return {
+    return { values, effective: {
       ...role,
       harness: active.harness,
       pi_role: active.harness === 'pi' ? (active.pi_role ?? role.instructions) : undefined,
@@ -949,8 +953,9 @@ export function roleRegistry(
       exhausted: evaluated.flatMap(({ place, key, until, quota_reason }) =>
         until ? [{ place, key, until, reason: quota_reason! }] : []
       ),
-    };
+    } };
   }
+  const assignment = (...args: Parameters<typeof selection>) => selection(...args).effective;
   function convention() {
     const info = project();
     const paths = [
@@ -1074,7 +1079,7 @@ export function roleRegistry(
       p.run.some(place => localPlace(placeReason(place, next.instructions, false).harness)))) next.can_continue = false;
     writeRoleRecord(rolesDir, target, next, owner ? raw : null);
   }
-  return { roles, invalid, invalidRole, assignment, routing, snapshot, placeView, convention, project, projectConfigIgnored,
+  return { roles, invalid, invalidRole, assignment, selection, routing, snapshot, placeView, convention, project, projectConfigIgnored,
     revision, editableRun, roleRefusals, assertEditable, savePreset, setOptionalRoleEnabled };
 }
 

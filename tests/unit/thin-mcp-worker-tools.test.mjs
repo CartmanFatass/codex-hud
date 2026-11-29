@@ -469,7 +469,7 @@ test('worker MCP resolves its non-default HUD home and skips interactive places 
   fallbackRole(f, 'sonic');
   const sonic = resultValue(await call('hud_sonic', { task: 'Synthetic child.' }));
   assert.deepEqual(sonic.attempts, [
-    { index: 1, place: 'pi (synthetic/second)' },
+    { index: 1, place: 'pi (synthetic/second)', key: 'pi:synthetic/second', thinking: 'high' },
   ]);
   assert.equal(sonic.used_place, 'pi (synthetic/second)');
   assert.deepEqual(fs.readdirSync(join(parent.task_dir, '.sonic')), [sonic.job]);

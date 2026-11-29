@@ -7,7 +7,7 @@ import { implicitPiProfile } from '../../roles/pi-defaults.js';
 import { isAbsolute, join, dirname } from 'node:path';
 import { jobCallerPane } from '../../roles/job-pane.js';
 import { herdrId } from '../../roles/herdr-run.js';
-import { executablePath, type Role, type RolePlace } from '../../roles/roster.js';
+import { executablePath, type LaunchRole, type RolePlace } from '../../roles/roster.js';
 import { writePrivateFile } from '../../utils/atomic-fs.js';
 import { briefPrompt } from '../brief-prompt.js';
 import type { Job } from '../job-contracts.js';
@@ -47,12 +47,12 @@ function skillReason(path: string): string | null {
   }
 }
 /** Role skill dirs and the worker prompt, after `--` and before the caller's `pi_args`. */
-function piSkillArgs(job: Job, role: Role, place: RolePlace): string[] {
+function piSkillArgs(job: Job, role: LaunchRole, place: RolePlace): string[] {
   const gate = registry(roleCwd(job)).project();
   const role_skills: { name: string; path: string }[] = [];
   const skipped_skills: { name: string; reason: string }[] = [];
   const args: string[] = [];
-  for (const name of place.skills ?? role.skills ?? []) {
+  for (const name of place.skills ?? []) {
     if (!isAbsolute(name)) {
       if (!gate.registered) {
         skipped_skills.push({ name, reason: 'unresolved' });
@@ -90,7 +90,7 @@ function piSkillArgs(job: Job, role: Role, place: RolePlace): string[] {
   job.worker_prompt = worker_prompt;
   return args;
 }
-export async function dispatchPi(job: Job, role: Role, place: RolePlace, task: string, resume?: NativeResume): Promise<DispatchResult> {
+export async function dispatchPi(job: Job, role: LaunchRole, place: RolePlace, task: string, resume?: NativeResume): Promise<DispatchResult> {
   const dir = directory(job.job);
   let directIdentity: DirectStartIdentity | undefined;
   let directStartSent = false;
@@ -105,7 +105,10 @@ export async function dispatchPi(job: Job, role: Role, place: RolePlace, task: s
     return Promise.resolve({ ...result, preInput: true, cleanupFailed: false });
   };
   try {
-    const resources = job.selection_advisor ? [] : piSkillArgs(job, role, place);
+    const resources = job.selection_advisor ? [] : resume && (job.placement || job.role_skills || job.worker_prompt !== undefined)
+      ? [...(job.role_skills ?? []).flatMap(({ path }) => ['--skill', path]),
+        ...(job.worker_prompt ? ['--append-system-prompt', job.worker_prompt] : [])]
+      : piSkillArgs(job, role, place);
     const piBin = executablePath('pi');
     if (!piBin) throw new Error('pi not found on PATH');
     const sessionFile = job.headless && job.role !== 'sonic' ? resume?.file ?? join(dir, 'sessions', `${job.job}.jsonl`) : undefined;
@@ -136,7 +139,9 @@ export async function dispatchPi(job: Job, role: Role, place: RolePlace, task: s
       }
       return { exit_code: 0, stdout: '', stderr: '' };
     }
-    const effortSource = place.thinking !== undefined ? 'orchestrator' : undefined;
+    const requested = job.placement?.requestedThinking;
+    const fromProfile = requested?.source?.startsWith('pi_role:') && requested.value === place.thinking;
+    const effortSource = place.thinking !== undefined && !fromProfile ? 'orchestrator' : undefined;
     const piArgs = piWorkerArgv(hudHome, dir, job, role, profile, resources, undefined, resume?.file, effortSource);
     const owner = jobCallerPane(job);
     const name = `${job.job}-primary`;

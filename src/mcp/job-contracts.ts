@@ -4,6 +4,7 @@ import type { CouncilGrant } from '../roles/council-grant.js';
 import type { CliAgent } from '../roles/cli-kinds.js';
 import type { Role, RolePlace, RouteMode, RouteTier, piSwitches } from '../roles/roster.js';
 import type { QuietDecision } from './quiet-decision.js';
+import type { Attempt } from '../roles/resolved-place/index.js';
 import type { SonicLimits } from './sonic-policy.js';
 import type { ObjectiveLink } from '../collectors/objectives.js';
 
@@ -43,7 +44,7 @@ export type PoolPick = {
   ms: number;
   dropped?: PoolDroppedEntry[];
 };
-export type LaunchAttempt = { index: number; place: string; reason?: string; thinking?: string };
+export type LaunchAttempt = { index: number; place: string; key?: string; reason?: string; thinking?: string };
 export type ResumeFailure = { at: string; place: string; code: string; reason: string };
 export type JobSession = { harness: 'pi' | CliAgent; id: string; path?: string };
 export type StopOrigin = { actor: 'mcp' | 'panel' | 'pane_vanished'; prior_state: string; at: string };
@@ -71,7 +72,7 @@ export interface Job extends PiOptions {
   created_at: string;
   queued_at?: string;
   queued_resume?: { status: JobStatus; message: string; matchKey: string; explicitKey?: string; batch: boolean; automatic: boolean };
-  queued_seat?: RolePlace;
+  queued_seat?: RolePlace | Attempt;
   imp_preset?: string | null;
   route?: JobRoute;
   scout_question?: string; // Legacy queued jobs only.
@@ -141,9 +142,11 @@ export interface Job extends PiOptions {
   worktree_removed_at?: string;
   worktree_kept_reason?: string;
   worktree_checked_head?: string;
+  placement?: Attempt;
+  placement_error?: string;
   place?: RolePlace;
   /** A slot can be reserved before launch; `place` is evidence that an attempt began. */
-  reserved_place?: { model: string | null; place: Pick<RolePlace, 'model' | 'agent' | 'provider'> };
+  reserved_place?: { model: string | null; place: Pick<RolePlace, 'model' | 'agent' | 'provider'>; placement?: Attempt };
   place_key?: string;
   exhaustion_marked?: boolean;
   bro?: RolePlace;

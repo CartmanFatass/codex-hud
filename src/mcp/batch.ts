@@ -14,7 +14,8 @@ import { legacyRolePlacement } from '../tickets/store.js';
 import { withAbstractLock } from '../utils/abstract-lock.js';
 import { writeJsonPrivate } from '../utils/atomic-fs.js';
 import { assembleContext, jobCwd, measureInput, readBriefFile, required, type Args } from './dispatch/context.js';
-import { evenPlanner, launchPlan, registry } from './dispatch/places.js';
+import { evenPlanner, registry } from './dispatch/places.js';
+import { plan as planPlacement } from '../roles/roster.js';
 import { defaultImpRoute, impPlacementSettings, pickImpRoute } from './imp-routing.js';
 import type { Job } from './job-contracts.js';
 import { BUNDLED_ROOT } from './paths.js';
@@ -96,7 +97,7 @@ export async function startBatch(home: string, pane: string | null, args: Args, 
     // during submission cannot remove a preset from this batch's pilot coverage.
     const seed = pool && (role === 'imp' || role === 'sonic') ? (await evenPlanner(found, chain, args, routing, role, pool)())?.route : undefined;
     const cycle = seed && pool ? [...new Set(pool)].filter(preset => chain.presets?.some(p => p.name === preset) &&
-      launchPlan(found, chain, Date.now(), args, routing, undefined, undefined, { ...seed, preset }).candidates.length) : [];
+      planPlacement({ registry: found, role: chain, now: Date.now(), context: routing }, { args, route: { ...seed, preset } }).candidates.length) : [];
     const first = Math.max(0, cycle.indexOf(seed?.preset ?? ''));
     const project = found.project();
     const context = await assembleContext(args, cwd, false, project);
@@ -119,7 +120,7 @@ export async function startBatch(home: string, pane: string | null, args: Args, 
       const preset = route.preset !== undefined ? route.preset : route.tier !== 'standard' ? chain.routing?.[route.tier]?.preset ?? currentPreset(chain) : currentPreset(chain);
       // Pin the actual preset, not a tier which might silently fall back or be reassigned after the pilot.
       const pinned = { ...route, tier: 'standard' as const, preset };
-      const plan = launchPlan(found, chain, Date.now(), args, routing, undefined, undefined, pinned);
+      const plan = planPlacement({ registry: found, role: chain, now: Date.now(), context: routing }, { args, route: pinned });
       if (!plan.candidates.length) throw Error(`no_available_place: ${preset ?? role}`);
       const places = chain.presets?.find(p => p.name === preset)?.run ?? chain.run;
       browser ||= places.some(place => place.harness === 'bro');

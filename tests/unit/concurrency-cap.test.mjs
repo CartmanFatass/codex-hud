@@ -149,7 +149,7 @@ test('pinned Pi provider and local model control subscription admission and the 
   fs.mkdirSync(join(f.env.HUD_HOME, 'roles'), { recursive: true });
   const model = 'anthropic/claude-fixture';
   const pi = { harness: 'pi', pi_role: 'implementer' };
-  const run = [{ ...pi, model: `openrouter/${model}` }];
+  const run = [{ ...pi, model: `OpenRouter/${model}` }];
   writeFixtureFile(join(f.env.HUD_HOME, 'roles', 'imp.json'), JSON.stringify({
     role: 'imp', can_continue: true, run, active_preset: 'configured', presets: [
       { name: 'configured', run }, { name: 'direct', run: [{ ...pi, model }] },
@@ -160,15 +160,18 @@ test('pinned Pi provider and local model control subscription admission and the 
   assert.equal((await create('Fill direct Claude pool.', { preset: 'direct' })).state, 'working');
   const first = await create('Fill OpenRouter separately.');
   assert.equal(first.state, 'working', JSON.stringify(first));
+  writeHudSettings(f, { pools: { claude: 1, migrated: 1 }, poolModels: { [model]: 'claude', 'openrouter/anthropic/*': 'migrated' }, impPlacement: 'fixed' });
   const queued = await create('Wait for the OpenRouter slot.');
   assert.equal(queued.state, 'queued', JSON.stringify(queued));
-  assert.match(queued.reason, /pool router is full/);
+  assert.match(queued.reason, /pool migrated is full/, 'occupancy is classified under the new policy too');
   assert.deepEqual(queued.attempts, []);
   await publishPiGrace(t, first, null);
   await until(() => cliState(queued.task_dir)?.state === 'working', t.signal);
   const receipt = JSON.parse(fs.readFileSync(join(queued.task_dir, 'job.json')));
-  assert.deepEqual([receipt.model, receipt.place.model, receipt.place_key], [`openrouter/${model}`, `openrouter/${model}`, `pi:openrouter/${model}`]);
-  assert.match((await create('OpenRouter slot is occupied again.')).reason, /pool router is full/);
+  assert.deepEqual([receipt.model, receipt.place.model, receipt.place_key], [`OpenRouter/${model}`, `OpenRouter/${model}`, `pi:openrouter/${model}`]);
+  assert.deepEqual(receipt.placement.identity, { kind: 'pi-qualified', providerKey: 'openrouter', localExact: model });
+  assert.deepEqual([receipt.placement.poolMatchInput.model, receipt.placement.poolKey], [`OpenRouter/${model}`, 'migrated']);
+  assert.match((await create('The glob also groups an exact-local variant.', { model: 'openrouter/anthropic/Claude-fixture' })).reason, /pool migrated is full/);
 });
 
 test('machine cap spans model families and unpooled workers; only the Sonic role cap blocks Sonic', { timeout: 25000 }, async t => {

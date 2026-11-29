@@ -10,7 +10,7 @@ import { computeQueuePositions, queuedTimestamp } from '../../roles/concurrency.
 import { filterTimedOutQuestions, JobIndexCache, JOB_ID_RE, type CachedJsonResult } from '../../roles/job-index-cache.js';
 import { currentReportCitations } from '../../roles/sonic-citations.js';
 import { jobCallerPane } from '../../roles/job-pane.js';
-import { recordFailureExhaustion } from '../../roles/roster.js';
+import { decodeJobPlacement, recordFailureExhaustion } from '../../roles/roster.js';
 import { readJsonFile, readFileBounded } from '../../utils/atomic-fs.js';
 import { firstReportProse } from '../../utils/report-summary.js';
 import type { Job, JobStatus } from '../job-contracts.js';
@@ -50,10 +50,10 @@ export function slice(file: string, limit: number): { text: string; truncated: b
     throw error;
   }
 }
-function unwrapCachedJson<T>(res: CachedJsonResult<T>, fallbackFile: string): T | null {
+function unwrapCachedJob(res: CachedJsonResult<Job>, fallbackFile: string): Job | null {
   if (res.status === 'ok') return res.value;
   if (res.status === 'missing') return null;
-  if (res.status === 'truncated') return json<T>(fallbackFile);
+  if (res.status === 'truncated') return decodeJobPlacement(json<Job>(fallbackFile)) as Job | null;
   throw res.error;
 }
 export function readCachedStatus(id: string): { status: JobStatus | null; at: number | null } {
@@ -134,11 +134,11 @@ export function jobs(onMissing?: () => void): Job[] {
 }
 export function findJob(id: string): Job | null {
   if (!JOB_ID_RE.test(id)) return null;
-  return unwrapCachedJson(jobCache.readJob<Job>(id), join(directory(id), jobFiles.job));
+  return unwrapCachedJob(jobCache.readJob<Job>(id), join(directory(id), jobFiles.job));
 }
 export function findJobMutable(id: string): Job | null {
   if (!JOB_ID_RE.test(id)) return null;
-  return unwrapCachedJson(jobCache.readJobMutable<Job>(id), join(directory(id), jobFiles.job));
+  return unwrapCachedJob(jobCache.readJobMutable<Job>(id), join(directory(id), jobFiles.job));
 }
 export function primary(id: string): string | null {
   return jobCache.readSession(id)?.fields.primary ?? null;

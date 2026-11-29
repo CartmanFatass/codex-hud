@@ -26,7 +26,16 @@ async function waitScout(f, target, signal) {
 test('watcher adopts the killed inline prewalk, binds the live scout and launches exactly one reserved target', { timeout: 30000 }, async t => {
   const f = await fixture(t), home = f.env.HUD_HOME;
   sonicTask(f);
-  const target = await f.call('hud_create', { role: 'imp', task: 'Implement synthetic example.', scouts });
+  const model = 'Lab/A/B:High';
+  const target = await f.call('hud_create', { role: 'imp', task: 'Implement synthetic example.', model, thinking: 'low', scouts });
+  const reserved = read(join(target.task_dir, 'job.json'));
+  assert.equal(reserved.place, undefined, 'reservation is not evidence of an attempt');
+  assert.equal(reserved.reserved_place.placement.key, 'pi:lab/A/B:High');
+  const frozen = read(join(home, 'flows', target.job, 'manifest.json')).launch;
+  assert.deepEqual(Object.keys(frozen.chain).sort(), ['role']);
+  assert.deepEqual(frozen.plan.candidates[0].prepared, reserved.reserved_place.placement);
+  fs.mkdirSync(join(home, 'roles'), { recursive: true });
+  fs.writeFileSync(join(home, 'roles/imp.json'), JSON.stringify({ role: 'imp', instructions: 'reviewer', run: [{ harness: 'pi', model: 'other/changed' }] }));
   const run = () => read(join(home, 'flows', `${target.job}.json`));
   const scout = await waitScout(f, target, t.signal), { pid, host } = run();
   assert.equal(host, 'mcp'); assert.equal(run().steps.target.state, 'waiting');
@@ -41,6 +50,9 @@ test('watcher adopts the killed inline prewalk, binds the live scout and launche
   const receipt = read(join(target.task_dir, 'job.json'));
   assert.deepEqual(receipt.from_jobs, [scout.job]); assert.equal(receipt.scout_state, 'done');
   assert.equal(receipt.dispatch_exit_code, 0); assert.equal(receipt.attempts.length, 1);
+  assert.deepEqual(receipt.placement, frozen.plan.candidates[0].prepared);
+  assert.equal(receipt.reserved_place, undefined);
+  assert.deepEqual([receipt.model, receipt.thinking, receipt.place.pi_role], [model, 'low', 'implementer']);
   assert.deepEqual(fs.readdirSync(join(home, 'jobs')).sort(), [scout.job, target.job].sort());
   assert.equal(f.commands().filter(c => c.command === 'herdr' && c.args[0] === 'agent' && c.args[1] === 'start' && c.args[2] === `${target.job}-primary`).length, 1);
 });
@@ -55,6 +67,16 @@ test('closing MCP stdin leaves the live scout adoptable across restart', { timeo
   assert.equal(run().host, 'mcp');
   assert.equal(run().steps.scouts.state, 'running');
   assert.equal(read(join(scoutDir, 'STATUS.json')).state, 'working');
+  // Pre-version manifests had an assignment plus prepared options per candidate.
+  const manifest = join(home, 'flows', target.job, 'manifest.json'), inputs = read(manifest);
+  Object.assign(inputs.launch.chain, { instructions: 'implementer', harness: 'pi', run: [{ harness: 'pi' }], can_continue: true });
+  inputs.launch.plan.candidates = inputs.launch.plan.candidates.map(({ route, prepared: a }) => ({
+    route, effective: { ...inputs.launch.chain, preset: a.preset },
+    candidate: { index: a.index, place: { harness: 'pi', pi_role: a.place.pi_role }, key: a.key, switch_ids: a.switch_ids,
+      model: { value: a.place.model, source: a.modelSource }, thinking: a.requestedThinking },
+    prepared: { place: { harness: 'pi', pi_role: a.place.pi_role, split: a.place.split }, options: a.options },
+  }));
+  fs.writeFileSync(manifest, JSON.stringify(inputs));
   assert.deepEqual(await f.stopMcp(), { forced: false, result: [0, null] });
   assert.equal(run().state, 'working');
   assert.equal(run().steps.target.state, 'waiting');

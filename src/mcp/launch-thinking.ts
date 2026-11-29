@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { resolveCliThinking, SHIPPED_MODELS_CATALOG } from '../models/catalog.js';
 import { isModelToken, readModelListCache } from '../roles/model-discovery.js';
 import type { RolePlace } from '../roles/exhausted.js';
-import { splitPiModel } from '../roles/roster.js';
+import { piModelKey, matchesPiModel } from '../roles/resolved-place/identity.js';
 
 const piLevels = SHIPPED_MODELS_CATALOG.harnesses.pi.thinking;
 const thinkingOrder = SHIPPED_MODELS_CATALOG.thinkingOrder;
@@ -18,19 +18,19 @@ export function launchThinking(hudHome: string, place: Pick<RolePlace, 'harness'
   if (place.harness !== 'pi') return;
   // The picker's fact can prove a model only supports off. For exact levels,
   // ask pi for the selected model's metadata, offline and without a session.
-  const fact = readModelListCache(hudHome)?.piFacts?.[model];
-  if (fact?.[2] === false) return ['off'];
-  let pending = probes.get(model);
+  const key = piModelKey(model);
+  const facts = Object.entries(readModelListCache(hudHome)?.piFacts ?? {}).filter(([id]) => piModelKey(id) === key);
+  if (facts.length && facts.every(([, fact]) => fact[2] === false)) return ['off'];
+  let pending = probes.get(key);
   if (!pending) {
     pending = probe(model);
-    probes.set(model, pending);
-    void pending.then(() => setTimeout(() => probes.delete(model), 30_000).unref());
+    probes.set(key, pending);
+    void pending.then(() => setTimeout(() => probes.delete(key), 30_000).unref());
   }
   return pending;
 }
 
 function probe(model: string): Promise<string[] | undefined> {
-  const { provider, local } = splitPiModel(model);
   return new Promise((resolve) => {
     const child = spawn('pi', ['--mode', 'rpc', '--no-session', '-ne', '-ns', '--model', model], {
       cwd: '/', env: { ...process.env, PI_OFFLINE: '1' }, stdio: ['pipe', 'pipe', 'ignore'],
@@ -53,7 +53,7 @@ function probe(model: string): Promise<string[] | undefined> {
           const reply = JSON.parse(line);
           if (reply.id !== 'hud-thinking') continue;
           const m: Model | undefined = reply.data?.model;
-          if (m && local === m.id && (!provider || provider === m.provider) && typeof m.reasoning === 'boolean') {
+          if (m && typeof m.provider === 'string' && matchesPiModel(model, m) && typeof m.reasoning === 'boolean') {
             result = m.reasoning ? piLevels.filter((level, i) => {
               const mapped = m.thinkingLevelMap?.[level];
               return mapped !== null && (i < 5 || mapped !== undefined);

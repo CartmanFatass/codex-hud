@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { readFileBounded, writePrivateFile } from '../../utils/atomic-fs.js';
-import type { Role, RolePlace } from '../../roles/roster.js';
+import { plan, type Role, type Seat } from '../../roles/roster.js';
 import { readReportMeta } from '../../roles/report-meta.js';
 import type { Job } from '../job-contracts.js';
 import { jobFiles } from '../paths.js';
@@ -18,7 +18,7 @@ import { plainSkillName } from './harness-pi.js';
 import type { registry } from './places.js';
 
 type Registry = ReturnType<typeof registry>;
-export type CouncilSeat = { preset: string; place: RolePlace };
+export type CouncilSeat = Seat;
 export type CouncilPlan = { members: CouncilSeat[]; synthesizer: CouncilSeat | 'main'; browserInstructions?: string };
 export function prepareCouncil(args: Args, role: Role, found: Registry, configured: Map<string, Role>, routing: ReturnType<Registry['routing']>): CouncilPlan | { ok: false; code: string; reason: string } {
   const members = args.members === undefined ? role.members : args.members;
@@ -30,12 +30,13 @@ export function prepareCouncil(args: Args, role: Role, found: Registry, configur
   const seats = new Map<string, CouncilSeat>();
   for (const name of [...members, ...(synthesizer === 'main' ? [] : [synthesizer])]) {
     if (typeof name !== 'string' || !names.includes(name)) return invalid(`Unknown council preset ${JSON.stringify(name)}`);
-    const assignment = found.assignment(role, Date.now(), undefined, routing, { preset: name });
-    const place = assignment.runs_on;
-    if (!place) return invalid(`${name} unavailable: ${assignment.reason}. Check Control → Harnesses and the executable on PATH`, 'role_unavailable');
+    const selected = plan({ registry: found, role, now: Date.now(), context: routing }, { args: { preset: name } });
+    const placement = selected.candidates[0]?.prepared;
+    if (!placement || 'code' in placement) return invalid(`${name} unavailable: ${selected.effective.reason ?? selected.error?.error}. Check Control → Harnesses and the executable on PATH`, 'role_unavailable');
+    const { place } = placement;
     if (place.harness === 'bro' && !configured.get('pro')?.optionalEnabled)
       return invalid(`Browser preset ${name} requires pro. Enable pro in Control → Roles (Space) or $HUD_HOME/role-switches.json and allow it in this project`, 'role_unavailable');
-    seats.set(name, { preset: name, place });
+    seats.set(name, { preset: name, place, placement });
   }
   const oracle = configured.get('oracle');
   const chosen = members.map(name => seats.get(name)!);

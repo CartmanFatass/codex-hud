@@ -6,7 +6,8 @@
  * bodies (`brief.md`, `report.md` contents, `qa/*.md` contents, transcripts).
  */
 import * as fs from 'node:fs';
-import { join, resolve, sep } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
+import { decodeJobPlacement } from './resolved-place/attempt.js';
 import { writePrivateFile } from '../utils/atomic-fs.js';
 
 export const JOB_ID_RE = /^j[0-9a-f]{16}$/;
@@ -531,7 +532,8 @@ export class JobIndexCache {
 
     const parse = opts?.parse ?? JSON.parse;
     try {
-      const parsed = parse(loaded.bytes.toString('utf8'));
+      const raw: unknown = parse(loaded.bytes.toString('utf8'));
+      const parsed = basename(target) === 'job.json' ? decodeJobPlacement(raw) : raw;
       if (!isPlainJsonObject(parsed)) {
         const error = new TypeError('json_object_required');
         this.setFile(target, { kind: 'invalid', stamp: fStamp, at, maxBytes, projection: 'full', error });
@@ -946,7 +948,8 @@ export class JobIndexCache {
       return true;
     }
 
-    const parsed = typeof textOrValue === 'string' ? JSON.parse(textOrValue) : structuredClone(textOrValue);
+    const raw = typeof textOrValue === 'string' ? JSON.parse(textOrValue) : structuredClone(textOrValue);
+    const parsed = basename(target) === 'job.json' ? decodeJobPlacement(raw) : raw;
     if (!isPlainJsonObject(parsed)) {
       this.files.delete(target);
       return false;

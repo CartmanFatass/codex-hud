@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { BILLING_EXHAUSTED_TTL_MS, EXHAUSTED_TTL_MS, isBillingFailure, isQuotaFailure, parseQuotaResetMs } from '../../dist/roles/exhausted.js';
-import { clearExhausted, markExhausted, placeKey, readExhausted, readRoster, roleRegistry } from '../../dist/roles/roster.js';
+import { clearExhausted, decodeJobPlacement, markExhausted, placementIntent, placeKey, plan, projectAttempt, readExhausted, readRoster, roleRegistry } from '../../dist/roles/roster.js';
+import { piWorkerArgv } from '../../dist/mcp/dispatch/pi-worker-argv.js';
+import { readContract } from '../../dist/harness/pi/worker/contract.js';
 import { setHarnessDisabled } from '../../dist/roles/harness-switches.js';
 import { ProjectCollector } from '../../dist/collectors/project-board.js';
 import { handleMonitorInput, renderMonitor } from '../../dist/render/monitor.js';
@@ -725,6 +727,75 @@ test('hud_create on uses harnesses.json (and HUD_HOME override), and model still
   const rec3 = JSON.parse(fs.readFileSync(join(job3.task_dir, 'job.json'), 'utf8'));
   assert.equal(rec3.model, 'explicit-model');
   assert.equal(rec3.model_source, 'hud_create');
+});
+
+test('file, preset, template and override plans carry the exact model and options into Pi argv and receipt readback', async t => {
+  const f = await fixture(t), home = f.env.HUD_HOME, now = 1_800_000_000_000;
+  const save = (path, value) => {
+    fs.mkdirSync(join(home, path, '..'), { recursive: true });
+    fs.writeFileSync(join(home, path), JSON.stringify(value));
+  };
+  save('roles/placement-fixture.json', { role: 'placement-fixture', instructions: 'implementer', can_continue: true,
+    run: [
+      { harness: 'pi', model: 'Lab/first' },
+      { harness: 'pi', model: 'Lab/A/B:High', pi_role: 'reviewer', thinking: 'low', split: true, pi_args: ['--verbose'] },
+    ], presets: [{ name: 'daily', run: [{ harness: 'pi', model: 'Lab/Named', thinking: 'medium', pi_args: ['--quiet'] }] }] });
+  save('harnesses.json', { pi: { model: 'Lab/Template', thinking: 'minimal' } });
+  markExhausted(home, 'pi:LAB/first', 'HTTP 429', now);
+  const { registry, configured, context } = readRoster(home, f.root, now, { env: f.env });
+  const role = configured.get('placement-fixture');
+  const snapshot = { registry, role, now, context };
+  const cases = [
+    [{}, 'A/B:High', 'reviewer', 'low', ['--verbose'], null, 1],
+    [{ preset: 'daily', pi_args: [] }, 'Named', 'implementer', 'medium', [], 'daily', 0],
+    [{ on: 'pi' }, 'Template', 'implementer', 'minimal', [], 'on:pi', 0],
+    [{ on: 'pi', model: 'Lab/Override', thinking: 'off', pi_args: ['--quiet'] }, 'Override', 'implementer', 'off', ['--quiet'], 'on:pi', 0],
+  ];
+  for (const advisor of [false, true]) for (const [i, [args, localExact, profile, thinking, extras, chain, index]] of cases.entries()) {
+    const { prepared } = plan(snapshot, { args, advisor }).candidates[0];
+    const model = `Lab/${localExact}`, key = `pi:lab/${localExact}`;
+    assert.deepEqual(prepared.identity, { kind: 'pi-qualified', providerKey: 'lab', localExact });
+    assert.deepEqual([prepared.key, prepared.chain, prepared.index, prepared.place.pi_role], [key, chain, index, profile]);
+    assert.deepEqual(prepared.switch_ids, ['pi', 'pi:lab']);
+    assert.equal(prepared.poolMatchInput.model, model);
+    const id = `synthetic-${i}-${advisor}`, dir = join(home, 'fixture', id);
+    fs.mkdirSync(dir, { recursive: true });
+    const receipt = projectAttempt({ job: id, role: role.role, selection_advisor: advisor ? 'advisor' : undefined }, prepared);
+    const decoded = decodeJobPlacement(JSON.parse(JSON.stringify({ ...receipt, model: 'other/wrong' })));
+    assert.deepEqual([decoded.model, decoded.thinking, decoded.place_key, decoded.pi_args], [model, thinking, key, advisor ? [] : extras]);
+    const incompatible = decodeJobPlacement({ ...receipt, placement: { ...prepared, key: 'pi:wrong' } });
+    assert.match(incompatible.placement_error, /inconsistent worker placement/);
+    assert.equal(incompatible.place, undefined, 'an inconsistent versioned receipt cannot use the compatibility fields');
+    const argv = piWorkerArgv(home, dir, decoded, prepared.role, profile, []);
+    assert.deepEqual(argv.filter(arg => arg === '--verbose' || arg === '--quiet'), advisor ? [] : extras);
+    assert.ok(!argv.includes('--provider'));
+    const contract = readContract(dir);
+    assert.deepEqual([contract.model, contract.thinking, contract.tab.profile], [model, thinking, profile]);
+    assert.deepEqual(['--model', '--thinking'].map(flag => argv[argv.indexOf(flag) + 1]), [model, thinking]);
+  }
+  const flagged = plan(snapshot, { args: { pi_args: ['--MODELS'] }, advisor: true });
+  assert.match(flagged.error.error, /--models is not supported/);
+  assert.notDeepEqual(placementIntent(role, { on: 'agy', model: 'Lab/Named' }, context),
+    placementIntent(role, { on: 'agy', model: 'lab/Named' }, context), 'CLI model arguments compare literally');
+});
+
+test('derived create keys fold only the Pi provider prefix, while explicit keys still reuse', { timeout: 30000 }, async t => {
+  const f = await fixture(t), dir = join(f.env.HUD_HOME, 'roles');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(join(dir, 'identity-fixture.json'), JSON.stringify({ role: 'identity-fixture', instructions: 'implementer', can_continue: false,
+    run: [{ harness: 'pi', model: 'Lab/Configured' }] }));
+  const create = (model, request_key) => f.call('hud_create', { role: 'identity-fixture', task: 'Compare synthetic inputs.', model, request_key });
+  const original = await create('Lab/A/B:High');
+  assert.ok(original.job, JSON.stringify(original));
+  assert.equal((await create('LAB/A/B:High')).job, original.job);
+  const jobs = [original, await create('Other/A/B:High'), await create('lab/a/B:High'), await create('lab/A/B:high')];
+  assert.equal(new Set(jobs.map(j => j.job)).size, 4);
+  const receipt = JSON.parse(fs.readFileSync(join(original.task_dir, 'job.json')));
+  assert.equal(receipt.model, 'Lab/A/B:High');
+  assert.equal(receipt.place_key, 'pi:lab/A/B:High');
+  const explicit = await create('Lab/Pinned', 'synthetic-explicit');
+  assert.ok(explicit.job, JSON.stringify(explicit));
+  assert.equal((await create('Other/New', 'synthetic-explicit')).job, explicit.job);
 });
 
 test('optional browser roles stay out of roster and dispatch until enabled, without changing owner definitions', async (t) => {

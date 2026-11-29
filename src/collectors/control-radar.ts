@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { readFileBounded } from '../utils/atomic-fs.js';
 import { record } from '../statusline-parity/storage.js';
 import { CLAUDE_QUOTA_FILE } from '../statusline-parity/quota-cache.js';
-import { describePlace, type RolePlace } from '../roles/exhausted.js';
+import { receiptLabel } from '../roles/roster.js';
+import type { Job } from '../mcp/job-contracts.js';
 import { getJobIndexCache } from '../roles/job-index-cache.js';
 import { jobRow } from './thin-jobs.js';
 
@@ -120,25 +121,13 @@ const placeName = (value: unknown): string | null => {
   const trimmed = value.trim();
   return trimmed ? trimmed.slice(0, 64) : null;
 };
-const fallbackPlace = (job: Record<string, unknown>): string | null => {
-  const raw = record(job.place);
-  if (raw.harness !== 'pi' && raw.harness !== 'cli' && raw.harness !== 'bro') return null;
-  const str = (v: unknown) => typeof v === 'string' && v.trim() ? v.trim() : undefined;
-  return placeName(describePlace({
-    harness: raw.harness,
-    agent: str(raw.agent) as RolePlace['agent'],
-    tool: str(raw.tool) as RolePlace['tool'],
-    provider: str(raw.provider) as RolePlace['provider'],
-    model: str(raw.model),
-  }, str(job.model) ?? null));
-};
 
 function roleRadar(hudHome: string, today: string): ControlRadar['roleStats'] {
   const groups = new Map<string, Omit<RoleRadar, 'places'> & { elapsed: number; timed: number; places: Map<string, PlaceRadar> }>();
   const jobCache = getJobIndexCache(hudHome);
   const jobs = jobCache.recentJobFamilies(jobCache.listJobDirsByMtime({ sortBy: 'birthtime' }).dirs, 200);
   for (const { id } of jobs) {
-    const jobRes = jobCache.readJob(id);
+    const jobRes = jobCache.readJob<Job & Record<string, unknown>>(id);
     const job = jobRes.status === 'ok' ? jobRes.value : undefined;
     const created = at(job?.created_at);
     if (!job || dayOf(created) !== today) continue;
@@ -176,7 +165,7 @@ function roleRadar(hudHome: string, today: string): ControlRadar['roleStats'] {
         if (typeof attempt.reason === 'string' && attempt.reason.trim() && name !== usedPlace) entry.launchFailed++;
       }
     }
-    const adopted = usedPlace ?? (hasAttempts ? null : fallbackPlace(job));
+    const adopted = usedPlace ?? (hasAttempts ? null : placeName(receiptLabel(job)));
     if (adopted) {
       const entry = placeOf(adopted);
       if (!hasAttempts) entry.launches++;

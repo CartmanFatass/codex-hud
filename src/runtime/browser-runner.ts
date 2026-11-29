@@ -1,7 +1,7 @@
 /** One visible browser CLI job. The CLIs own the browser, keys and send-once rules. */
 import { procStat } from '../utils/proc.js';
 import { recordStartupShellSession } from './tab-shell.js';
-import { recordFailureExhaustion } from '../roles/roster.js';
+import { decodeJobPlacement, recordFailureExhaustion } from '../roles/roster.js';
 import { readJsonFile, writePrivateFile } from '../utils/atomic-fs.js';
 import { jobFiles, BUNDLED_ROOT } from '../mcp/paths.js';
 import type { Job, JobStatus } from '../mcp/job-contracts.js';
@@ -16,7 +16,8 @@ export async function main() {
   const hudHome = dirname(dirname(resolve(dir)));
   let job: Job;
   try {
-    job = readJsonFile(join(dir, jobFiles.job)) as Job;
+    job = decodeJobPlacement(readJsonFile(join(dir, jobFiles.job))) as Job;
+    if (!job.bro) throw Error(job.placement_error ?? 'Browser placement missing');
   } catch (error) {
     console.error(`Cannot read browser job: ${(error as Error).message}`);
     process.exit(1);

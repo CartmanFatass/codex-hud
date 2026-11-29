@@ -1,7 +1,7 @@
 /** Shared concurrency limits and queue-order helpers. */
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { subscriptionPool } from './resolved-place/index.js';
+import { attemptPoolInput, classifyPool, subscriptionPool } from './resolved-place/index.js';
 export { subscriptionPool };
 import { jobFiles } from '../mcp/paths.js';
 import type { Job, JobStatus } from '../mcp/job-contracts.js';
@@ -55,11 +55,11 @@ export function loadConcurrencySettings(env = process.env): ConcurrencySettings 
   catch { return defaultSettings(); }
 }
 
-type SlotPlace = Partial<NonNullable<Job['reserved_place']>>;
+type SlotPlace = Pick<Job, 'reserved_place' | 'placement' | 'model' | 'place'>;
 export function poolLimit(settings: ConcurrencySettings, working: readonly Job[], target: SlotPlace) {
-  const pool = subscriptionPool(settings, target);
+  const pool = classifyPool(settings, attemptPoolInput(target));
   const cap = pool && Object.hasOwn(settings.pools, pool) ? settings.pools[pool] : 0;
-  if (cap && working.filter(job => job.role !== 'sonic' && subscriptionPool(settings, job.reserved_place ?? job) === pool).length >= cap)
+  if (cap && working.filter(job => job.role !== 'sonic' && classifyPool(settings, attemptPoolInput(job)) === pool).length >= cap)
     return `Subscription pool ${pool} is full`;
 }
 

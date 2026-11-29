@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { matchesPiModel } from '../../../roles/resolved-place/identity.js';
 import { selectionAdvisorInstructions } from '../../../roles/selection-advisor-prompt.js';
 import { sessionProtocolTools, sonicProtocolTools, type WorkerContract } from './contract.js';
 import type { WorkerPi } from './host.js';
@@ -16,8 +17,7 @@ export function roleRuntime(pi: WorkerPi, contract: WorkerContract, fatal = fail
     if (resumeId && (!contract.session || ctx.sessionManager.getSessionId() !== resumeId || ctx.sessionManager.getSessionFile() !== contract.session))
       fatal('Pi did not open the recorded session');
     const model = ctx.model && `${ctx.model.provider}/${ctx.model.id}`;
-    const observed = contract.model?.includes('/') ? model : ctx.model?.id;
-    if (contract.model && contract.model !== observed) fatal(`Requested model ${contract.model}, active model ${model}`);
+    if (!matchesPiModel(contract.model, ctx.model)) fatal(`Requested model ${contract.model}, active model ${model}`);
     if (contract.thinking && contract.thinking !== pi.getThinkingLevel()) fatal(`Requested thinking ${contract.thinking}, active level ${pi.getThinkingLevel()}`);
     const all = pi.getAllTools().map(tool => tool.name);
     const tools = contract.guard ? readOnlyTools : workerTools;

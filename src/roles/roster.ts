@@ -4,7 +4,7 @@ import { jobFiles } from '../mcp/paths.js';
 import { join } from 'node:path';
 import { readJsonFile as json, writePrivateFile } from '../utils/atomic-fs.js';
 import { HarnessSwitchError } from './harness-switches.js';
-import { describePlace, isQuotaFailure, markExhausted, placeKey, roleRegistry } from './resolved-place/index.js';
+import { decodeJobPlacement, describePlace, isQuotaFailure, markExhausted, roleRegistry } from './resolved-place/index.js';
 export * from './resolved-place/index.js';
 
 export function recordFailureExhaustion(
@@ -26,7 +26,7 @@ export function recordFailureExhaustion(
   if (job.exhaustion_marked || diskJob?.exhaustion_marked || !isQuotaFailure(reason)) {
     return { marked: false, reason };
   }
-  const key = job.place_key ?? (job.place ? placeKey(job.place, job.model) : null);
+  const key = decodeJobPlacement(job).place_key;
   if (!key) return { marked: false, reason };
   markExhausted(hudHome, key, reason, nowMs);
   const reg = roleRegistry(hudHome, job.cwd ?? process.cwd(), env, undefined, undefined, bundled);

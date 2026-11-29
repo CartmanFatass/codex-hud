@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import type { Role } from '../roles/roster.js';
+import { readFrozenPlan, type LaunchRole, type Role, type plan } from '../roles/roster.js';
 import { readJsonFile, writeJsonPrivate } from '../utils/atomic-fs.js';
 import { procStat } from '../utils/proc.js';
 import { driveWorkflow } from '../workflows/driver.js';
@@ -11,13 +11,12 @@ import { jobCallerPane } from '../roles/job-pane.js';
 import { tickJob } from './job-step.js';
 import type { Job, ManagedWorktree, PrewalkScoutKind } from './job-contracts.js';
 import type { Args } from './dispatch/context.js';
-import type { launchPlan } from './dispatch/places.js';
 import { jobFiles } from './paths.js';
 import { bundled, directory, hudHome } from './store/job-store.js';
 
 export type ScoutSpec = { kind: PrewalkScoutKind; source: 'decision' | 'caller' | 'default'; ask?: string; question: string; includeContext: boolean };
 export type ScoutOutcome = Omit<ScoutSpec, 'question' | 'includeContext'> & { id?: string; failure?: string; ms: number };
-export type ReservedLaunch = { cwd: string; args: Args; retryInput?: Args; chain: Role; plan: ReturnType<typeof launchPlan>; worktree?: ManagedWorktree };
+export type ReservedLaunch = { cwd: string; args: Args; retryInput?: Args; chain: LaunchRole & Pick<Role, 'resume_s' | 'thinking_choices' | 'idle_grace_s'>; plan: ReturnType<typeof plan>; worktree?: ManagedWorktree };
 export type PrewalkInputs = { launch: ReservedLaunch; scouts: ScoutSpec[] };
 export interface PrewalkRun extends Run {
   template: 'prewalk'; host: 'mcp' | 'watcher' | 'detached'; pane: string; cwd: string; project_root?: string;
@@ -25,17 +24,21 @@ export interface PrewalkRun extends Run {
 }
 export const readPrewalk = (id: string) => readJsonFile(`${runDir(hudHome, id)}.json`) as PrewalkRun;
 let template: string;
-export function reservePrewalk(job: Job, host: 'mcp' | 'watcher', inputs: PrewalkInputs) {
+export function reservePrewalk(job: Job, host: 'mcp' | 'watcher', inputs: PrewalkInputs, run: Role['run']) {
   template ??= fs.readFileSync(join(bundled, 'workflows/prewalk.toml'), 'utf8');
   const count = inputs.scouts.length, role = job.role;
   // Optional Sonic availability is checked at dispatch; missing scouts yield the legacy brief note.
-  const roles = new Map([['sonic', { run: [] }], [role, { run: inputs.launch.chain.run }]]);
+  const roles = new Map([['sonic', { run: [] }], [role, { run }]]);
   const graph = loadGraph(template, 'toml', { roles, bindings: { count, role, target_brief: join(directory(job.job), jobFiles.brief) }, manifest: {
     role: 'sonic', count, bytes: inputs.scouts.reduce((sum, s) => sum + Buffer.byteLength(s.question), 0), cap: 0, browser: false,
   } });
   const id = job.job;
   freezeGraph(hudHome, id, graph);
-  writeJsonPrivate(join(runDir(hudHome, id), 'manifest.json'), inputs, { exclusive: true });
+  const { launch, scouts } = inputs, { plan, chain } = launch;
+  writeJsonPrivate(join(runDir(hudHome, id), 'manifest.json'), { scouts, launch: {
+    ...launch, chain: { role: chain.role, resume_s: chain.resume_s, thinking_choices: chain.thinking_choices },
+    plan: { ...plan, effective: { ...plan.effective, places: [] } },
+  } }, { exclusive: true });
   const header: PrewalkRun = { flow: id, template: 'prewalk', host, pane: jobCallerPane(job), cwd: inputs.launch.cwd,
     project_root: job.project_root, state: 'working', pid: process.pid, start: procStat(process.pid)?.start, epoch: 0,
     steps: Object.fromEntries(Object.keys(graph.steps).map(key => [key, { state: 'waiting' }])), streak: 0, settled: 0, failures: 0, notices: {} };
@@ -75,6 +78,8 @@ export async function drivePrewalk(id: string, host: PrewalkRun['host'], retirin
     },
     open(run) {
       inputs = readJsonFile(join(dir, 'manifest.json')) as PrewalkInputs;
+      const { launch } = inputs;
+      launch.plan = readFrozenPlan(launch.plan, launch.chain, launch.args);
       recovering = run.steps.scouts.state === 'running';
       run.host = host;
       return readJsonFile(join(dir, 'graph.json')) as Graph;

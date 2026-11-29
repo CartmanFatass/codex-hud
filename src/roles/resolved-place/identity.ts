@@ -12,6 +12,13 @@ export function splitPiModel(model?: string | null) {
 }
 export const qualifiedPiProvider = (model?: string | null) => splitPiModel(model).provider;
 
+export function matchesPiModel(argument: string | null | undefined, observed?: { provider: string; id: string }) {
+  if (argument == null) return true;
+  const { provider, local } = splitPiModel(argument);
+  return !!observed && observed.id === local && (!provider ||
+    (typeof observed.provider === 'string' && piProviderKey(provider) === piProviderKey(observed.provider)));
+}
+
 export const piModelKey = (model: string) => {
   const { provider, local } = splitPiModel(model);
   return provider ? `${piProviderKey(provider)}/${local}` : model;

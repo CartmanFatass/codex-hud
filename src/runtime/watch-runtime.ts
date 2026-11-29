@@ -1,5 +1,5 @@
 /** On-demand file-event reaper. Native pi owns normal settlement; hud-reap owns tab safety. */
-import { isQuotaFailure, recordFailureExhaustion } from '../roles/roster.js';
+import { decodeJobPlacement, isQuotaFailure, recordFailureExhaustion } from '../roles/roster.js';
 import { formatPaneExitReason, terminalFact, workerAlive, readTurn, reportSignature, REPORT_READ_EXIT, REPORT_SETTLED_EXIT, type PaneExit } from '../mcp/cli-judge.js';
 import { piSessionIdentity, resumeDeadline } from '../mcp/worker-resume.js';
 import { headlessSonicChildren, SALVAGED_SONIC_REASON, sonicChildren } from '../worker/sonic-jobs.js';
@@ -89,7 +89,10 @@ function readJsonEntry<T>(file: string): { value: T | null; at: number | null } 
   if (res.status === 'ok') return { value: res.value, at: res.at };
   if (res.status === 'missing' || res.status === 'invalid') return { value: null, at: null };
   if (res.status === 'truncated') {
-    try { return { value: JSON.parse(fs.readFileSync(file, 'utf8')) as T, at: res.at }; }
+    try {
+      const raw: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return { value: (basename(file) === jobFiles.job ? decodeJobPlacement(raw) : raw) as T, at: res.at };
+    }
     catch (error) {
       if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return { value: null, at: null };
       throw error;

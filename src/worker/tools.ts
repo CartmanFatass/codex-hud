@@ -4,6 +4,7 @@ import { openPreview, publishPreview } from './preview.js';
 import { DONE_FILE, readTurn, saveTurn, turnToken, reportSignature, withTurnLock, workerAlive } from '../mcp/cli-judge.js';
 import { rememberWorkerTree } from '../roles/worker-tree.js';
 import { readFileBounded, readJsonBounded, readJsonFile, writePrivateFile, writeJsonPrivate } from '../utils/atomic-fs.js';
+import { decodeJobPlacement } from '../roles/roster.js';
 import { takeLease, LEASE_TOOL } from '../roles/lease.js';
 import { waitUntilFs } from '../utils/fs-wait.js';
 import type { Job, JobStatus, DoneReceipt, ManagedWorktree } from '../mcp/job-contracts.js';
@@ -39,7 +40,7 @@ const idPattern = /^j[0-9a-f]{16}$/;
 type Worker = ReturnType<typeof workerJob>;
 
 function readJob(dir: string) {
-  const job = readJsonFile(join(dir, jobFiles.job)) as Job;
+  const job = decodeJobPlacement(readJsonFile(join(dir, jobFiles.job))) as Job;
   if (job.job !== basename(dir)) throw new Error('not a HUD job directory');
   return job;
 }

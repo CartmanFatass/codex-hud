@@ -8,7 +8,8 @@ import { fixture, rolePlacesFixture, cliState, resultValue, taskCall, taskJob, t
 import { writeFixtureFile as write } from '../helpers/thin-mcp-files.mjs';
 import { checkout, job as sourceJob, jobDir, repair } from '../helpers/thin-mcp-land.mjs';
 import { isProcAlive } from '../../dist/utils/proc.js';
-import { readContract } from '../../dist/harness/pi/worker/contract.js';
+import { readContract, sessionProtocolTools } from '../../dist/harness/pi/worker/contract.js';
+import { roleRuntime } from '../../dist/harness/pi/worker/role-runtime.js';
 import { readSelectionExcerpts } from '../../dist/roles/selection-excerpts.js';
 import { setHarnessDisabled } from '../../dist/roles/harness-switches.js';
 import { getJobIndexCache } from '../../dist/roles/job-index-cache.js';
@@ -47,7 +48,7 @@ const option = name => args.includes(name) ? args[args.lastIndexOf(name) + 1] : 
 const model = option('--model') ?? 'synthetic/native', slash = model.indexOf('/');
 const replaceFile = join(process.env.HOME, 'replace-session');
 const mismatch = process.env.HUD_RESUME_SESSION_ID && fs.existsSync(replaceFile) && fs.readFileSync(replaceFile, 'utf8');
-const ctx = { model: { provider: slash < 0 ? undefined : model.slice(0, slash), id: model.slice(slash + 1) },
+const ctx = { model: { provider: slash < 0 ? undefined : model.slice(0, slash).toLowerCase(), id: model.slice(slash + 1) },
   sessionManager: { getSessionId: () => mismatch === 'id' ? 'replacement' : id,
     getSessionFile: () => mismatch === 'file' ? file + '.replacement' : file } };
 let active = [];
@@ -62,7 +63,8 @@ assert.deepEqual([...active].sort(), advisor ? ['hud_report'] : ['hud_ask', 'hud
 const opts = { sections: {}, skills: [] };
 const results = emit('before_agent_start', { systemPromptOptions: opts });
 if (advisor) {
-  fs.writeFileSync(join(dir, 'advisor-argv.json'), JSON.stringify(args));
+  fs.writeFileSync(join(dir, 'advisor-argv.tmp'), JSON.stringify(args));
+  fs.renameSync(join(dir, 'advisor-argv.tmp'), join(dir, 'advisor-argv.json'));
   assert.match(results.find(result => result?.systemPrompt)?.systemPrompt, /^Discuss only the supplied selection\\./);
   assert.equal(opts.sections.role, undefined);
   assert.ok(args.includes('--no-context-files'));
@@ -187,13 +189,20 @@ test('question, follow-up and land repair reopen the same tabless pi session; ex
 test('Pi resumes with extra args but refuses any legacy placement flag before launch', { timeout: 30000 }, async t => {
   const f = await fixture(t);
   f.overrideBin('pi', fakePi);
-  const model = 'synthetic/override', thinking = 'low';
+  const model = 'Synthetic/A/B:High', thinking = 'low';
   const job = await f.call('hud_create', { role: 'imp', mode: 'headless', task: 'Synthetic placement check.', model, thinking, pi_args: ['--verbose'] });
-  const dir = job.task_dir, file = join(dir, 'job.json');
+  const dir = job.task_dir, file = join(dir, 'job.json'), home = f.env.HUD_HOME;
   await closed(job, t.signal);
-  const session = cliState(dir).session_id;
+  const session = cliState(dir).session_id, original = read(file);
+  assert.deepEqual(original.placement.identity, { kind: 'pi-qualified', providerKey: 'synthetic', localExact: 'A/B:High' });
+  fs.mkdirSync(join(home, 'roles'), { recursive: true });
+  fs.mkdirSync(join(home, 'display'), { recursive: true });
+  write(join(home, 'roles/imp.json'), JSON.stringify({ role: 'imp', instructions: 'reviewer',
+    run: [{ harness: 'pi', model: 'other/new-model', thinking: 'high' }], can_continue: false }));
+  write(join(home, 'display/model-lists.json'), JSON.stringify({ version: 1, fetchedAt: Date.now(), pi: ['SYNTHETIC/A/B:High'] }));
+  write(file, JSON.stringify({ ...original, model: 'other/stale', place: { harness: 'cli', agent: 'codex' }, pi_args: ['--provider=wrong'] }));
   const send = text => f.call('hud_send', { job: job.job, text });
-  assert.equal((await send('Resume with the intentional one-job model.')).continuation, 'resumed');
+  assert.equal((await send('Resume with the authoritative one-job model.')).continuation, 'resumed');
   await closed(job, t.signal);
   assert.equal(cliState(dir).session_id, session);
   assert.deepEqual(read(file).pi_args, ['--verbose']);
@@ -201,17 +210,69 @@ test('Pi resumes with extra args but refuses any legacy placement flag before la
   for (const [flag, value] of [['--model', model], ['--thinking', thinking]])
     assert.deepEqual(argv.flatMap((arg, i) => arg === flag ? [argv[i + 1]] : []), [value]);
   assert.ok(argv.includes('--verbose'));
+  assert.equal(readContract(dir).instructions, 'implementer');
 
-  for (const legacy of [['--model', model], [`--model=${model}:${thinking}`], [`--Thinking=${thinking}`],
-    ['--PROVIDER=Synthetic'], ['--MoDeLs=synthetic/other']]) {
-    const receipt = { ...read(file), pi_args: ['--verbose', ...legacy] };
+  const { placement, ...legacyReceipt } = read(file);
+  // Old place-only and flat options both occur. Use the stored place arguments when flat args are absent.
+  write(file, JSON.stringify({ ...legacyReceipt, pi_args: undefined }));
+  assert.equal((await send('Resume the legacy receipt.')).continuation, 'resumed');
+  await closed(job, t.signal);
+  assert.equal(cliState(dir).session_id, session);
+  const legacyArgv = read(join(dir, 'pi-argv.json'));
+  assert.deepEqual(legacyArgv.slice(0, -1), argv.slice(0, -1));
+  const legacyBase = read(file);
+  for (const [i, flags] of [['--model', model], [`--model=${model}:${thinking}`], [`--Thinking=${thinking}`],
+    ['--PROVIDER=Synthetic'], ['--MoDeLs=synthetic/other'], ['--model']].entries()) {
+    const receipt = i % 2 ? { ...legacyBase, place: { ...legacyBase.place, pi_args: flags } }
+      : { ...legacyBase, pi_args: ['--verbose', ...flags] };
     write(file, JSON.stringify(receipt));
-    const result = await send(`Refuse the legacy flag ${legacy[0]}.`);
+    const result = await send(`Refuse the legacy flag ${flags[0]}.`);
     assert.equal(result.code, 'pi_placement_conflict', JSON.stringify(result));
     assert.equal(result.reason, 'legacy Pi placement flags in pi_args; start a new job');
     assert.deepEqual(read(file), receipt);
-    assert.deepEqual(read(join(dir, 'pi-argv.json')), argv);
+    assert.deepEqual(read(join(dir, 'pi-argv.json')), legacyArgv);
     assert.equal(cliState(dir).state, 'closed');
+  }
+});
+
+test('the Pi worker checks qualified and bare local IDs and effort against native session evidence', () => {
+  const observed = { provider: 'lab', id: 'A/B:High' };
+  const check = (model, thinking = 'high', native = observed) => {
+    const handlers = new Map();
+    let tools = [];
+    roleRuntime({ on: (name, cb) => handlers.set(name, cb), getAllTools: () => sessionProtocolTools.map(name => ({ name })),
+      getActiveTools: () => tools, setActiveTools: names => { tools = names; }, getThinkingLevel: () => 'high' },
+    { role: 'imp', instructions: 'implementer', model, thinking }, reason => { throw Error(reason); });
+    handlers.get('session_start')({}, { model: native });
+  };
+  check('LAB/A/B:High');
+  check('Bare', 'high', { provider: 'unrelated', id: 'Bare' });
+  check(undefined, 'high', null);
+  for (const model of ['lab/a/B:High', 'lab/A/B:high', 'other/A/B:High']) assert.throws(() => check(model), /Requested model/);
+  assert.throws(() => check('LAB/A/B:High', 'High'), /Requested thinking/);
+});
+
+test('Pi native-default receipts never turn observed settings into argv on resume', { timeout: 30000 }, async t => {
+  const f = await fixture(t);
+  f.overrideBin('pi', fakePi);
+  const role = join(f.env.HUD_HOME, 'roles/native-fixture.json');
+  fs.mkdirSync(join(role, '..'), { recursive: true });
+  fs.mkdirSync(join(f.env.HOME, '.pi/agent'), { recursive: true });
+  write(role, JSON.stringify({ role: 'native-fixture', instructions: 'general', can_continue: true, run: [{ harness: 'pi' }] }));
+  write(join(f.env.HOME, '.pi/agent/settings.json'), JSON.stringify({ defaultProvider: 'Lab', defaultModel: 'inferred' }));
+  const job = await f.call('hud_create', { role: 'native-fixture', mode: 'headless', task: 'Use native defaults.' });
+  await closed(job, t.signal);
+  const dir = job.task_dir, file = join(dir, 'job.json'), session = cliState(dir).session_id;
+  assert.deepEqual(read(file).placement.identity, { kind: 'pi-native' });
+  assert.equal(read(file).place_key, 'pi:');
+  fs.unlinkSync(role);
+  for (const legacy of [false, true]) {
+    if (legacy) { const { placement, ...receipt } = read(file); write(file, JSON.stringify(receipt)); }
+    assert.equal((await f.call('hud_send', { job: job.job, text: `Resume native default (legacy: ${legacy}).` })).continuation, 'resumed');
+    await closed(job, t.signal);
+    assert.equal(cliState(dir).session_id, session);
+    assert.ok(read(join(dir, 'pi-argv.json')).every(arg => !['--model', '--provider', '--thinking'].includes(arg)));
+    assert.equal(readContract(dir).model, undefined);
   }
 });
 
@@ -277,6 +338,8 @@ test('selection advisor popup hides and reopens one native conversation, with in
   const [original] = excerpts(), dir = join(home, 'jobs', original.target);
   const receipt = read(join(dir, 'job.json'));
   assert.deepEqual([receipt.model, receipt.place_key], [model, `pi:${model}`]);
+  assert.deepEqual(receipt.placement.identity, { kind: 'pi-qualified', providerKey: 'openrouter', localExact: direct });
+  assert.deepEqual(receipt.placement.options.pi_args, []);
   await until(() => fs.existsSync(join(dir, 'advisor-argv.json')), t.signal);
   const argv = read(join(dir, 'advisor-argv.json'));
   assert.deepEqual(argv.flatMap((arg, i) => arg === '--model' ? [argv[i + 1]] : []), [model]);

@@ -161,7 +161,7 @@ test('Sonic skips first places marked after planning in fixed, even and prewalk 
   const create = task => f.call('hud_create', { role: 'sonic', task });
   const assertLaunch = async (job, index) => {
     const expected = run[index].model;
-    assert.deepEqual(job.attempts, [{ index, place: `pi (${expected})` }]);
+    assert.deepEqual(job.attempts, [{ index, place: `pi (${expected})`, key: keys[index], thinking: 'high' }]);
     const dir = join(f.env.HUD_HOME, 'jobs', job.job);
     await until(() => f.commands().some(command => command.dir === dir), t.signal);
     assert.deepEqual(f.commands().filter(command => command.dir === dir).map(({ args }) => args[args.indexOf('--model') + 1]), [expected]);

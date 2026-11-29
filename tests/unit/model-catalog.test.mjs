@@ -38,6 +38,19 @@ function makeSandbox(t) {
   return { root, hud, cwd, bin, env: { PATH: bin } };
 }
 
+test('the offline Pi metadata probe compares provider case only and leaves the nested local exact', async t => {
+  const { bin, hud } = makeSandbox(t), path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  t.after(() => { process.env.PATH = path; });
+  fs.writeFileSync(join(bin, 'pi'), `#!${process.execPath}
+process.stdin.once('data', () => console.log(JSON.stringify({ id: 'hud-thinking',
+  data: { model: { provider: 'lab', id: 'A/B:High', reasoning: false } } })));
+`, { mode: 0o700 });
+  assert.deepEqual(await launchThinking(hud, { harness: 'pi' }, 'Lab/A/B:High'), ['off']);
+  assert.equal(await launchThinking(hud, { harness: 'pi' }, 'Lab/a/B:High'), undefined);
+  assert.equal(await launchThinking(hud, { harness: 'pi' }, 'Other/A/B:High'), undefined);
+});
+
 test('packages/hud-mcp/catalog.json is gone and every shipped role/harness model exists in models-catalog.json', () => {
   assert.equal(fs.existsSync(join(bundled, 'catalog.json')), false);
   assert.equal(SHIPPED_MODELS_CATALOG.version, 1);

@@ -8,7 +8,7 @@ import { isCliDirTrusted, propagateCliTrust } from '../../cli/trust.js';
 import { taskTarget } from '../../collectors/job-supersession.js';
 import { objectiveLink } from '../../collectors/objectives.js';
 import type { JobRow } from '../../collectors/thin-jobs.js';
-import { isCountedJob, isWorkingForCap, loadConcurrencySettings, capForRole, poolLimit, subscriptionPool, workerLimit, removeQueuedJob, QUEUE_START_MARKER, type ConcurrencySettings } from '../../roles/concurrency.js';
+import { isCountedJob, isWorkingForCap, loadConcurrencySettings, capForRole, poolLimit, workerLimit, removeQueuedJob, QUEUE_START_MARKER, type ConcurrencySettings } from '../../roles/concurrency.js';
 import { councilGrants } from '../../roles/council-grant.js';
 import { wakeWorkflow } from '../../workflows/wake.js';
 import { recordRepairPresetState } from '../../workflows/repair-preset-notices.js';
@@ -29,9 +29,9 @@ import { excerptTargetEnded, excerptTargetSupported, jobProjectRoot, recordSelec
 import { readReportMeta, validPreviewPath } from '../../roles/report-meta.js';
 import { EXPERIMENT_TAG_MAX_LENGTH } from '../../roles/tool-definitions.js';
 import {
-  currentPreset, quotaKey, readExhausted, isQuotaFailure, markExhausted, describePlace, recordFailureExhaustion,
-  piPlacementRefusal,
-  type Role, type RolePlace,
+  currentPreset, quotaKey, readExhausted, isQuotaFailure, markExhausted, recordFailureExhaustion, attemptPoolInput, classifyPool,
+  finalizeAttempt, legacyPiConflict, piPlacementRefusal, placementIntent, plan as planPlacement, projectAttempt, validPiArgs,
+  type LaunchRole, type Role, type RolePlace,
 } from '../../roles/roster.js';
 import { loadSettings, readRepairPreset } from '../../settings.js';
 import { writePrivateFile } from '../../utils/atomic-fs.js';
@@ -80,10 +80,9 @@ import { cleanupDirectResume } from './direct-exec.js';
 import { dispatchBro } from './harness-bro.js';
 import { failCli, dispatchCli, supervisorPid, supervisorAlive, spawnCliSupervisor } from './harness-cli.js';
 import { plainSkillName, dispatchPi } from './harness-pi.js';
-import { piResumeRefusal } from './pi-resume-args.js';
+import { readContract } from '../../harness/pi/worker/contract.js';
 import {
-  piOptionKeys, placementOverrides, roleCwd, registry, launchPlan, evenPlanner, harnessSwitchFailure,
-  replayOptions, argsForPlace, validPiArgs,
+  piOptionKeys, placementOverrides, roleCwd, registry, evenPlanner, harnessSwitchFailure, replayOptions,
 } from './places.js';
 import { ensureWatcher, launchError, launchFailure, canTryNext, rejectLaunch, resolveWorkspace, run, refusedBeforeInput, type DispatchResult } from './proc.js';
 import { SHELL_WORKER_UNSUPPORTED, herdrEndpoint, herdrWorkerPreflight, isShellLaunchedWorker, type HerdrWorkerPreflight } from '../../runtime/herdr-socket.js';
@@ -146,17 +145,24 @@ function created(job: Job, initialRow?: JobRow) {
 }
 
 const workingJobs = (all = jobs()) => all.filter(job => isWorkingForCap(job, readCachedStatus(job.job).status));
-type LaunchPlan = ReturnType<typeof launchPlan>;
-function slotPlace({ candidate }: LaunchPlan['candidates'][number]): NonNullable<Job['reserved_place']> {
-  const { model, agent, provider } = candidate.place;
-  return { place: { model, agent, provider }, model: candidate.model.value };
+type LaunchPlan = ReturnType<typeof planPlacement>;
+type Registry = ReturnType<typeof registry>;
+type PlacementRead = { found: Registry; configured: ReturnType<Registry['roles']>; routing?: ReturnType<Registry['routing']> };
+function slotPlace({ prepared }: LaunchPlan['candidates'][number]): Job['reserved_place'] {
+  if ('code' in prepared) return;
+  const { model, agent, provider } = prepared.place;
+  return { place: { model, agent, provider }, model: model ?? null, placement: prepared };
 }
 
 async function capacity(plan: LaunchPlan, role: string, even: ReturnType<typeof evenPlanner> | undefined,
   settings: ConcurrencySettings, working: Job[]) {
   const limit = workerLimit(settings, working, role);
   if (limit || role === 'sonic' || !plan.candidates[0]) return limit;
-  const blocked = (plan: LaunchPlan) => poolLimit(settings, working, slotPlace(plan.candidates[0]));
+  const blocked = ({ candidates: [entry] }: LaunchPlan) => {
+    if ('code' in entry.prepared) return;
+    entry.prepared = { ...entry.prepared, poolKey: classifyPool(settings, entry.prepared.poolMatchInput) ?? null };
+    return poolLimit(settings, working, { reserved_place: slotPlace(entry) });
+  };
   const reason = blocked(plan);
   if (reason && role === 'imp' && even) {
     let next = plan, why = reason;
@@ -372,8 +378,15 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
   if (runNote && typeof args.task === 'string') {
     args = { ...args, task: `${args.task.trimEnd()}\n\n${runNote}\n` };
   }
-  const placement = placementOverrides.map(key => args[key]);
-  const callerPlacement = placement.some(value => value !== undefined);
+  const callerPlacement = placementOverrides.some(key => args[key] !== undefined);
+  let placementRead: PlacementRead | undefined;
+  if (args.request_key === undefined && typeof args.model === 'string') {
+    const found = registry(cwd), configured = found.roles(true);
+    try { placementRead = { found, configured, routing: typeof args.on === 'string' ? found.routing() : undefined }; }
+    catch (error) { if (error instanceof HarnessSwitchError) return harnessSwitchFailure(error); throw error; }
+  }
+  const configured = placementRead?.configured;
+  const placement = placementIntent(configured?.get(role) ?? (role === 'architect' ? configured?.get('oracle') : undefined), args, placementRead?.routing);
   // An explicit key can retrieve a prior job even when other arguments in the retry differ.
   const requestKey = args.request_key === undefined
     ? derivedKey(retryOf ? 'retry' : 'create', pane, role, cwd, required(args, 'task'), retryOf,
@@ -383,7 +396,7 @@ export async function dispatchJob(input: Args, pane: string | undefined, { paren
   const options = {
     worktreeSource, batch, slotGate, member, sourceJob: source ?? repair?.source,
     ticketQueue: queue?.id, ticketAdmission: Boolean(ticketAdmission || queue?.id), ticketRoot: ticketRoot ?? repair?.source.ticket_root, autoLand,
-    canAdmit: workflow?.canAdmit ?? member?.canAdmit ?? queue?.canAdmit, dispatcher, workspace, workflow, advisor,
+    canAdmit: workflow?.canAdmit ?? member?.canAdmit ?? queue?.canAdmit, dispatcher, workspace, workflow, advisor, placementRead,
   };
   return keyLock(`request:${requestKey}`, async () => {
     const create = (target: Args, repairRoute?: { preset?: string; fallback?: string }) =>
@@ -443,8 +456,8 @@ export function runReservedPrewalk(id: string, host: PrewalkRun['host'], retirin
   const base = findJobMutable(id)!;
   return drivePrewalk(id, host, retiring, {
     scouts: async ({ launch: { args, cwd, worktree, plan }, scouts }, recovering, stopping) => {
-      if (worktree && !base.worktree && plan.candidates.some(({ candidate: { place }, prepared }) => !('code' in prepared) &&
-          (place.harness === 'pi' || (place.harness === 'cli' && isCliDirTrusted(place.agent!, worktree.main_root))))) {
+      if (worktree && !base.worktree && plan.candidates.some(({ prepared }) => !('code' in prepared) &&
+          (prepared.place.harness === 'pi' || (prepared.place.harness === 'cli' && isCliDirTrusted(prepared.place.agent!, worktree.main_root))))) {
         await prepareWorktree(base, worktree);
       }
       if ((!recovering && stopping()) || (worktree && !base.worktree)) return [];
@@ -465,11 +478,11 @@ export function runReservedPrewalk(id: string, host: PrewalkRun['host'], retirin
   });
 }
 
-function startPrewalk(base: Job, host: 'watcher' | 'mcp', inputs: PrewalkInputs) {
+function startPrewalk(base: Job, host: 'watcher' | 'mcp', inputs: PrewalkInputs & { launch: { chain: Role } }) {
   // The reserved brief holds the task. Persist only options consumed by the launch adapter.
   const options = (args: Args) => Object.fromEntries([...replayOptions, 'from_jobs'].filter(k => args[k] !== undefined).map(k => [k, args[k]]));
   const { launch, scouts } = inputs;
-  reservePrewalk(base, host, { scouts, launch: { ...launch, args: options(launch.args), retryInput: launch.retryInput && options(launch.retryInput) } });
+  reservePrewalk(base, host, { scouts, launch: { ...launch, args: options(launch.args), retryInput: launch.retryInput && options(launch.retryInput) } }, launch.chain.run);
   return hostInline(base.job, retiring => runReservedPrewalk(base.job, host, retiring));
 }
 
@@ -538,7 +551,8 @@ function repairLaunchRefused(job: Job, result: DispatchResult, reason: string) {
 }
 function repairUnavailable(plan: LaunchPlan, cwd: string) {
   if (!plan.candidates.length) return plan.effective.reason ?? 'no compatible place';
-  plan.candidates = plan.candidates.filter(({ candidate: { place } }) => place.harness !== 'cli' || isCliDirTrusted(place.agent!, cwd));
+  plan.candidates = plan.candidates.filter(({ prepared }) => !('code' in prepared) &&
+    (prepared.place.harness !== 'cli' || isCliDirTrusted(prepared.place.agent!, cwd)));
   if (!plan.candidates.length) return 'no CLI place has trusted the working directory';
 }
 function annotateFallback(plan: LaunchPlan, reason: string, mode?: JobRoute['mode']) {
@@ -574,7 +588,7 @@ function reservedPlacement(base: Job, { cwd, args, retryInput }: Pick<ReservedLa
         ticket: routingTicketText(base.ticket_root ?? sharedRoot(cwd), base.ticket), context_files: context.contextInputs,
       }));
     }
-    return annotateFallback(await even?.() ?? launchPlan(found, chain, at, args, freshRouting, undefined, undefined, normal), repairSkipped(repairPreset, reason), mode);
+    return annotateFallback(await even?.() ?? planPlacement({ registry: found, role: chain, now: at, context: freshRouting }, { args, route: normal }), repairSkipped(repairPreset, reason), mode);
   } : undefined;
   return { even, repairFallback };
 }
@@ -595,11 +609,11 @@ export async function dispatchCouncilSeat(parent: Job, seat: CouncilSeat, part: 
 
 async function dispatchWithKey(args: Args, pane: string | undefined, request_key: string, windowedKey: boolean,
   parent?: Pick<SonicParent, 'job' | 'objective' | 'headless'>, repairOf?: string, retryInput?: Args,
-  { scoutContextCwd, prewalkKind, landCwd, worktreeSource, batch, slotGate, sourceJob, ticketQueue, ticketAdmission, ticketRoot, autoLand, member, canAdmit, dispatcher, seat, council, memberStarted, workspace, workflow, advisor, repairRoute }: {
+  { scoutContextCwd, prewalkKind, landCwd, worktreeSource, batch, slotGate, sourceJob, ticketQueue, ticketAdmission, ticketRoot, autoLand, member, canAdmit, dispatcher, seat, council, memberStarted, workspace, workflow, advisor, repairRoute, placementRead }: {
     seat?: CouncilSeat; council?: Job['council']; memberStarted?: () => void; workflow?: WorkflowDispatch; advisor?: AdvisorInput;
     scoutContextCwd?: string; prewalkKind?: PrewalkScoutKind; landCwd?: string; worktreeSource?: Job; batch?: boolean; slotGate?: SlotGate; sourceJob?: Job;
     ticketQueue?: string; ticketAdmission?: boolean; ticketRoot?: string; autoLand?: boolean; member?: BatchMember; canAdmit?: () => boolean; dispatcher?: Job['dispatcher']; workspace?: string;
-    repairRoute?: { preset?: string; fallback?: string };
+    repairRoute?: { preset?: string; fallback?: string }; placementRead?: PlacementRead;
   } = {}) {
   const isTicketAdmission = Boolean(ticketAdmission || ticketQueue);
   const repairPreset = repairRoute?.preset;
@@ -643,9 +657,9 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
   }
   const asked = required(args, 'role');
   const cwd = jobCwd(args);
-  const found = registry(cwd);
+  const found = placementRead?.found ?? registry(cwd);
   // `architect` names oracle unless a role file defines its own architect.
-  const configured = found.roles(true);
+  const configured = placementRead?.configured ?? found.roles(true);
   const requestedRole = asked === 'architect' && !configured.has(asked) ? 'oracle' : asked;
   if (scoutsArg && scoutsArg.length > 0 && requestedRole === 'sonic') {
     return { ok: false, code: 'invalid_arguments', error: 'scouts are not available for role sonic' };
@@ -662,11 +676,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
   const councilRole = seat && configured.get('council');
   if (seat && (!councilRole || councilRole.optionalEnabled === false || !configuredRole || configuredRole.optionalEnabled === false))
     return { ok: false, code: 'role_unavailable', reason: 'Council or its seat role is no longer enabled' };
-  // Keep the seat role's instructions; override its place with the resolved council preset for this job only.
-  const definition = seat && configuredRole && councilRole ? {
-    ...configuredRole, run: [seat.place], preset: null, presets: [], skills: seat.place.skills,
-    source_file: councilRole.source_file, can_continue: false,
-  } : configuredRole;
+  const definition = configuredRole;
   if (definition?.optionalEnabled === false) return { ok: false, code: 'role_unavailable',
     reason: `Optional role ${role} is off. Turn it on in Control → Roles (Space), or configure it in $HUD_HOME/role-switches.json.` };
   if (!definition) {
@@ -685,12 +695,12 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
     if (!session.taskClient) void ensureQueueWatcher(pane, hudHome);
     return created(existing);
   }
-  const chain = advisor ? { ...definition, can_continue: true } : definition;
+  const chain = definition;
   const mode = args.mode;
   if (mode !== undefined && mode !== 'tab' && mode !== 'headless')
     return { ok: false, code: 'invalid_arguments', error: 'mode must be tab or headless' };
   if (mode === 'tab' && role === 'sonic') return { ok: false, code: 'invalid_arguments', error: 'sonic runs headless only' };
-  if (mode === 'headless' && !chain.can_continue)
+  if (mode === 'headless' && (seat || (!advisor && !chain.can_continue)))
     return repairPreset ? repairRefusal('role does not support headless mode')
       : { ok: false, code: 'invalid_arguments', error: 'explicit headless mode requires a continuable role' };
   const isolation = args.isolation === undefined ? 'none' : args.isolation;
@@ -720,23 +730,17 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
     };
   }
   let routing;
-  try { routing = found.routing(now); }
+  try { routing = placementRead?.routing ?? found.routing(now); }
   catch (error) {
     if (error instanceof HarnessSwitchError) return harnessSwitchFailure(error);
     throw error;
   }
   const onName = args.on !== undefined ? required(args, 'on') : null;
-  const defaults = onName ? routing.table : null;
-  const onEntry = onName ? defaults?.[onName] : undefined;
-  if (onName && !onEntry) {
-    return { ok: false, code: 'invalid_arguments', error: `unknown harness: ${onName}` };
-  }
-  if (role === 'sonic' && ((onEntry && onEntry.harness !== 'pi') || preset?.run.some(p => p.harness !== 'pi'))) {
+  if (role === 'sonic' && preset?.run.some(p => p.harness !== 'pi')) {
     return { ok: false, code: 'invalid_arguments', error: 'sonic runs headless on pi only' };
   }
-  const modelOverride = args.model === undefined ? undefined : required(args, 'model');
+  if (args.model !== undefined) required(args, 'model');
   if (args.pi_args !== undefined && !validPiArgs(args.pi_args)) return { ok: false, code: 'invalid_arguments' };
-  if (onEntry?.harness === 'bro' && modelOverride !== undefined) return { ok: false, code: 'invalid_arguments' };
   // Sonic is headless and can belong to a headless worker without a caller pane.
   if (!advisor && !workflow && !(seat && workspace) && !isTicketAdmission && !(parent?.headless && role === 'sonic') && !herdrId(pane))
     return { ok: false, code: 'herdr_required' };
@@ -812,7 +816,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
     route = { ...defaultImpRoute('Escalated imp repair', mode), source: 'repair-route', preset: repairPreset };
   } else if (callerPlacement) {
     route = { ...defaultImpRoute('One-job placement', sonic ? 'headless' : mode), source: 'caller',
-      preset: onEntry ? null : presetName ?? currentPreset(chain) };
+      preset: onName ? null : presetName ?? currentPreset(chain) };
   } else if (retryInput && sourceJob?.role === role && sourceJob.route?.source === 'repair-route') {
     route = sourceJob.route;
   } else if (imp && retryInput) {
@@ -830,7 +834,8 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
       ticket: routingTicketText(tracker, args.ticket), context_files,
     }));
   }
-  const plan = await even?.() ?? launchPlan(found, chain, now, args, routing, onEntry, retryInput, route, !!landCwd, !!advisor);
+  const plan = await even?.() ?? planPlacement({ registry: found, role: definition, now, context: routing },
+    { args, retryInput, route, land: !!landCwd, advisor: !!advisor, seat });
   if (repairPreset) {
     const missing = missingRepairPreset(chain, repairPreset);
     if (!missing) await recordRepairPresetState(hudHome, projectRoot);
@@ -841,8 +846,6 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
     annotateFallback(plan, repairRoute.fallback, mode);
     if (route) route = { ...route, fallback: [repairRoute.fallback, route.fallback].filter(Boolean).join('; ') };
   }
-  if (advisor) plan.candidates = plan.candidates.filter(({ candidate: { place } }) =>
-    place.harness === 'pi' || (place.harness === 'cli' && place.agent === 'claude'));
   let worktree: ManagedWorktree | undefined;
   let reusedWorktree: ManagedWorktree | undefined;
   if (isolation === 'worktree') {
@@ -938,7 +941,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
         ...(ticketQueue && { workflow: ticketQueue, ticket_queue: ticketQueue }),
         ...(autoLand && !ticketQueue && { auto_land: true }),
         ...(workflow && { workflow: workflow.id, workflow_cheap: workflow.cheap }),
-        ...(council && seat && { workflow: council.id, council, parent_job: parentJob, preset: seat.preset, queued_seat: seat.place }),
+        ...(council && seat && { workflow: council.id, council, parent_job: parentJob, preset: seat.preset, queued_seat: seat.placement ?? seat.place }),
         ...(queuedRoute && { route: queuedRoute }),
         ...((sonic || first.route?.mode === 'headless' || args.mode === 'headless') && { headless: true }),
         task_length: task.length,
@@ -1116,7 +1119,7 @@ async function dispatchWithKey(args: Args, pane: string | undefined, request_key
   // The target ID (and task, if negotiated) is stable across both stages.
   base.scout_state = 'scouting';
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writePrivateFile(join(dir, jobFiles.brief), jobBrief({ ...base, place: plan.candidates[0].candidate.place }, dir, task, context!.block),
+  writePrivateFile(join(dir, jobFiles.brief), jobBrief({ ...base, place: base.reserved_place!.placement!.place }, dir, task, context!.block),
     { exclusive: true, mkdir: false });
   save(base);
   writeCreateStatus(dir, { state: 'working', reason: 'scouting' });
@@ -1155,7 +1158,7 @@ export interface QueueAdmissionPass {
 
 function queueCapacity(pass: QueueAdmissionPass | undefined, settings: ConcurrencySettings, working: Job[]) {
   if (!pass) return true;
-  const occupied = new Map(working.map(job => [job.job, subscriptionPool(settings, job.reserved_place ?? job)]));
+  const occupied = new Map(working.map(job => [job.job, classifyPool(settings, attemptPoolInput(job))]));
   // Newly freed slots may fit an earlier job we skipped. Restart FIFO before using them.
   if ((pass.settings && !isDeepStrictEqual(pass.settings, settings)) ||
       [...pass.occupied].some(([id, pool]) => !occupied.has(id) || occupied.get(id) !== pool)) {
@@ -1207,23 +1210,21 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
     if (!definition) return failQueued(`Role ${role} is not configured or is hidden in this project`);
     const councilStopped = () => existing.council && fs.existsSync(join(directory(existing.council.id), jobFiles.stopRequested));
     if (existing.council && (!council || council.optionalEnabled === false || councilStopped())) return failQueued('Council is no longer enabled or was stopped');
-    const seat = existing.queued_seat;
-    const chain = seat && council ? { ...definition, run: [seat], preset: null, presets: [], skills: seat.skills, source_file: council.source_file, can_continue: false } : definition;
+    const queued = existing.queued_seat, seatPreset = existing.preset ?? '';
+    const seat = queued && ('version' in queued
+      ? { preset: seatPreset, place: queued.place, placement: queued } : { preset: seatPreset, place: queued });
+    const chain = definition;
     const crossRepoTicket = existing.ticket_queue && existing.ticket_root;
     if (crossRepoTicket && !registeredTicketRepo(hudHome, cwd)) return failQueued(unregisteredRepoReason(cwd), 'invalid_arguments');
-    if ((existing.workflow_cheap || crossRepoTicket) && roleHasBrowser(chain)) return failQueued(`Role ${role} now has a browser place; re-plan`);
+    if ((existing.workflow_cheap || crossRepoTicket) && (seat ? seat.place.harness === 'bro' : roleHasBrowser(chain))) return failQueued(`Role ${role} now has a browser place; re-plan`);
     // Only pre-upgrade cheap composed Sonic jobs can be here. Their charge used
     // the bare task and cannot be recovered from the queued receipt.
     if (existing.workflow_cheap && role === 'sonic') return failQueued(SONIC_INPUT_UNKNOWN, 'workflow_cost_changed');
-    if (args.mode === 'headless' && !chain.can_continue) return failQueued('headless mode requires a continuable role', 'invalid_arguments');
+    if (args.mode === 'headless' && (seat || !chain.can_continue)) return failQueued('headless mode requires a continuable role', 'invalid_arguments');
     const now = Date.now();
     let routing;
     try { routing = found.routing(now); }
     catch (error) { return failQueued(error instanceof Error ? error.message : String(error)); }
-    const onName = typeof args.on === 'string' ? args.on : null;
-    const defaults = onName ? routing.table : null;
-    const onEntry = onName ? defaults?.[onName] : undefined;
-    if (onName && !onEntry) return failQueued(`unknown harness: ${onName}`, 'invalid_arguments');
     const presetName = typeof args.preset === 'string' ? args.preset : undefined;
     if ((!existing.route || existing.route.source === 'caller') && presetName !== undefined && !chain.presets?.some(p => p.name === presetName))
       return failQueued(unknownPreset(chain, presetName), 'invalid_arguments');
@@ -1232,7 +1233,7 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
     const project = found.project();
     const contextFor = (targetArgs: Args, inline: boolean) => assembleContext(targetArgs, cwd, inline, project, existing.repair_of, existing.pool_files);
     const pinnedRepairPreset = existing.route?.preset, preset = repairFallback && readRepairPreset();
-    let plan = launchPlan(found, chain, now, args, routing, onEntry, retryInput, existing.route);
+    let plan = planPlacement({ registry: found, role: chain, now, context: routing }, { args, retryInput, route: existing.route, seat });
     const refusal = repairFallback && repairUnavailable(plan, args.isolation === 'worktree' ? sharedRoot(cwd) : cwd);
     if (repairFallback && refusal) {
       plan = await repairFallback(refusal);
@@ -1257,7 +1258,7 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
       catch { return failQueued('worktree isolation requires a Git checkout with a HEAD commit', 'invalid_arguments'); }
     }
 
-    const { queued_scouts: queuedScouts, queued_seat: _seat, ...restExisting } = existing;
+    const { queued_scouts: queuedScouts, ...restExisting } = existing;
     const base: Job = { ...restExisting, role, ...(role === 'sonic' ? { headless: true } : {}), attempts: [], launcher: launcherId() };
     const scoutSpecs: ScoutSpec[] = queuedScouts?.length
       ? callerScouts(queuedScouts, task)
@@ -1290,7 +1291,8 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
         return { started: false };
       }
       const selected = plan.candidates[0];
-      if (needsHerdr(selected.candidate.place, plan.route ? plan.route.mode === 'headless' : base.headless)) {
+      if ('code' in selected.prepared) return failQueued(selected.prepared.error ?? 'invalid_arguments', 'invalid_arguments');
+      if (needsHerdr(selected.prepared.place, plan.route ? plan.route.mode === 'headless' : base.headless)) {
         if (!probe) return NEED_HERDR_PING;
         if (probe.kind === 'no_answer') {
           pass.retryHerdr = true;
@@ -1298,7 +1300,7 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
           return { started: false };
         }
       }
-      const context = await contextFor(args, selected.candidate.place.harness === 'bro');
+      const context = await contextFor(args, selected.prepared.place.harness === 'bro');
       if ('code' in context) return failQueued(context.error ?? context.code ?? 'invalid_arguments', context.code === 'invalid_arguments' ? 'invalid_arguments' : undefined);
       if (councilStopped()) return { started: false };
       if (!claimQueued(dir)) return { started: false };
@@ -1335,7 +1337,7 @@ export async function startQueuedJob(id: string, admitted: () => void, pass: Que
 /** Launch the already admitted target at its reserved id and frozen placement. */
 async function launchReservedJob(base: Job, launch: ReservedLaunch, scoutOutcomes?: ScoutOutcome[],
   queued?: { even?: ReturnType<typeof evenPlanner>; context: Awaited<ReturnType<typeof assembleContext>>; herdr?: HerdrWorkerPreflight }) {
-  const { cwd, args, plan } = launch;
+  const { cwd, args } = launch;
   const dir = directory(base.job), task = required(args, 'task');
   const found = registry(cwd), project = found.project();
   const contextFor = (targetArgs: Args, browser: boolean) => assembleContext(targetArgs, cwd, browser, project, base.repair_of, base.pool_files);
@@ -1347,7 +1349,7 @@ async function launchReservedJob(base: Job, launch: ReservedLaunch, scoutOutcome
   const { job, result, reason, queued: waiting } = await launchAttempts(base, launch, {
     even, repairFallback, callerToken: base.created_at, herdr: queued?.herdr,
     async prepare(job, browser) {
-      let briefContext = queued && browser === (plan.candidates[0].candidate.place.harness === 'bro') ? queued.context : await contextFor(args, browser);
+      let briefContext = queued && browser === (base.reserved_place?.placement?.place.harness === 'bro') ? queued.context : await contextFor(args, browser);
       let scoutNote = '';
       if (scoutOutcomes?.length) {
         const applied = await applyScoutOutcomes(args, browser, briefContext, scoutOutcomes, poolEntry, contextFor);
@@ -1381,7 +1383,7 @@ function observeRetrySource(job: Job) {
 }
 
 /** Shared place selection and retry/fallback policy for an admitted job. */
-async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, worktree }: ReservedLaunch, hooks: {
+async function launchAttempts(base: Job, { cwd, args, chain, plan, worktree }: ReservedLaunch, hooks: {
   even?: ReturnType<typeof evenPlanner>; repairFallback?: (reason: string) => Promise<LaunchPlan>; callerToken?: string;
   prepare(job: Job, browser: boolean, first: boolean): Promise<Extract<Awaited<ReturnType<typeof assembleContext>>, { code: string }> |
     (DispatchInput & { standing?: StandingBriefRef; exclusive?: boolean })>;
@@ -1400,50 +1402,40 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
   let herdr = hooks.herdr;
   let inputAdmitted = false;
   const skipped = new Map<string, string>();
-  for (const [index, { candidate, prepared, effective, route }] of candidates.entries()) {
-    const launchArgs = argsForPlace(args, candidate.place, retryInput);
-    if ('code' in prepared) continue; // Explicit harness-only options still constrain this dispatch.
-    if (base.workflow_cheap && prepared.place.harness === 'bro') { reason = 'Workflow role now has a browser place; re-plan'; break; }
-    const { place, options } = prepared;
+  for (const [index, { prepared, route }] of candidates.entries()) {
+    if ('code' in prepared) { reason ||= prepared.error ?? 'invalid_arguments'; continue; }
+    const { place, key: placeKey } = prepared;
+    if (base.workflow_cheap && place.harness === 'bro') { reason = 'Workflow role now has a browser place; re-plan'; break; }
     // A plan can outlive the quota snapshot it was built with (e.g. while scouting).
     const skipExhausted = async (until: string) => {
-      skipped.set(candidate.key, until);
+      skipped.set(placeKey, until);
       // Try other places in this preset before moving around the even pool.
       if (index === candidates.length - 1) {
-        const why = `${candidate.key} exhausted until ${until}`;
+        const why = `${placeKey} exhausted until ${until}`;
         const next = route?.source === 'repair-route' ? await hooks.repairFallback?.(why) : route && await hooks.even?.(route, why);
         if (next) candidates.push(...next.candidates);
       }
     };
     const exhausted = readExhausted(hudHome);
-    const mark = exhausted.get(candidate.key);
+    const mark = exhausted.get(placeKey);
     if (mark) { await skipExhausted(mark.until); continue; }
     const first = attempts.length === 0;
     if (!first && isQuotaFailure(reason)) {
       const key = quotaKey(job.place_key!);
-      if (candidate.key === key) continue;
+      if (placeKey === key) continue;
       if (!exhausted.has(key)) markExhausted(hudHome, key, reason);
     }
-    const nextJob: Job = {
-      ...base, ...options, place, place_key: candidate.key, reserved_place: undefined,
+    const reserved: Job = {
+      ...base, reserved_place: slotPlace(candidates[index]),
+      ...(job.worktree && { worktree: job.worktree, cwd: job.cwd }), launch_agent_args: job.launch_agent_args,
       ...(route && { route, headless: route.mode === 'headless' || role === 'sonic' ? true : undefined }),
       ...(place.harness === 'bro' || role === 'sonic' ? {} : { resume_s: chain.resume_s ?? DEFAULT_RESUME_S }),
       create_options: {
-        cwd, ...Object.fromEntries(replayOptions.filter((key) => launchArgs[key] !== undefined).map((key) => [key, launchArgs[key]])),
+        cwd, ...Object.fromEntries(replayOptions.filter((key) => args[key] !== undefined).map((key) => [key, args[key]])),
       },
-      ...(job.worktree ? { worktree: job.worktree, cwd: job.cwd } : {}),
-      model: candidate.model.value, bro: place.harness === 'bro' ? place : undefined,
-      ...(place.harness === 'bro' ? {} : {
-        thinking: place.thinking ?? candidate.thinking.value,
-        model_source: candidate.model.source,
-      }),
-      ...(place.harness === 'cli' ? { cli: {
-        agent: place.agent!, can_continue: (effective.harness === 'bro' ? chain.can_continue : effective.can_continue) === true,
-        idle_grace_s: (args.idle_grace_s as number | undefined) ?? chain.idle_grace_s ?? 600,
-        state_trust: candidate.state_trust ?? 'advisory',
-      } } : {}),
     };
-    if (role === 'imp') nextJob.imp_preset = effective.preset;
+    const nextJob = projectAttempt({ ...reserved, reserved_place: undefined, queued_seat: undefined,
+      ...(role === 'imp' && { imp_preset: prepared.preset }) }, prepared);
     const briefContext = await hooks.prepare(nextJob, place.harness === 'bro', first);
     // A quota/startup fallback is a new reservation, not permission to use a full pool.
     const cleanAttempt = () => {
@@ -1451,26 +1443,31 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
       jobCache.invalidateJob(id);
     };
     const probe = !('code' in briefContext) && needsHerdr(place, nextJob.headless) ? herdr ??= await herdrWorkerPreflight() : undefined;
-    const unanswered = probe?.kind === 'no_answer';
-    const fallback = (!first || candidate.key !== plan.candidates[0]?.candidate.key) && role !== 'sonic' && isCountedJob(base);
+    const unanswered = probe?.kind === 'no_answer', preflight = probe && herdrRefusal(probe);
+    const fallback = (!first || placeKey !== base.reserved_place?.placement?.key && index > 0) && role !== 'sonic' && isCountedJob(base);
     if ((fallback || unanswered) && !('code' in briefContext)) {
       const blocked = unanswered ? HERDR_WAIT_REASON : await withAbstractLock('concurrency', hudHome, () => {
         const settings = loadConcurrencySettings(), working = workingJobs().filter(j => j.job !== id);
-        const full = workerLimit(settings, working, role) || poolLimit(settings, working, nextJob);
-        if (!full) { cleanAttempt(); save(nextJob, !first); }
+        const full = workerLimit(settings, working, role) || poolLimit(settings, working, reserved);
+        if (!full) {
+          const slot = reserved.reserved_place!;
+          slot.placement = { ...prepared, poolKey: classifyPool(settings, prepared.poolMatchInput) ?? null };
+          cleanAttempt(); save(reserved, !first);
+        }
         return full;
       }, { timeoutMs: 10_000 });
       if (blocked) {
         const alternative = hooks.even && role === 'imp' && blocked.startsWith('Subscription pool') && route && route.source !== 'repair-route' ? await hooks.even(route, blocked) : undefined;
         if (alternative?.candidates.length) { candidates.splice(index + 1, candidates.length, ...alternative.candidates); continue; }
         cleanAttempt();
-        nextJob.queued_at ??= new Date().toISOString();
+        const waiting = { ...reserved, reserved_place: undefined, queued_at: reserved.queued_at ?? new Date().toISOString() };
+        const receipt = !first && job.placement ? projectAttempt(waiting, job.placement) : waiting;
         writePrivateFile(join(dir, jobFiles.brief), briefContext.brief, { mkdir: false });
-        save(nextJob);
-        if (first) hooks.onFirst(nextJob);
+        save(receipt);
+        if (first) hooks.onFirst(receipt);
         fs.rmSync(join(dir, QUEUE_START_MARKER), { force: true });
         writeCreateStatus(dir, { state: 'queued', role, reason: blocked });
-        return { job: nextJob, result: { exit_code: 0, stdout: '', stderr: '' }, reason: blocked, queued: true };
+        return { job: receipt, result: { exit_code: 0, stdout: '', stderr: '' }, reason: blocked, queued: true };
       }
     } else if (!first) cleanAttempt();
     if (hooks.beforeInput && !inputAdmitted && !('code' in briefContext)) {
@@ -1485,34 +1482,40 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
       if (refusal) return { job: nextJob, result: rejectLaunch(launchError(refusal, 'workflow_input_changed')), reason: refusal };
       inputAdmitted = true;
     }
-    if (role === 'sonic' && place.harness !== 'bro' && !('code' in briefContext)) {
-      if (args.thinking !== undefined) nextJob.thinking_source = 'explicit';
-      else {
-        const picked = await (sonicPick ??= pickSonicThinking(hudHome, task, chain.thinking_choices));
-        // A quota mark can arrive while the Decision API call is in flight.
-        const lateMark = readExhausted(hudHome).get(candidate.key);
-        if (lateMark) { await skipExhausted(lateMark.until); continue; }
-        if (picked !== undefined) {
-          base.thinking_pick = nextJob.thinking_pick = picked;
-          nextJob.thinking = place.thinking = picked;
-        }
-        nextJob.thinking_source = picked === undefined ? 'default' : 'decision';
+    let picked: string | undefined, source: Job['thinking_source'], thinking = place.thinking, noThinking = false;
+    if (!preflight && !('code' in briefContext) && place.harness !== 'bro') {
+      if (role === 'sonic') {
+        if (args.thinking === undefined) picked = await (sonicPick ??= pickSonicThinking(hudHome, task, chain.thinking_choices));
+        source = args.thinking !== undefined ? 'explicit' : picked === undefined ? 'default' : 'decision';
+        thinking = picked ?? thinking;
       }
+      if (thinking != null) {
+        if (place.harness === 'pi' && thinking === 'none') thinking = 'off';
+        const supported = await launchThinking(hudHome, place, place.model ?? null);
+        if (supported && (picked !== undefined || !supported.includes(thinking))) {
+          thinking = picked === undefined ? nearestThinking(thinking, supported) : adaptDecisionThinking(picked, supported);
+          noThinking = !thinking;
+        }
+      }
+      // A fresh mark can arrive during either execution-only probe.
+      const lateMark = readExhausted(hudHome).get(placeKey);
+      if (lateMark) { await skipExhausted(lateMark.until); continue; }
     }
-    job = nextJob;
-    const attempt: LaunchAttempt = { index: candidate.index, place: describePlace(place, candidate.model.value) };
+    const placement = finalizeAttempt(reserved.reserved_place?.placement ?? prepared, thinking, source, picked);
+    job = projectAttempt(nextJob, placement);
+    const attempt: LaunchAttempt = { index: placement.index, place: placement.label, key: placement.key, thinking };
     if (!('code' in briefContext)) writePrivateFile(join(dir, jobFiles.brief), briefContext.brief, { exclusive: briefContext.exclusive, mkdir: false });
+    attempts.push(attempt);
     // Persist before dispatch: an interrupted launch must not dispatch again on retry.
     save(job, !first);
     if (first) hooks.onFirst(job);
-    const launchRole = effective.preset ? { ...chain, skills: place.skills } : chain;
     if ('code' in briefContext) result = { ...launchError(briefContext.error ?? 'could not prepare launch context'), preInput: true };
-    else result = (probe && herdrRefusal(probe)) ?? await launchPlace(job, launchRole, place, dir, task, worktree, briefContext.standing, { callerToken: hooks.callerToken });
+    else if (preflight) result = preflight;
+    else if (noThinking) result = rejectLaunch(launchError(`no supported thinking level for ${job.model}`, 'invalid_arguments'));
+    else result = await launchPlace(job, placement.role, placement.place, dir, task, worktree, briefContext.standing, { callerToken: hooks.callerToken });
     base.launch_agent_args = job.launch_agent_args;
     reason = result.exit_code === 0 ? '' : launchFailure(result).reason;
     if (reason) attempt.reason = reason;
-    if (job.thinking_source === 'decision' && job.thinking != null) attempt.thinking = job.thinking;
-    attempts.push(attempt);
     if (result.exit_code === 0 || (!result.preInput && fs.existsSync(join(dir, jobFiles.status)))) {
       job.used_place = attempt.place;
       hooks.onUsedPlace?.();
@@ -1520,7 +1523,7 @@ async function launchAttempts(base: Job, { cwd, args, retryInput, chain, plan, w
     let next: LaunchPlan | undefined;
     if (route?.source === 'repair-route') {
       if (hooks.repairFallback && index === candidates.length - 1 && repairLaunchRefused(job, result, reason)) {
-        if (isQuotaFailure(reason)) markExhausted(hudHome, candidate.key, reason);
+        if (isQuotaFailure(reason)) markExhausted(hudHome, placeKey, reason);
         next = await hooks.repairFallback(reason);
       }
     } else if (hooks.even && reason) next = await nextEvenLaunch(hooks.even, job, result, reason);
@@ -1569,22 +1572,11 @@ async function prepareWorktree(job: Job, worktree: ManagedWorktree) {
   await populateWorktree(worktree);
 }
 
-async function launchPlace(job: Job, definition: Role, place: RolePlace, dir: string, task: string, worktree?: ManagedWorktree, standingBrief?: StandingBriefRef, options: { callerToken?: string; resume?: NativeResume } = {}): Promise<DispatchResult> {
+async function launchPlace(job: Job, definition: LaunchRole, place: RolePlace, dir: string, task: string, worktree?: ManagedWorktree, standingBrief?: StandingBriefRef, options: { callerToken?: string; resume?: NativeResume } = {}): Promise<DispatchResult> {
   const { resume } = options;
   if (job.role === 'general') return rejectLaunch(launchError(GENERAL_REMOVED));
   let instructionsPath = '';
   try {
-    if (!resume && job.thinking != null) {
-      // Pi takes `off`, even when the model maps it to the provider value `none`.
-      if (place.harness === 'pi' && job.thinking === 'none') job.thinking = place.thinking = 'off';
-      const supported = await launchThinking(hudHome, place, job.model ?? null);
-      const picked = job.thinking_source === 'decision' ? job.thinking_pick : undefined;
-      if (supported && (picked !== undefined || !supported.includes(job.thinking))) {
-        const thinking = picked === undefined ? nearestThinking(job.thinking, supported) : adaptDecisionThinking(picked, supported);
-        if (!thinking) return rejectLaunch(launchError(`no supported thinking level for ${job.model}`, 'invalid_arguments'));
-        job.thinking = place.thinking = thinking;
-      }
-    }
     if (place.harness === 'cli') {
       const name = definition.instructions ?? definition.role;
       if (!plainSkillName(name)) return rejectLaunch(launchError(`invalid instructions name: ${name}`, 'unsupported_harness'));
@@ -1714,14 +1706,28 @@ async function startQueuedResume(id: string, admitted: () => void, pass: QueueAd
 async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: string,
   matchKey: string, explicitKey: string | undefined, land: boolean, batch: boolean, answerRequest: string | undefined,
   automatic: boolean, answeredBy: AnswerActor = 'orchestrator', promotion?: { admitted: () => void; pass: QueueAdmissionPass }) {
-  const { job: id, place, queued_resume: _queued, ...prior } = current, dir = directory(id);
+  const { job: id, place: recordedPlace, queued_resume: _queued, ...prior } = current, dir = directory(id);
+  let place = recordedPlace;
   const pending = current.headless ? readHeadlessSends(dir) : [];
   const until = answerRequest || automatic || promotion ? Infinity : resumeDeadline(current, status);
-  if (!until || Date.now() >= until || !place || (place.harness !== 'cli' && place.harness !== 'pi') ||
+  if (!until || Date.now() >= until) return;
+  if (current.placement_error) return { ok: false, code: 'invalid_arguments' as const, reason: current.placement_error };
+  if (!place || (place.harness !== 'cli' && place.harness !== 'pi') ||
       !fs.statSync(current.cwd, { throwIfNoEntry: false })?.isDirectory()) return;
+  const conflict = legacyPiConflict(current);
+  if (conflict) return { ok: false, code: 'pi_placement_conflict' as const, reason: conflict };
   const identity = resumeIdentity(current, status);
-  const found = registry(roleCwd(current)), role = found.roles().get(current.role);
-  if (!identity || !role) return;
+  if (!identity) return;
+  let role: LaunchRole = current.placement?.role ?? { role: current.role, instructions: current.role === 'imp' ? 'implementer' : current.role };
+  if (!current.placement && place.harness === 'pi') {
+    try {
+      const recorded = readContract(dir);
+      if (recorded.role === current.role) {
+        role = { ...role, instructions: recorded.instructions };
+        if (!place.pi_role && recorded.tab) place = { ...place, pi_role: recorded.tab.profile };
+      }
+    } catch { /* Older workers may not have persisted a contract. */ }
+  }
   const priorSession = current.headless ? null : slice(join(dir, jobFiles.session), 8192);
   if ((!current.headless && (!priorSession || priorSession.truncated)) || fs.existsSync(join(dir, jobFiles.stopRequested)) ||
       fs.existsSync(join(dir, jobFiles.closeRequested))) return;
@@ -1748,10 +1754,6 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
     batch_flow: automatic || answerRequest ? current.batch_flow : undefined,
     headless_task_fence: automatic ? taskFence(current) : undefined,
     send_outcomes: [...(current.send_outcomes ?? []), ...delivered, ...(automatic ? [] : [outcome])] };
-  if (place.harness === 'pi') {
-    const reason = piResumeRefusal(current.pi_args);
-    if (reason) return { ok: false, code: 'pi_placement_conflict' as const, reason };
-  }
   if (needsHerdr(place, next.headless)) {
     const probe = await (promotion ? promotion.pass.herdr ??= herdrWorkerPreflight() : herdrWorkerPreflight());
     if (probe.kind === 'no_answer') {
@@ -2016,7 +2018,8 @@ export async function sendJob(id: string, message: string, explicitKey: string |
     current.bro ||
     current.jev ||
     !agent ||
-    !(queued || (!workingOnly && state === 'idle_grace' && !readReport && registry(roleCwd(current)).roles().get(current.role)?.can_continue))
+    !(queued || (!workingOnly && state === 'idle_grace' && !readReport &&
+      (current.placement?.canContinue ?? registry(roleCwd(current)).roles().get(current.role)?.can_continue)))
   )
     return { ok: false, code: 'not_continuable' };
   const oldTask = activeTasks.get(id);

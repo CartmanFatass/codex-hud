@@ -106,7 +106,14 @@ test('shipped council runs three independent members and one browser synthesis; 
     assert.deepEqual([child.place.harness, child.place.agent, child.model], [
       ['cli', 'claude', 'claude-fable-5-2'], ['pi', undefined, 'openai/gpt-6.2-astra'], ['cli', 'agy', 'gemini-4-carbon-high'],
     ][i]);
-    if (child.place.harness === 'pi') assert.equal(json(join(dir(f, child.job), 'pi-worker.json')).instructions, 'oracle');
+    assert.equal(child.placement.preset, m.preset);
+    assert.equal(child.placement.role.role, 'oracle');
+    assert.equal(child.placement.key, child.attempts[0].key);
+    if (child.place.harness === 'pi') {
+      const contract = json(join(dir(f, child.job), 'pi-worker.json'));
+      assert.deepEqual([contract.instructions, contract.tab.profile, contract.model, contract.thinking],
+        ['oracle', 'architect', 'openai/gpt-6.2-astra', child.placement.place.thinking]);
+    }
     assert.equal(child.from_jobs, undefined);
     assert.match(brief(f, m.job), /Plan synthetic work\./);
     assert.match(brief(f, m.job), /public\.md/);

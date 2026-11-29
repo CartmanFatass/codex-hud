@@ -1,5 +1,5 @@
 /** One CLI job: pushed facts -> pure judge -> effects. No subprocesses or STATUS writes at rest. */
-import { recordFailureExhaustion } from '../roles/roster.js';
+import { decodeJobPlacement, recordFailureExhaustion } from '../roles/roster.js';
 import { decideQuietJob } from '../mcp/quiet-decision.js';
 import { loadSettings } from '../settings.js';
 import { beginPrompt, cliWorkerTools, endPrompt, judge, terminalFact, workerAlive, readTurn, readDone, DONE_FILE, REPORT_SETTLED_EXIT, reportSignature, withDonePrompt, writeTurn, type Judgment, type PaneExit } from '../mcp/cli-judge.js';
@@ -24,7 +24,8 @@ import { publishRunnerLifetime } from '../utils/runner-lifetime.js';
 export async function main() {
   const dir = fs.realpathSync(process.argv[2]);
   const bundled = BUNDLED_ROOT, hudHome = dirname(dirname(dir));
-  const jobFile = join(dir, jobFiles.job), job = readJsonFile(jobFile) as Job;
+  const jobFile = join(dir, jobFiles.job), job = decodeJobPlacement(readJsonFile(jobFile)) as Job;
+  if (!job.cli) throw Error(job.placement_error ?? 'CLI placement missing');
   let receipt = job;
   const jobCache = getJobIndexCache(hudHome);
   const binding = jobCache.readSession(job.job, { throwOnError: true });
@@ -249,7 +250,7 @@ export async function main() {
     if (diskDirty || isTick) {
       turn = readTurn(dir) ?? turn;
       done = readDone(dir);
-      receipt = readJsonFile(jobFile) as Job;
+      receipt = decodeJobPlacement(readJsonFile(jobFile)) as Job;
       // Keep the prior settlement while the sender can still cancel this baseline. If it dies, assume delivery is possible.
       sendInFlight = !!turn.send && !!receipt.send_outcomes?.some((attempt) => attempt.key === turn.send?.key && attempt.exit_code === null)
         && workerAlive(turn.send.pid, turn.send.start) === true;

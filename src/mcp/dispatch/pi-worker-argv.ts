@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Job } from '../job-contracts.js';
 import { sonicSession } from '../sonic-session.js';
-import type { Role } from '../../roles/roster.js';
+import { piPlacementRefusal, type LaunchRole } from '../../roles/roster.js';
 import { sessionProtocolTools, sonicProtocolTools, writeContract } from '../../harness/pi/worker/contract.js';
 import { isPiProfile, piProfileError, piRoleDefaults } from '../../roles/pi-defaults.js';
 
@@ -39,7 +39,7 @@ export function piWorkerArgv(
   home: string,
   dir: string,
   job: Job,
-  role: Role,
+  role: LaunchRole,
   profile: string | undefined,
   resources: string[],
   prompt?: string,
@@ -66,6 +66,8 @@ export function piWorkerArgv(
     if (herdrState) args.push('-e', herdrState);
   }
   const advisor = Boolean(job.selection_advisor);
+  const refusal = piPlacementRefusal(job.pi_args);
+  if (refusal) throw Error(refusal);
   if (advisor) args.push('--no-context-files', '--no-skills', '--tools', 'hud_report');
   const extra = advisor ? [] : [...(job.pi_args ?? [])];
   // R2: MCP never auto-loads from ambient MCP config files; only on explicit mcp: true, role mcp_servers, or --mcp-config.
