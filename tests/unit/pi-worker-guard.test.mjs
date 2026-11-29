@@ -269,8 +269,39 @@ for (const mode of ['strict', 'oracle']) test(`${mode} guard checks native file 
     assert.ok(write(join(projectTmp, 'tasks/X/file.md'))?.block, 'Git index read failed');
   }
   assert.equal(existsSync(marker), false, 'guard must not execute the configured fsmonitor');
-  assert.equal(Boolean(bash(`mkdir -p "${scratch}/nested" && cp "${source}" "${listing}"`)?.block), mode === 'strict');
-  assert.equal(Boolean(bash(`echo x | tee -a "${listing}" >/dev/null`)?.block), mode === 'strict');
+  assert.ok(bash(`mkdir -p "${scratch}/nested" && cp "${source}" "${listing}"`)?.block);
+  assert.ok(bash(`echo x | tee -a "${listing}" >/dev/null`)?.block);
+  if (mode === 'oracle') {
+    for (const command of [
+      `touch "${listing}"; true`, `false || touch "${listing}"`, `true\ntouch "${listing}"`,
+      `touch "${listing}" &`, `(touch "${listing}")`,
+      `printf x > "${listing}" | cat`, `echo "$(touch '${listing}')"`,
+      `echo "\`touch '${listing}'\`"`, `xargs touch -- "${listing}"`,
+      `xargs echo > "${listing}"`, `find "${scratch}" -exec touch '{}' ';'`,
+    ]) assert.ok(bash(command)?.block, command);
+    for (const command of [
+      'pwd; ls && cat /dev/null | head', 'echo "$(pwd)"', '(pwd)', 'printf x | xargs echo',
+      `find "${scratch}" -exec ls '{}' ';'`, `printf '%s' 'x;y|z' > "${listing}"\n`,
+    ]) assert.equal(bash(command), undefined, command);
+  }
+});
+
+test('oracle refuses moving a scratch tree and writing through its symlink in one Bash call', t => {
+  const root = mkdtempSync('/tmp/hud-guard-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = join(root, 'repo'), job = join(root, 'job');
+  const tree = join(root, 'tree'), moved = join(root, 'moved');
+  for (const dir of [project, job, tree]) mkdirSync(dir);
+  symlinkSync(project, join(tree, 'link'));
+  const { bash } = guardTools('oracle', job, project, project);
+  const mv = `mv "${tree}" "${moved}"`, touch = `touch "${moved}/link/file.md"`;
+  assert.equal(bash(touch), undefined, 'before the move, the target resolves under scratch');
+  const refusal = bash(`${mv} && ${touch}`);
+  assert.ok(refusal?.block);
+  assert.match(refusal.reason, /split .* into separate Bash calls/i);
+  assert.equal(bash(mv), undefined);
+  execFileSync('mv', ['--', tree, moved]);
+  assert.ok(bash(touch)?.block, 'after the move, the target resolves inside the project');
 });
 
 test('oracle refuses native writes to project tmp/tasks outside a Git work tree', t => {

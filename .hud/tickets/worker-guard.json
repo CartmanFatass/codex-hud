@@ -184,7 +184,7 @@
       "number": 5,
       "title": "Oracle Bash scratch exemption covers single simple commands only; no compound command with a write",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -198,22 +198,29 @@
         {
           "id": 1,
           "text": "A compound or substituted oracle Bash command containing any write segment is refused, including the move-then-write-through-symlink case; read-only compound commands still run",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "A single simple scratch write to /tmp, /dev/shm or the job directory still works; writing through a symlink into the project in a separate later call is refused",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Net source lines go down; the refusal hint says to split writes into separate calls",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T17:37:56.091Z",
+        "job": "j710621a8b8722e22",
+        "flow": "f710621a8b8722e22",
+        "replay_base": "736317dbb94c7b2f1de9fa8feb36dd697a831f7e",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T16:47:17.113Z",
-      "updated_at": "2026-11-29T16:47:17.113Z"
+      "updated_at": "2026-11-29T17:37:56.091Z"
     }
   ]
 }

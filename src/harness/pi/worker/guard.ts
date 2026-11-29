@@ -9,7 +9,7 @@ import type { WorkerPi } from './host.js';
 const GIT_MUTATING =
 	/\bgit\b(?:\s+(?:-C\s+(?:'[^']*'|"[^"]*"|\S+)|-c\s+\S+|--git-dir=\S+|--work-tree=\S+))*\s+(commit|push|checkout|switch|reset|stash(?!\s+(list|show)\b)|clean|apply|rebase|merge|cherry-pick|revert|am|add|rm|mv|restore|pull|init|clone|notes|update-ref|symbolic-ref|reflog\s+(expire|delete)|branch\s+(-[dDmMcC]|--delete|--move|--copy|--force|[^-\s]\S*)|tag\s+(-[dfa]|--delete|--force|[^-\s]\S*)|worktree\s+(add|remove|prune|move|lock|unlock)|submodule\s+(add|update|deinit|sync)|config(?!\s+(--get|--list|-l|--show-origin|--get-regexp|--get-all))|fetch(?![^;|&\n]*\s--dry-run\b))\b/;
 const fileCommands = 'rm|rmdir|mv|cp|install|ln|mkdir|touch|truncate|dd|tee|chmod|chown|chgrp|shred|rsync|unlink|patch';
-const FILE_MUTATING = new RegExp(`(^\\s*|[;&|(\\n]\\s*|\\b(?:sudo|command)\\s+|\\benv\\s+(?:\\w+=\\S*\\s+)*|\\bxargs\\s+(?:-\\S+\\s+)*)(?:[\\w./-]+/)?(${fileCommands})\\b`);
+const FILE_MUTATING = new RegExp(`(^\\s*|[;&|(\`\\n]\\s*|\\b(?:sudo|command)\\s+|\\benv\\s+(?:\\w+=\\S*\\s+)*|\\bxargs\\s+(?:-\\S+\\s+)*|\\s-exec(?:dir)?\\s+)(?:[\\w./-]+/)?(${fileCommands})\\b`);
 const INPLACE_EDIT = /\b(sed|perl|ruby)\b[^|;&]*\s(?:-[a-zA-Z]*i\S*|--in-place(?:=\S*)?)(?=\s|$)/;
 const INSTALLERS =
 	/\b(?:npm\s+ci|uv\s+(?:pip|tool)\s+install|(?:npm|pnpm|yarn|bun|pip|pip3|uv|cargo|gem|apt|apt-get|brew|pacman|dnf|yum)\s+(?:install|add|remove|uninstall|update|upgrade|i))\b/;
@@ -90,7 +90,7 @@ export function bashViolation(raw: string, scratch?: (path: string) => boolean):
 	const complex = /\$['"]/.test(command) || COMPLEX_SHELL.test(maskQuotedText(command, true));
 	const redirectCommand = complex ? command : maskQuotedText(command);
 	const redirects = REDIRECT.test(redirectCommand) || CLOBBER_REDIRECT.test(redirectCommand);
-	if ((changing || redirects) && scratch && !complex && scratchCommand(cmd, scratch)) return;
+	if ((changing || redirects) && scratch && !complex && scratchCommand(command, scratch)) return;
 	if (changing) return 'file-changing command (rm/mv/cp/tee/chmod/...)';
 	if (redirects) return 'output redirection to a file';
 }
@@ -100,58 +100,46 @@ const scratchFlags: Record<string, RegExp> = {
   cp: /^-[aRrp]+$/, mv: /^-[fn]+$/, mkdir: /^-p$/, rm: /^-[rf]+$/, tee: /^-a$/,
 };
 
-/** Recognize simple literal shell operands only. Ambiguous shell or unsupported writes fall back to strict mode. */
-function scratchCommand(command: string, allowed: (path: string) => boolean) {
+/** Exempt only one simple command: later segments cannot be checked against today's filesystem. */
+function scratchCommand(raw: string, allowed: (path: string) => boolean) {
+  const command = raw.replace(/^[ \t\n]+|(?<![ \t\n])[ \t\n]+$/g, '');
   const safe = (path: string) => isAbsolute(path) && allowed(path);
-  const token = /[ \t]+|\n|&&|\|\||[;|]|(?:[0-9]|&)?>>?&?[0-9]?|'[^'\n]*'|"[^"\n$`\\]*"|[\w/.+,:=@%-]+/y;
-  let words: string[] = [], foundWrite = false;
+  const token = /[ \t]+|(?:[0-9]|&)?>>?&?[0-9]?|'[^'\n]*'|"[^"\n$`\\]*"|[\w/.+,:=@%-]+/y;
+  const boundary = /^(?:[ \t]|[0-9&]?>|$)/;
   const literal = (word: string) => word.replace(/^(['"])(.*)\1$/, '$2');
-  function finish() {
-    if (!words.length) return true;
-    const segment = words.join(' '), [exe, ...args] = words.map(literal);
-    words = [];
-    const name = basename(exe!);
-    if (!fileCommand.test(name)) return !FILE_MUTATING.test(segment);
-    // No arbitrary options (e.g. `cp -t`) or commands with special write operands (e.g. `dd of=...`).
-    const endFlags = args.indexOf('--');
-    const isFlag = (arg: string, i: number) => arg.startsWith('-') && (endFlags < 0 || i < endFlags);
-    const flags = args.filter(isFlag), operands = args.filter((arg, i) => i !== endFlags && !isFlag(arg, i));
-    if (!['cp', 'mv', 'mkdir', 'rm', 'rmdir', 'tee', 'touch', 'unlink'].includes(name) || !operands.length ||
-        flags.some(flag => !scratchFlags[name]?.test(flag))) return false;
-    foundWrite = true;
-    if (name !== 'cp' && name !== 'mv') return operands.every(safe);
-    const target = operands.at(-1)!, sources = operands.slice(0, -1);
-    if (!sources.length || !safe(target) || (name === 'mv' && !sources.every(safe))) return false;
-    try {
-      const intoTree = isDirectory(target);
-      // Do not exempt recursive copies that may merge into an existing tree.
-      if (intoTree && name === 'cp' && flags.some(flag => /[aRr]/.test(flag))) return false;
-      // Only single entries can be checked when the target is an existing directory.
-      return !intoTree || sources.every(path => (name !== 'mv' || !isDirectory(path)) && safe(join(target, basename(path))));
-    } catch { return false; }
-  }
-  for (let at = 0; at < command.length;) {
-    token.lastIndex = at;
-    const match = token.exec(command);
-    if (!match) return false;
-    const word = match[0];
-    at = token.lastIndex;
-    if (/^[ \t]+$/.test(word)) continue;
-    if (/^[\n;|&]+$/.test(word)) { if (!finish()) return false; continue; }
-    if (/^(?:[0-9]|&)?[>]/.test(word)) {
-      if (/^[0-9]?>&[12]$/.test(word)) continue;
-      foundWrite = true;
-      token.lastIndex = at + (/^[ \t]*/.exec(command.slice(at))?.[0].length ?? 0);
+  const words: string[] = [];
+  let redirected = false;
+  while (token.lastIndex < command.length) {
+    const word = token.exec(command)?.[0];
+    if (!word) return false;
+    if (/^[ \t]+$/.test(word) || /^[0-9]?>&[12]$/.test(word)) continue;
+    if (/^[0-9&]?>/.test(word)) {
+      token.lastIndex += /^[ \t]*/.exec(command.slice(token.lastIndex))![0].length;
       const target = literal(token.exec(command)?.[0] ?? '');
-      if ((!safe(target) && target !== '/dev/null') || !/^[\s;|&>]|^$/.test(command.slice(token.lastIndex))) return false;
-      at = token.lastIndex;
-    } else {
-      // Adjacent shell word fragments need a real parser, not a path exemption.
-      if (!/^[\s;|&>]|^[0-9]>|^$/.test(command.slice(at))) return false;
-      words.push(word);
-    }
+      if (!safe(target) && target !== '/dev/null') return false;
+      redirected = true;
+    } else words.push(word);
+    if (!boundary.test(command.slice(token.lastIndex))) return false;
   }
-  return finish() && foundWrite;
+  const literals = words.map(literal), [exe = '', ...args] = literals, name = basename(exe);
+  if (!fileCommand.test(name)) return redirected && !FILE_MUTATING.test(words.join(' ')) &&
+    !literals.some(word => basename(word) === 'xargs' || /^-exec(?:dir)?$/.test(word));
+  // No arbitrary options (e.g. `cp -t`) or commands with special write operands (e.g. `dd of=...`).
+  const endFlags = args.indexOf('--');
+  const isFlag = (arg: string, i: number) => arg.startsWith('-') && (endFlags < 0 || i < endFlags);
+  const flags = args.filter(isFlag), operands = args.filter((arg, i) => i !== endFlags && !isFlag(arg, i));
+  if (!['cp', 'mv', 'mkdir', 'rm', 'rmdir', 'tee', 'touch', 'unlink'].includes(name) || !operands.length ||
+      flags.some(flag => !scratchFlags[name]?.test(flag))) return false;
+  if (name !== 'cp' && name !== 'mv') return operands.every(safe);
+  const target = operands.at(-1)!, sources = operands.slice(0, -1);
+  if (!sources.length || !safe(target) || (name === 'mv' && !sources.every(safe))) return false;
+  try {
+    const intoTree = isDirectory(target);
+    // Do not exempt recursive copies that may merge into an existing tree.
+    if (intoTree && name === 'cp' && flags.some(flag => /[aRr]/.test(flag))) return false;
+    // Only single entries can be checked when the target is an existing directory.
+    return !intoTree || sources.every(path => (name !== 'mv' || !isDirectory(path)) && safe(join(target, basename(path))));
+  } catch { return false; }
 }
 
 function within(root: string, path: string) {
@@ -240,6 +228,6 @@ export function installGuard(pi: WorkerPi, mode: GuardMode, dir: string, project
     const reason = toolName === 'edit' ? 'in-place edits are not allowed'
       : toolName === 'write' && !allowed(String(input.path ?? ''), true) ? 'write is outside the allowed paths or is not literal'
       : toolName === 'bash' ? bashViolation(String(input.command ?? ''), mode === 'oracle' ? allowed : undefined) : undefined;
-    if (reason) return { block: true, reason: `Read-only worker: ${reason}. Use hud_report to publish findings.${mode === 'oracle' ? ' Use literal paths: documents go to tmp/tasks/ with the write tool; scripts and scratch go to /tmp, /dev/shm or the job directory outside the repository.' : ''}` };
+    if (reason) return { block: true, reason: `Read-only worker: ${reason}. Use hud_report to publish findings.${mode === 'oracle' ? ' Use literal paths: documents go to tmp/tasks/ with the write tool; scripts and scratch go to /tmp, /dev/shm or the job directory outside the repository.' : ''}${mode === 'oracle' && toolName === 'bash' ? ' Split compound writes into separate Bash calls.' : ''}` };
   });
 }
