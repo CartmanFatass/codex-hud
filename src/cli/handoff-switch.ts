@@ -22,12 +22,16 @@ type Main = DirectStartIdentity & { workspace: string; kind: string };
 const rpc = (env: NodeJS.ProcessEnv) => (method: string, params: Record<string, unknown>, timeoutMs?: number) =>
   request(method, params, { env, timeoutMs });
 const fail = (reason: string): never => { throw new CliError(`handoff: ${reason}`); };
+const clientCommand = (kind: string, arg: string) => [kind, `${kind}.js`].includes(basename(arg)) ||
+  kind === 'pi' && /\/pi-coding-agent\/dist\/(?:bundle\/)?cli\.js$/.test(arg) ||
+  kind === 'claude' && /\/claude-code\/cli\.js$/.test(arg);
 
 async function mainProcess(call: ReturnType<typeof rpc>, paneId: string, expected?: DirectStartIdentity): Promise<Main> {
   const target = { pane_id: paneId };
   const pane = (await call('pane.get', target))?.result?.pane;
   if (!pane || pane.pane_id !== paneId || !herdrId(pane.tab_id) || !herdrId(pane.terminal_id) || !herdrId(pane.launch_id) ||
       !herdrId(pane.workspace_id) || !pane.agent || !['claude', 'codex', 'pi', 'agy'].includes(pane.agent)) return fail('main pane identity unavailable');
+  const kind = pane.agent;
   // pane.get binds layout; the fork exposes the actual PTY root and foreground PIDs via process-info.
   const proc = (await call('pane.process_info', target))?.result?.process_info;
   const bound = (pid: number) => proc?.pane_id === paneId && (pid === proc.shell_pid || proc.foreground_processes?.some(p => p.pid === pid));
@@ -35,11 +39,7 @@ async function mainProcess(call: ReturnType<typeof rpc>, paneId: string, expecte
   if (pid === undefined) {
     for (let p = process.ppid; p > 1; p = procStat(p)?.ppid ?? 0) {
       if (!bound(p)) continue;
-      const argv = readProcCmdline(p);
-      const client = argv?.slice(0, 2).some(arg => [pane.agent, `${pane.agent}.js`].includes(basename(arg))) ||
-        pane.agent === 'pi' && /\/pi-coding-agent\/dist\/cli\.js$/.test(argv?.[1] ?? '') ||
-        pane.agent === 'claude' && /\/claude-code\/cli\.js$/.test(argv?.[1] ?? '');
-      if (client) { pid = p; break; }
+      if (readProcCmdline(p)?.slice(0, 2).some(arg => clientCommand(kind, arg))) { pid = p; break; }
     }
   }
   const pidStart = isValidPid(pid) && procStat(pid)?.start;
@@ -48,22 +48,79 @@ async function mainProcess(call: ReturnType<typeof rpc>, paneId: string, expecte
     return fail('main process identity changed or could not be verified');
   }
   return { paneId, tabId: pane.tab_id, terminalId: pane.terminal_id, launchId: pane.launch_id, pid, pidStart,
-    workspace: pane.workspace_id, kind: pane.agent };
+    workspace: pane.workspace_id, kind };
 }
 
+type LaunchOptions = {
+  switches?: string[];
+  values?: string[];
+  variadic?: string[];
+  sessionSwitches?: string[];
+  sessionValues?: string[];
+  sessionOptional?: string[];
+};
+
+// Only replay options with verified interactive-launch semantics and arity.
+const launchOptions: Record<string, LaunchOptions> = {
+  claude: {
+    switches: ['--allow-dangerously-skip-permissions', '--dangerously-skip-permissions', '--strict-mcp-config',
+      '--bare', '--restricted', '--safe-mode', '--disable-slash-commands', '--chrome', '--no-chrome', '--ide', '--verbose'],
+    values: ['--model', '--effort', '--fallback-model', '--permission-mode', '--settings', '--setting-sources',
+      '--agent', '--agents', '--plugin-dir', '--plugin-url', '--debug-file'],
+    variadic: ['--add-dir', '--mcp-config', '--allowedTools', '--allowed-tools', '--disallowedTools', '--disallowed-tools', '--tools'],
+    sessionSwitches: ['--continue', '-c', '--fork-session'],
+    sessionValues: ['--session-id'],
+    sessionOptional: ['--resume', '-r', '--from-pr', '--teleport'],
+  },
+  codex: {
+    switches: ['--oss', '--strict-config', '--approve-for-me', '--dangerously-bypass-approvals-and-sandbox',
+      '--dangerously-bypass-hook-trust', '--search', '--no-alt-screen', '--no-daemon'],
+    values: ['--config', '-c', '--model', '-m', '--profile', '-p', '--sandbox', '-s', '--ask-for-approval', '-a',
+      '--cd', '-C', '--add-dir', '--enable', '--disable', '--local-provider', '--remote', '--remote-auth-token-env'],
+    // `resume` and `fork` are positional commands; their IDs and prompts are discarded with the other positionals.
+    sessionSwitches: ['--last', '--all', '--include-non-interactive'],
+  },
+  pi: {
+    switches: ['--no-session', '--no-tools', '-nt', '--no-builtin-tools', '-nbt', '--no-extensions', '-ne', '--no-mcp',
+      '--no-skills', '-ns', '--no-prompt-templates', '-np', '--no-themes', '--no-context-files', '-nc',
+      '--offline', '--verbose', '--approve', '-a', '--no-approve', '-na'],
+    values: ['--model', '--models', '--provider', '--thinking', '--tools', '-t', '--exclude-tools', '-xt',
+      '--extension', '-e', '--skill', '--prompt-template', '--theme', '--use-theme', '--tui-mode', '--session-dir'],
+    sessionSwitches: ['--continue', '-c', '--resume', '-r'],
+    sessionValues: ['--session', '--session-id', '--fork'],
+  },
+  agy: {},
+};
+
 function freshArgs(args: string[], kind: string) {
+  const options = launchOptions[kind];
+  if (!options) return;
+  const optionLike = (arg: string) => arg.startsWith('-') && (kind === 'pi' || arg !== '-');
   const out: string[] = [];
   for (let i = 0; i < args.length; i++) {
-    const arg = args[i], flag = arg.split('=', 1)[0];
-    if (arg === '--') return [...out, ...args.slice(i)];
-    const resume = kind === 'codex' && arg === 'resume';
-    if (resume || /^(--resume|--session-id|--conversation|--session|-r)$/.test(flag)) {
-      if ((resume || arg === flag) && args[i + 1] !== undefined && !args[i + 1].startsWith('-')) i++;
-    } else if (!/^(--continue|--fork-session)$/.test(flag) && !(kind === 'codex' ? flag === '--last' || flag === '--all' : flag === '-c')) {
-      out.push(arg);
-      // In Codex -c is a config override, not a session flag. Never strip its value (including "resume").
-      if (kind === 'codex' && /^(?:-c|--config|-m|--model|-p|--profile|-C|--cd|-s|--sandbox|-a|--ask-for-approval|--add-dir)$/.test(arg) && args[i + 1] !== undefined) out.push(args[++i]);
+    const arg = args[i];
+    if (arg === '--') break;
+    if (!optionLike(arg)) continue;
+    const flag = arg.split('=', 1)[0], inline = arg !== flag;
+    const many = options.variadic?.includes(flag);
+    const keepValue = many || options.values?.includes(flag);
+    const keep = keepValue || options.switches?.includes(flag);
+    const required = keepValue || options.sessionValues?.includes(flag);
+    const optional = options.sessionOptional?.includes(flag);
+    if (!keep && !required && !optional && !options.sessionSwitches?.includes(flag)) return;
+    // Pi only accepts separate values; Claude only accepts `=` on long options.
+    if (inline && (kind === 'pi' || (!required && !optional) || (kind === 'claude' && !flag.startsWith('--')))) return;
+
+    // Do not guess whether an option-like token is a value or a separate flag.
+    let end = i;
+    if (!inline && (required || optional)) {
+      if (args[end + 1] !== undefined && !optionLike(args[end + 1])) end++;
+      else if (required) return;
     }
+    // Claude's space-separated variadics consume every operand up to the next option or `--`.
+    if (many && !inline) while (args[end + 1] !== undefined && !optionLike(args[end + 1])) end++;
+    if (keep) out.push(...args.slice(i, end + 1));
+    i = end;
   }
   return out;
 }
@@ -73,15 +130,25 @@ function verifiedLaunch(home: string, old: Main, socket: string) {
     const executable = readlinkSync(`/proc/${old.pid}/exe`);
     if (old.kind === 'pi') {
       const pi = readPiLaunch(home, old.paneId, old.pid, old.pidStart, socket, executable);
-      if (pi) return { executable, argv: [...pi.node, pi.entry, ...freshArgs(pi.args, old.kind)] };
+      if (pi) {
+        const args = freshArgs(pi.args, old.kind);
+        return args && { executable, argv: [...pi.node, pi.entry, ...args] };
+      }
     }
     const raw = readProcCmdline(old.pid);
     if (!raw?.length) return;
-    const argv = freshArgs(raw.slice(1), old.kind), exeName = basename(executable), argv0 = basename(raw[0]!);
-    // A rewritten title is not argv[0]. Never launch a script runtime without its entry point.
+    const exeName = basename(executable), argv0 = basename(raw[0]!);
+    // A script entry point is part of the executable prefix, not a client argument.
+    // A rewritten process title cannot establish that prefix.
     const runtime = /^(node(js)?|bun|deno)$/;
-    if (runtime.test(exeName) ? !argv.length || !runtime.test(argv0) : !argv.length && argv0 !== exeName) return;
-    return { executable, argv };
+    let prefix: string[] = [];
+    if (runtime.test(exeName)) {
+      const entry = raw[1];
+      if (!runtime.test(argv0) || !entry || entry.startsWith('-') || !clientCommand(old.kind, entry)) return;
+      prefix = [entry];
+    } else if (argv0 !== exeName && !clientCommand(old.kind, raw[0]!)) return;
+    const args = freshArgs(raw.slice(1 + prefix.length), old.kind);
+    return args && { executable, argv: [...prefix, ...args] };
   } catch { /* No verified launch. */ }
 }
 const noLaunch = (old: Main) => `original ${old.kind} launch could not be verified`;

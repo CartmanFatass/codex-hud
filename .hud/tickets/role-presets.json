@@ -557,6 +557,106 @@
       ],
       "created_at": "2026-11-29T01:53:04.116Z",
       "updated_at": "2026-11-29T04:43:01.063Z"
+    },
+    {
+      "number": 13,
+      "title": "Handoff successor argv keeps only verified launch options, never prior messages or session bindings",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "Scratch Pi main in a test herdr workspace: start a Sonic job, run /handoff; the launch record is used, the successor's first and only input is the handoff pointer, it acks, the old tab closes and the Sonic job moves to the new pane.",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets/10"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j5b5730603b3f45a8 finding 1. `freshArgs` in `src/cli/handoff-switch.ts` (about lines 54-76) filters the predecessor's argv with a blocklist: it keeps positional messages, everything after `--`, and Pi's `--fork <session>`. Since role-presets/10 made installed-Pi capture work, a successor can be started with the predecessor's original task and fork target and run it before reading the handoff pointer (reviewer verified with Pi 1.6.0's parser: `fork` and `messages` both survive).\n\nFix: replace the blocklist with an allowlist per client (Claude, Codex, Pi) of launch options that set placement and environment (model, provider, thinking/effort, permission mode, config/MCP flags and the like) together with their values. Drop positional arguments, everything after `--`, and every session-binding option (`--fork`, `--session`, `--resume`, `--continue` and their client equivalents). If an argument cannot be classified with certainty (unknown option, ambiguous value arity), refuse before `agent.start` and keep the old session, as the existing refusals do. Never add flags the predecessor did not have.\n\nTests: extend the bundled-Pi entry test to assert the exact successor argv for `pi --model example/model --fork session-fixture -- 'Apply the original change'` (model kept; fork, `--` and message gone) and that the successor's only input is the handoff pointer; one unknown-option refusal per client.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "The successor argv for the reviewer's Pi example keeps `--model example/model` and drops `--fork`, `--` and the message",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Positional messages and session bindings are dropped for Claude, Codex and Pi",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "An unclassifiable argument refuses before any start and keeps the old session",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "The successor's first input is only the handoff pointer",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T05:04:54.514Z",
+        "job": "j6d8bcf6e693bbef2",
+        "flow": "f6d8bcf6e693bbef2",
+        "replay_base": "b78f90afbf4d7255e87fd95326fe77d46894e16b",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T04:50:59.708Z",
+      "updated_at": "2026-11-29T05:04:54.514Z"
+    },
+    {
+      "number": 14,
+      "title": "Pi place identity: an explicit provider is never overridden by parsing the model ID",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets/12"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review j5b5730603b3f45a8 finding 2; third round of a Pi placement-identity gap (08, 12), escalated to main. Main's ruling, 2026-11-29: explicit beats inferred, and nothing is inferred when something explicit exists.\n\n`resolvePiPlacement` (`src/roles/roster.ts`, about 526-530) treats any `/` in the model as a provider prefix and drops an explicit `--provider`. Model IDs may contain `/` inside one provider (`--provider openrouter --model anthropic/claude-fixture` is OpenRouter's model), so HUD launches, classifies, counts and keys quota against the wrong account.\n\nRules (keep the single pre-classification resolver from 12; one resolved value feeds argv, roster classification, switch IDs, exhaustion key, receipt and pool admission):\n1. Place has `--provider P`: provider is P and the model string is P-local, verbatim, never split. A one-job `model` override replaces only the model; `--provider P` stays in argv. This reverses role-presets/12's assumption that the override drops the place's provider.\n2. No `--provider` anywhere: pass the model to Pi unchanged. Identity takes `a` as provider for `a/b` only when `a` is a provider Pi is configured with (the same provider list HUD already reads for Pi); otherwise the provider is unknown and the model is the whole string. No other heuristic.\n3. Thinking and other flags keep their current precedence.\nNo new settings.\n\nTests: the reviewer's two-provider catalog (OpenRouter `anthropic/claude-fixture` and direct Anthropic `claude-fixture`): the OpenRouter place resolves to OpenRouter in argv, roster, receipt and quota key, and disabling direct Anthropic does not refuse it. Bare override on a provider-pinned place keeps the provider. Unpinned `anthropic/x` with anthropic configured resolves to anthropic; unpinned `foo/x` with no provider foo keeps the whole string.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "`--provider openrouter --model anthropic/claude-fixture` resolves to OpenRouter in argv, roster classification, receipt and quota key",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Disabling direct Anthropic does not refuse the OpenRouter place",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "A one-job model override on a provider-pinned place keeps `--provider` in argv",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "Without `--provider`, a prefix counts as provider only when Pi is configured with it",
+          "done": false
+        },
+        {
+          "id": 5,
+          "text": "docs/reference.md states the rule in one or two sentences",
+          "done": false
+        }
+      ],
+      "comments": [
+        {
+          "at": "2026-11-29T04:51:21.230Z",
+          "author": "main",
+          "text": "Main 2026-11-29: fourth milestone round for role-presets (reviews j3f8cd5d33d2bdaad, je8e35c9468c0dd33, j5b5730603b3f45a8). The rule in this ticket is main's ruling; if the next review finds another Pi identity gap, the lead escalates again rather than adding a fifth heuristic."
+        }
+      ],
+      "created_at": "2026-11-29T04:50:59.708Z",
+      "updated_at": "2026-11-29T04:51:21.230Z"
     }
   ]
 }

@@ -278,7 +278,9 @@ async function fakeHerdr(t, f, { kind = 'claude', args = [], failStart = false, 
 
 test('switch clones the launch, requires its successor ack, survives old group death and reserves adoption', async t => {
   const f = fixture(t), h = await fakeHerdr(t, f, { args: [
-    '--model', 'synthetic', '--resume=old', '--session-id', 'old-id', '--conversation', 'old-conversation', '--continue', '-c', '--permission-mode', 'default',
+    '--model', 'synthetic', '--resume=old', '--session-id', 'old-id', '--continue', '-c', '--fork-session',
+    '--mcp-config', 'synthetic-mcp-a.json', 'synthetic-mcp-b.json', '--strict-mcp-config',
+    '--permission-mode', 'default', 'Apply the original change', '--', '--unclassified-after-delimiter',
   ] });
   for (const name of ['', 'Bad', '1bad', 'bad.name', 'bad\n', 'badé', 'a'.repeat(33), 'handoff-00000000-0000-0000-0000-000000000000']) {
     assert.equal((await request('agent.start', { name }, { env: h.env })).error?.code, 'invalid_agent_name', JSON.stringify(name));
@@ -292,7 +294,8 @@ test('switch clones the launch, requires its successor ack, survives old group d
   await h.waitFor('agent.prompt');
   const start = h.calls.find(c => c.method === 'agent.start').params;
   assert.equal(start.executable, fs.realpathSync(process.execPath));
-  assert.deepEqual(start.argv, [h.script, '--model', 'synthetic', '--permission-mode', 'default']);
+  assert.deepEqual(start.argv, [h.script, '--model', 'synthetic',
+    '--mcp-config', 'synthetic-mcp-a.json', 'synthetic-mcp-b.json', '--strict-mcp-config', '--permission-mode', 'default']);
   assert.equal(start.workspace_id, 'w1');
   assert.equal(start.cwd, f.repo);
   assert.equal(start.hidden, false);
@@ -336,7 +339,10 @@ for (const piBin of ['dist/cli.js', 'dist/bundle/cli.js']) {
 }
 
 async function checkPiHandoff(t, piBin) {
-  const f = fixture(t), h = await fakeHerdr(t, f, { kind: 'pi', piBin, args: ['--model', 'synthetic', '--session', 'old'] });
+  const args = piBin === 'dist/bundle/cli.js'
+    ? ['--model', 'example/model', '--fork', 'session-fixture', '--', 'Apply the original change']
+    : ['--model', 'example/model', '--session', 'session-fixture', '--continue', 'Apply the original change'];
+  const f = fixture(t), h = await fakeHerdr(t, f, { kind: 'pi', piBin, args });
   assert.equal(f.stamp().status, 0);
   const refused = await h.old.run('switch', f.file);
   assert.equal(refused.status, 2, refused.stderr);
@@ -356,9 +362,32 @@ async function checkPiHandoff(t, piBin) {
   await h.waitFor('agent.prompt');
   const start = h.calls.find(c => c.method === 'agent.start').params;
   assert.equal(start.executable, fs.realpathSync(process.execPath));
-  assert.deepEqual(start.argv, ['--no-warnings', h.script, '--model', 'synthetic']);
+  assert.deepEqual(start.argv, ['--no-warnings', h.script, '--model', 'example/model']);
   assert.equal((await h.panes.get('w1:p3').run('ack', f.file)).status, 0);
   await h.settled('complete');
+  assert.deepEqual(h.calls.filter(c => c.method === 'agent.prompt').map(c => c.params), [{
+    target: 'w1:p3', guarded: true,
+    text: `Read the handoff file at ${JSON.stringify(f.file)}. After reading it, run hud handoff ack '${f.file}'`,
+  }]);
+}
+
+const unknownOption = ['--model', 'example/model', '--unclassified-launch-option', 'synthetic-value'];
+for (const [kind, reason, args] of [
+  ...['claude', 'codex', 'pi'].map(kind => [kind, 'an unknown launch option', unknownOption]),
+  ['claude', 'an ambiguous option value', ['--model', '--permission-mode', 'default']],
+]) {
+  test(`${kind} switch refuses ${reason} without starting or closing a tab`, async t => {
+    const f = fixture(t), h = await fakeHerdr(t, f, { kind, args, piBin: kind === 'pi' ? 'dist/bundle/cli.js' : undefined });
+    if (kind === 'pi') assert.equal((await h.old.run('capture-launch')).status, 0);
+    assert.equal(f.stamp().status, 0);
+    const refused = await h.old.run('switch', f.file);
+    assert.equal(refused.status, 2, refused.stderr);
+    assert.ok(refused.stderr.includes(`original ${kind} launch could not be verified`));
+    assert.equal(JSON.parse(fs.readFileSync(h.receipt, 'utf8')).state, 'failed');
+    assert.ok(!h.calls.some(c => ['agent.start', 'agent.prompt', 'tab.close'].includes(c.method)));
+    assert.equal(h.old.child.exitCode, null);
+    assert.ok(h.panes.has('w1:p1'));
+  });
 }
 
 test('handoff transfers a cross-project job and its question; ordinary orphans stay project-scoped', async t => {
@@ -406,7 +435,9 @@ test('handoff transfers a cross-project job and its question; ordinary orphans s
 });
 
 test('partial spawn failure rolls back only the new tab; Codex resume does not strip config overrides', async t => {
-  const f = fixture(t), h = await fakeHerdr(t, f, { kind: 'codex', failStart: true, args: ['-c', 'resume', 'resume', 'session', '--last', '--model', 'synthetic'] });
+  const f = fixture(t), h = await fakeHerdr(t, f, { kind: 'codex', failStart: true, args: [
+    '-c', 'resume', 'resume', 'session', '--last', '--all', '--model=synthetic', 'Apply the original change', '--', '--unknown-tail',
+  ] });
   const records = dirname(h.receipt), stale = join(records, 'w2:p2.json');
   for (let n = 2; n <= 34; n++) f.write(join(records, `w2:p${n}.json`), { state: 'complete' });
   fs.utimesSync(stale, new Date(0), new Date(0));
@@ -414,7 +445,7 @@ test('partial spawn failure rolls back only the new tab; Codex resume does not s
   assert.equal((await h.old.run('switch', f.file)).status, 0);
   await h.waitFor('agent.start');
   await h.settled('failed');
-  assert.deepEqual(h.calls.find(c => c.method === 'agent.start').params.argv, [h.script, '-c', 'resume', '--model', 'synthetic']);
+  assert.deepEqual(h.calls.find(c => c.method === 'agent.start').params.argv, [h.script, '-c', 'resume', '--model=synthetic']);
   assert.deepEqual(h.calls.filter(c => c.method === 'tab.close').map(c => c.params.tab_id), ['w1:t3']);
   assert.equal(h.old.child.exitCode, null);
   assert.ok(h.panes.has('w1:p1'));
