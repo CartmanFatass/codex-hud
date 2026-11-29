@@ -4,12 +4,14 @@ import * as fs from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { main } from '../../dist/cli/hud.js';
+import { ticketFileEvidence } from '../../dist/collectors/ticket-evidence.js';
 import { scanTicketStore } from '../../dist/collectors/ticket-store.js';
 import { collectGateFlakes } from '../../dist/mcp/land-flakes.js';
 import { recordUnattendedAcceptance, ticketReadiness } from '../../dist/mcp/local-tickets.js';
 import { JobIndexCache } from '../../dist/roles/job-index-cache.js';
 import { takeLease } from '../../dist/roles/lease.js';
-import { compactHomePath, expandHomePath, normalizeHomePaths, parseMarkdownRepairRefs, readTicketWrites, sampledFrames, serializeTicketFeature, ticketWritesPath, validateTicketFeature } from '../../dist/tickets/store.js';
+import { parseMarkdownTicket } from '../../dist/tickets/migrate.js';
+import { compactHomePath, expandHomePath, normalizeHomePaths, parseMarkdownRepairRefs, readTicketWrites, renderTicketBrief, sampledFrames, serializeTicketFeature, ticketWritesPath, validateTicketFeature } from '../../dist/tickets/store.js';
 import { checkout, job } from '../helpers/thin-mcp-land.mjs';
 import { until } from '../helpers/thin-mcp-harness.mjs';
 import { goodTicket, setupWorkflowProject } from '../helpers/workflow-ticket-project.mjs';
@@ -91,23 +93,56 @@ test('ticket add, update, get and mixed ready work from a linked checkout with t
   assert.deepEqual(readTicketWrites(f.home, f.main), { sample: sha256(bytes) }, 'no-op edit does not claim a hand edit');
 });
 
-test('ticket edits store approved removal entries without rewriting their text', async t => {
+test('ticket edits preserve approved removal entries except for home paths, and briefs round-trip them', async t => {
   const f = await checkout(t, ['true']);
   const call = (op, args) => f.call('hud_tickets', { op, feature: 'sample', ...args });
-  const array = [`  Old Panel (Tab A, Tab B); ${f.env.HOME}/Sample\n  More detail.  `, 'Second  Feature', 'NONE'];
-  const { tickets: [first] } = await call('add', { tickets: [
-    { ...draft('With array'), approved_removals: array }, draft('With string'),
-  ] });
+  const home = f.env.HOME;
+  const entries = ['  Old Panel (Tab A, Tab B); ~/Sample\r\n## Comments\n  More detail.  ',
+    'Second  Feature · **Blocked by:** sample/99', 'NONE'];
+  const array = entries.map(entry => entry.replace('~/', `${home}/`));
   const comma = 'Old Chart, including Header (A, B).';
-  await call('update', { ticket: 2, approved_removals: comma });
-  const read = async ticket => (await call('get', { ticket })).ticket.approved_removals;
-  assert.deepEqual(await read(2), [comma]);
-  await call('update', { ticket: 2, approved_removals: `${comma}; Next  Entry.\r\nLast Entry` });
-  const before = fs.readFileSync(first.path, 'utf8');
-  const expected = [array, [comma, ' Next  Entry.', 'Last Entry']];
-  assert.deepEqual(JSON.parse(before).tickets.map(ticket => ticket.approved_removals), expected);
-  assert.deepEqual(await read(1), expected[0]);
-  assert.deepEqual(await read(2), expected[1]);
+  const { tickets: [first] } = await call('add', { tickets: [
+    { ...draft('With array'), approved_removals: array },
+    { ...draft('With string'), approved_removals: `${comma} ${home}/Chart` },
+  ] });
+  const checkJson = expected => {
+    const bytes = fs.readFileSync(first.path, 'utf8');
+    assert.equal(bytes.includes(`${home}/`), false, 'stored JSON must not contain absolute home paths');
+    const doc = JSON.parse(bytes);
+    assert.deepEqual(doc.tickets.map(ticket => ticket.approved_removals), expected);
+    return doc;
+  };
+  checkJson([entries, [`${comma} ~/Chart`]]);
+  await call('update', { ticket: 2, approved_removals: array });
+  await call('update', { ticket: 1, approved_removals: `${comma}; Next  Entry.\r\nLast Entry ${home}/Last` });
+  const doc = checkJson([[comma, ' Next  Entry.', 'Last Entry ~/Last'], entries]);
+  const record = doc.tickets[1];
+
+  const cwd = process.cwd();
+  let shown = '', err = '';
+  try {
+    process.chdir(f.main);
+    assert.equal(await main(['tickets', 'show', 'sample/02'], {
+      env: f.env, stdout: s => { shown += s; }, stderr: s => { err += s; },
+    }), 0, err);
+  } finally { process.chdir(cwd); }
+  const created = await f.call('hud_create', { role: 'reviewer', cwd: f.main, ticket: 'sample/02' });
+  assert.equal(fs.readFileSync(join(created.task_dir, 'brief.md'), 'utf8'), shown + '\nFinish with `hud_report`.\n');
+  const parsed = parseMarkdownTicket(shown, 2, 'sample', record.created_at);
+  assert.ok(parsed.record, parsed.error);
+  assert.deepEqual(parsed.record.approved_removals, entries);
+  assert.equal(parsed.record.what, record.what);
+  const evidence = ticketFileEvidence(shown);
+  assert.deepEqual(evidence.approvedRemovals, entries);
+  assert.equal(evidence.blocked, 'none');
+  assert.notEqual(renderTicketBrief({ ...record, approved_removals: ['Menu; Toolbar'] }),
+    renderTicketBrief({ ...record, approved_removals: ['Menu', ' Toolbar'] }));
+
+  // A historical record with unredacted entries remains byte-for-byte unchanged on read.
+  doc.tickets[0].approved_removals = array;
+  const before = JSON.stringify(doc);
+  fs.writeFileSync(first.path, before);
+  assert.deepEqual((await call('get', { ticket: 1 })).ticket.approved_removals, array);
   assert.equal(fs.readFileSync(first.path, 'utf8'), before);
 });
 

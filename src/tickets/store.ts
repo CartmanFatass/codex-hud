@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, parse, resolve, sep } from 'node:path';
-import { ticketFileEvidence, ticketHeading } from '../collectors/ticket-evidence.js';
+import { renderMarkdownApprovedRemovals, ticketFileEvidence, ticketHeading } from '../collectors/ticket-evidence.js';
 import { readRepairPreset } from '../settings.js';
 import { withAbstractLock } from '../utils/abstract-lock.js';
 import { readFileBounded, writeFileAtomic } from '../utils/atomic-fs.js';
@@ -535,7 +535,7 @@ export function readLegacyTicket(path: string, number: number, feature: string) 
     ...markdownTicketRole(field('(?:Role|Who)')),
     ...(/^yes$/i.test(field('Main review') ?? '') && { main_review: true }),
     owner_try: evidence.ownerTry, live_try: field('(?:Live try|How to try|Try)') || 'none',
-    approved_removals: splitRemovals(evidence.approvedRemovals),
+    approved_removals: evidence.approvedRemovals ?? [],
     blocked_by: (evidence.blocked ?? '').split(/[,;]+/).flatMap(item => {
       const clean = item.replace(/\s*\([^)]*\)\s*$/, '').trim().toLowerCase();
       const ref = parseTicketRef(/^#?\d+$/.test(clean) ? `${feature}/${clean.replace(/^#/, '')}` : clean);
@@ -548,11 +548,6 @@ export function readLegacyTicket(path: string, number: number, feature: string) 
     comments: comments?.trim() ? [{ at, author: 'legacy', text: comments.trim() }] : [], created_at: at, updated_at: at,
   };
   return { ticket, path, brief };
-}
-
-export function splitRemovals(raw: string | undefined): string[] {
-  if (!raw || /^none\.?$/i.test(raw.trim())) return [];
-  return raw.split(/[;\r\n]+/).filter(item => item.trim());
 }
 
 export function readTicketFeature(root: string, feature: string): TicketFeatureDoc | undefined {
@@ -610,7 +605,7 @@ export function renderTicketBrief(ticket: TicketRecord, feature: Pick<TicketFeat
     ...(ticket.main_review ? ['**Main review:** yes'] : []),
     `**Owner try:** ${ticket.owner_try ? 'yes' : 'no'}`,
     ...(!ticket.live_try.includes('\n') ? [`**Live try:** ${ticket.live_try}`] : []),
-    ...(ticket.approved_removals.length ? [`**Approved removals:** ${ticket.approved_removals.join(';')}`] : []),
+    ...(ticket.approved_removals.length ? [renderMarkdownApprovedRemovals(ticket.approved_removals)] : []),
     `**Blocked by:** ${ticket.blocked_by.join(', ') || 'none'}`,
     ...(ticket.repairs?.length ? [`**Repairs:** ${ticket.repairs.join(', ')}`] : []),
     ...(objective ? [`**Objective:** ${objective}`] : []),

@@ -4,7 +4,10 @@
 **Role:** frontend-imp
 **Owner try:** yes
 **Live try:** Open the sample report.
-**Approved removals:** old report
+**Approved removals:**
+```json
+["old report"]
+```
 **Blocked by:** none
 
 **What to build:** Show the report.

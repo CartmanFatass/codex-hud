@@ -4,7 +4,7 @@ import { ticketsCommand } from '../cli/tickets.js';
 import { objectiveLink, readObjectives, type Objective } from '../collectors/objectives.js';
 import type { ProjectTicket } from '../collectors/project-board.js';
 import { STATE_BYTES } from '../collectors/state-ledger.js';
-import { targetKey, ticketFileEvidence, ticketHeading } from '../collectors/ticket-evidence.js';
+import { approvedRemovalsField, targetKey, ticketFileEvidence, ticketHeading } from '../collectors/ticket-evidence.js';
 import { SETTLED_JOB_STATES, TicketRollup, ticketJobState } from '../collectors/ticket-rollup.js';
 import { getHudHome } from '../hud-home.js';
 import type { JobIndexCache } from '../roles/job-index-cache.js';
@@ -13,7 +13,7 @@ import { localProjectRoots, projectList, projectRoot } from '../roles/projects.j
 import {
   compactHomePath, effectiveTicketRole, expandHomePath, legacyRolePlacement, legacyTicketRepo, LEGACY_TICKET_HEADER_END,
   markdownTicketRole, normalizeHomePaths, parseMarkdownRepairRefs, parseTicketRef, readJsonTicketFeature,
-  renderTicketBrief, sampledFrames, splitRemovals, storedTicket, ticketFeaturePath, ticketFeatureSlugs,
+  renderTicketBrief, sampledFrames, storedTicket, ticketFeaturePath, ticketFeatureSlugs,
   TicketFeatureFull, type AcceptanceItem, type TicketFeatureDoc, type TicketRecord, type TicketRole,
 } from '../tickets/store.js';
 import { runTicketEdit } from '../tickets/archive.js';
@@ -213,7 +213,6 @@ export interface TicketGap {
 
 const liveTryField = /(?:^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ x]\][ \t]+)?)?|·[ \t]*)(?:\*\*)?(?:Live try|How to try|Try)(?::\*\*|\*\*:|:(?!\*\*))[ \t]*[^\s·]/im;
 const liveTryHeading = /^##[ \t]+(?:Live try|How to try|Try)\b[^\r\n]*\r?\n(?:[ \t]*\r?\n)*[ \t]*\S/im;
-const approvedRemovalsField = /(?:^|·)[ \t]*\*\*Approved removals:\*\*/im;
 
 export function ticketApprovedRemovals(path: string, root: string, ticket: string): string[] {
   try {
@@ -221,7 +220,7 @@ export function ticketApprovedRemovals(path: string, root: string, ticket: strin
     if (stored) return stored.record?.approved_removals ?? [];
     const { bytes, truncated } = readFileBounded(path, STATE_BYTES);
     if (truncated) return [];
-    return splitRemovals(ticketFileEvidence(bytes.toString('utf8')).approvedRemovals);
+    return ticketFileEvidence(bytes.toString('utf8')).approvedRemovals ?? [];
   } catch {
     return [];
   }
@@ -262,7 +261,7 @@ function validateTicketBody(
   if (!liveTryField.test(body) && !liveTryHeading.test(body)) {
     gaps.push('missing Live try (add how to try or `**Live try:** none`)');
   }
-  if (approvedRemovalsField.test(body) && !approvedRemovals?.trim()) {
+  if (approvedRemovalsField.test(body) && approvedRemovals === undefined) {
     gaps.push('empty Approved removals (list removals or Approved removals: none)');
   }
   return gaps.length ? { ticket, path, gaps } : null;

@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import { join, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { readObjectives } from '../collectors/objectives.js';
-import { approvedRemovalsContinuation, approvedRemovalsField, ticketHeading } from '../collectors/ticket-evidence.js';
+import { approvedRemovalsField, parseMarkdownApprovedRemovals, ticketHeading } from '../collectors/ticket-evidence.js';
 import { getHudHome } from '../hud-home.js';
 import { localProjectRoots } from '../roles/projects.js';
 import { readFileBounded } from '../utils/atomic-fs.js';
@@ -11,7 +11,7 @@ import { writeTicketEdit } from './archive.js';
 import { isRunningListTicket, parseFlakeCaseLine, parseFlakeCases } from './flake-cases.js';
 import {
   effectiveTicketRole, legacyTicketRepo, LEGACY_TICKET_HEADER_END, markdownTicketRole, MAX_TICKET_BYTES, TICKET_FEATURE, TICKET_KINDS, TICKET_STATUSES, readJsonTicketFeature,
-  renderTicketBrief, serializeTicketFeature, splitRemovals, ticketNumber, ticketRef, validateTicketFeature,
+  renderTicketBrief, serializeTicketFeature, ticketNumber, ticketRef, validateTicketFeature,
   withTicketStoreLock,
   type AcceptanceItem, type AcceptanceReceipt, type FlakeCaseRecord, type LandingRecord,
   type TicketComment, type TicketFeatureDoc, type TicketRecord, type TicketStatus,
@@ -134,6 +134,7 @@ function extractBody(body: string) {
   const fields = new Map<string, string>();
   const prose: string[] = [], cases: string[] = [], tryLines: string[] = [];
   const acceptance: AcceptanceItem[] = [];
+  let approvedRemovals: string[] | undefined;
   let headingSkipped = false;
   let inHeader = true;
   const sourceField = (key: string) => SOURCE_FIELDS.has(key) && (key !== 'repo' || inHeader);
@@ -165,16 +166,13 @@ function extractBody(body: string) {
       for (const [j, segment] of segments.entries()) {
         const match = META.exec(segment);
         const key = match?.[1].toLowerCase();
-        if (key === 'approved removals' && !fields.has(key)) {
-          let value = approvedRemovalsField.exec(segment)![1];
-          if (j === segments.length - 1) {
-            let continuation: RegExpExecArray | null;
-            while ((continuation = approvedRemovalsContinuation.exec(lines[i + 1] ?? ''))) {
-              value += `\n${continuation[1]}`;
-              i++;
-            }
-          }
-          fields.set(key, value);
+        if (key === 'approved removals') {
+          if (approvedRemovals !== undefined) { prose.push(segment); continue; }
+          const { entries, consumed } = parseMarkdownApprovedRemovals(
+            approvedRemovalsField.exec(segment)![1], j === segments.length - 1 ? lines : [], i + 1,
+          );
+          approvedRemovals = entries ?? [];
+          i += consumed;
         } else if (key && sourceField(key) && !fields.has(key)) fields.set(key, match![2].trim());
         else prose.push(segment);
       }
@@ -183,7 +181,7 @@ function extractBody(body: string) {
     prose.push(line);
   }
   const what = prose.join('\n').trim().replace(/^(?:\*\*What(?: to build| to demonstrate)?:\*\*|## What to build\b)[ \t]*/i, '').trim();
-  return { fields, what, acceptance, cases, trySection: tryLines.join('\n').trim() };
+  return { fields, what, approvedRemovals, acceptance, cases, trySection: tryLines.join('\n').trim() };
 }
 
 /** Only Markdown facts: do not compare internal IDs or metadata that Markdown never contained. */
@@ -215,7 +213,7 @@ export function parseMarkdownTicket(
   const body = heading ? normalized.slice(0, heading.index) : normalized;
   const identity = ticketHeading(body, number);
   if (!identity) return { error: `missing or mismatched heading for ticket #${number}` };
-  const { fields, what, acceptance, cases, trySection } = extractBody(body);
+  const { fields, what, approvedRemovals, acceptance, cases, trySection } = extractBody(body);
   const field = (...keys: string[]) => keys.map(key => fields.get(key)).find(value => value !== undefined);
   const rawStatus = field('status');
   if (!rawStatus) return { error: 'missing Status field' };
@@ -283,7 +281,7 @@ export function parseMarkdownTicket(
     ...(kind && kind !== 'impl' && { kind }), ...(status === 'claimed' && { claimed_at: fallbackIso }),
     ...placement, ...(repo !== undefined && { repo }), ...(/^yes$/i.test(review ?? '') && { main_review: true }),
     owner_try: rawOwnerTry ? /^yes$/i.test(rawOwnerTry) : label === 'try' || !!parsed.landing,
-    live_try: tryField || trySection || 'none', approved_removals: splitRemovals(field('approved removals')),
+    live_try: tryField || trySection || 'none', approved_removals: approvedRemovals ?? [],
     blocked_by: blockedBy.refs, ...(repairs.refs.length > 0 && { repairs: repairs.refs }), ...(objective && { objective }),
     what: [what || identity.title, ...notes].join('\n\n'), ...(flakeRecords.length > 0 && { cases: flakeRecords }),
     acceptance, ...parsed, ...(accepted && { accepted }),

@@ -474,6 +474,58 @@
       "comments": [],
       "created_at": "2026-11-29T12:35:22.777Z",
       "updated_at": "2026-11-29T12:52:57.997Z"
+    },
+    {
+      "number": 11,
+      "title": "Approved removals: keep home paths private, unambiguous briefs, worker Removes format",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "ticket-store/10"
+      ],
+      "what": "Milestone review j9e2ec1448499617a of ticket-store/10 (commit c1cb2d22) found three regressions/gaps. Keep ticket-store/10's verbatim-entry rule (no comma splitting, case kept, normalization only at comparison).\n\n1. Home-path privacy (regresses chores/28 \"Ticket writes never commit home-directory paths\"): `src/mcp/ticket-store-ops.ts` approved_removals now uses `verbatimText` and skips `normalizeHomePaths` for both array and string input, so an absolute path under $HOME lands in committable `.hud/tickets/*.json`; `tests/unit/thin-mcp-ticket-store.test.mjs` (the 'store approved removal entries without rewriting their text' test) asserts the absolute path is stored. Keep entry boundaries and text verbatim otherwise, but do not publish home paths: either normalize home paths inside each entry to `~/...` (only that substitution) or reject the input with a message asking for `~/...`; pick the simpler and record it. Cover add and update, array and string forms; fix the test's expectation.\n\n2. Brief/Markdown boundaries: `renderTicketBrief` in `src/tickets/store.ts` joins entries with `;`, so `[\"Menu; Toolbar\"]` and `[\"Menu\", \" Toolbar\"]` render identically in `hud tickets show` / `hud_create({ticket})`, and an entry containing a newline can spill into ticket prose on Markdown re-import (`src/tickets/migrate.ts`). Render entries so each entry's boundary is unambiguous (for example one entry per indented line or a quoted form) and make the Markdown readers (migrate and `src/collectors/ticket-evidence.ts`) recover the same entries. Test brief render and its reparse with the semicolon/newline array shape from the JSON storage test.\n\n3. Worker Removes instruction: `workerRuleReport` in `src/mcp/workflow-lead.ts` tells workers to write a comma-separated `Removes:` list, so with approvals `Old Panel (A, B)` and `Footer` the instructed `Removes: Old Panel (A, B), Footer` is held by `src/mcp/ticket-queue-step.ts`. Put the one-name-per-`Removes:`-line format (as `docs/reference.md` already documents) into the dispatched worker rule; do not make matching more permissive; keep the negative comma-fragment test.\n\nAlso drop the unused `RemovalsDeclaration.raw` field and its join in `src/mcp/workflow-lead.ts` if nothing consumes it.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "An approved_removals entry containing a path under $HOME never reaches the ticket JSON as an absolute home path, on add and update, array and string input; test covers each",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "Entries containing `;` or newlines render in the worker brief and `hud tickets show` so distinct entry lists produce distinct text, and Markdown import/evidence reparse yields the original entries (tested)",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "The dispatched worker rule tells workers to put each removed feature name on its own `Removes:` line; a report following the rule with an approval containing commas plus a second approval passes the unattended removal check (tested); the comma-fragment negative test still passes",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "Existing stored ticket records are unchanged on read",
+          "done": true
+        },
+        {
+          "id": 5,
+          "text": "npm test, npm run test:mjs and check:fixtures pass",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T13:10:24.581Z",
+        "job": "j533066ecd056955c",
+        "flow": "f533066ecd056955c",
+        "replay_base": "c662198b4e20561901172224fa4f82cadd9e06c5",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T12:57:23.570Z",
+      "updated_at": "2026-11-29T13:10:24.581Z"
     }
   ]
 }

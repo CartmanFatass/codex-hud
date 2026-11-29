@@ -2,12 +2,13 @@ import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { scanScratch } from '../cli/tickets.js';
 import { OBJECTIVE_SLUG, readObjectives } from '../collectors/objectives.js';
+import { splitRemovals } from '../collectors/ticket-evidence.js';
 import { localProjectRoots } from '../roles/projects.js';
 import { runTicketEdit, type TicketEditWriter } from '../tickets/archive.js';
 import { commitTicketWrites } from '../tickets/commit.js';
 import {
   canonicalTicketRef, legacyRolePlacement, legacyTicketPaths, normalizeHomePaths, parseTicketRef, readJsonTicketFeature, readTicketFeature, requireFrameGolden, resolveArchivedTicket,
-  splitRemovals, storedTicket, ticketFeaturePath, ticketNumber, ticketRef, TICKET_FEATURE, TICKET_KINDS, TICKET_ROLES,
+  storedTicket, ticketFeaturePath, ticketNumber, ticketRef, TICKET_FEATURE, TICKET_KINDS, TICKET_ROLES,
   TICKET_STATUSES, type TicketFeatureDoc, type TicketRecord,
 } from '../tickets/store.js';
 import { extractWhatAndLiveTry, repoFieldValue, unlinkedWarning } from './local-tickets.js';
@@ -128,9 +129,10 @@ export async function editTickets(cwd: string, args: Record<string, unknown>, ho
     if (input.what !== undefined) ticket.what = text(input.what, 'what');
     if (input.live_try !== undefined) ticket.live_try = line(input.live_try, 'live_try');
     if (input.approved_removals !== undefined) {
-      ticket.approved_removals = Array.isArray(input.approved_removals)
+      const entries = Array.isArray(input.approved_removals)
         ? input.approved_removals.map(item => verbatimText(item, 'approved_removals'))
         : splitRemovals(verbatimText(input.approved_removals, 'approved_removals'));
+      ticket.approved_removals = entries.map(entry => normalizeHomePaths(entry));
     }
     if (input.kind !== undefined) ticket.kind = choice(TICKET_KINDS, input.kind, 'kind');
     if (input.role !== undefined) ticket.role = choice(TICKET_ROLES, input.role, 'role');

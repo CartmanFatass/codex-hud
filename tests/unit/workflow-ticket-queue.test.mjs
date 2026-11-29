@@ -583,10 +583,10 @@ test('unattended Objective run lands tickets in one run (N + 2 sessions), record
   assert.equal(f.job(child).caller_pane, session.LEFT);
   assert.match((await sonic('wait', '--job', child, '--timeout', '10')).stdout, /Synthetic implementation report/);
 
-  // Brief asks for Removes: declaration.
-  assert.match(fs.readFileSync(join(f.dir(w1), 'brief.md'), 'utf8'), /Removes:/);
-  // Named removal matching ticket Approved removals: passes deterministically without pre-land lead!
-  await f.settle(w1, { report: 'Synthetic finished.\nRemoves: legacy banner (TAB A, TAB B)\nRemoves: SIDEBAR, old footer\n' });
+  // The dispatched rule puts each name on its own line, including the comma-bearing name.
+  assert.match(fs.readFileSync(join(f.dir(w1), 'brief.md'), 'utf8'), /Put each removed user-visible feature name on its own `Removes:` line/);
+  // Following the rule passes the removal gate without a pre-land lead.
+  await f.settle(w1, { report: 'Synthetic finished.\nRemoves: legacy banner (TAB A, TAB B)\nRemoves: SIDEBAR\nRemoves: old footer\n' });
   await until(() => f.flow(flow1).tickets.find(x => x.ticket === 'sample/01')?.landed === true, 15_000);
   // Owner try: yes landed as ready-for-human until lead acceptance.
   assert.equal(f.ticketRecord(1, 'sample', 'base')?.status, 'ready-for-human');

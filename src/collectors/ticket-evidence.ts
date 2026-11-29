@@ -19,20 +19,42 @@ export function ticketHeading(text: string, number: number) {
 
 const fieldSeparator = /[ \t]*·[ \t]*(?=\*\*[^*]+:\*\*)/;
 export const approvedRemovalsField = /(?:^|·)[ \t]*\*\*Approved removals:\*\*[ \t]?([^\r\n]*)/im;
-export const approvedRemovalsContinuation = /^[ \t]+(?=\S)(?!(?:[-+*]|#{1,6})[ \t]|\*\*[^*]+:\*\*)(\S[^\r\n]*)/;
+const approvedRemovalsContinuation = /^[ \t]+(?=\S)(?!(?:[-+*]|#{1,6})[ \t]|\*\*[^*]+:\*\*)(\S[^\r\n]*)/;
 
-function markdownApprovedRemovals(body: string): string | undefined {
+export function splitRemovals(raw: string): string[] {
+  if (/^none\.?$/i.test(raw.trim())) return [];
+  return raw.split(/[;\r\n]+/).filter(item => item.trim());
+}
+
+export function renderMarkdownApprovedRemovals(entries: string[]): string {
+  // Escape the compact Markdown header separator and JS line separators inside the JSON line.
+  const json = JSON.stringify(entries).replace(/[·\u2028\u2029]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  return `**Approved removals:**\n\`\`\`json\n${json}\n\`\`\``;
+}
+
+/** Decode the rendered JSON block or the legacy inline value and its indented continuation. */
+export function parseMarkdownApprovedRemovals(value: string, lines: readonly string[] = [], start = 0) {
+  if (!value.trim() && lines[start] === '```json' && lines[start + 2] === '```') {
+    try {
+      const entries: unknown = JSON.parse(lines[start + 1]);
+      if (Array.isArray(entries) && entries.every((entry): entry is string => typeof entry === 'string' && !!entry.trim())) {
+        return { entries, consumed: 3 };
+      }
+    } catch { /* Not a rendered removal list. */ }
+  }
+  let end = start;
+  for (let continuation; (continuation = approvedRemovalsContinuation.exec(lines[end] ?? '')); end++) {
+    value += `\n${continuation[1]}`;
+  }
+  return { entries: value.trim() ? splitRemovals(value) : undefined, consumed: end - start };
+}
+
+function markdownApprovedRemovals(body: string): string[] | undefined {
   const field = approvedRemovalsField.exec(body);
   if (!field) return;
-  const [first, next] = field[1].split(fieldSeparator, 2);
-  if (next !== undefined) return first;
-  const entries = [first];
-  for (const line of body.slice(field.index + field[0].length).split(/\r?\n/).slice(1)) {
-    const continuation = approvedRemovalsContinuation.exec(line);
-    if (!continuation) break;
-    entries.push(continuation[1]);
-  }
-  return entries.join('\n');
+  const [value, next] = field[1].split(fieldSeparator, 2);
+  const following = next === undefined ? body.slice(field.index + field[0].length).split(/\r?\n/).slice(1) : [];
+  return parseMarkdownApprovedRemovals(value, following).entries;
 }
 
 export function ticketFileEvidence(text: string) {

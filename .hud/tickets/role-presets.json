@@ -907,6 +907,54 @@
       "comments": [],
       "created_at": "2026-11-29T12:35:07.675Z",
       "updated_at": "2026-11-29T12:47:43.611Z"
+    },
+    {
+      "number": 19,
+      "title": "Roles: a role with refused places is read-only with a diagnostic; remove repair targets",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [
+        "Roles editor repair/add targets for roles with refused places (owner, D-2026-11-29-03)"
+      ],
+      "blocked_by": [],
+      "repairs": [
+        "role-presets/18"
+      ],
+      "objective": "pivot",
+      "what": "Milestone review jadf4296fbd6505c3, findings 1-2; ninth round. Owner decision D-2026-11-29-03.\n\nIn the Roles editor (`src/roles/role-control.ts`, `src/roles/roster.ts` writer, `src/render/chain-input.ts` and the panel actions), a role with one or more refused places (any place the registry refused: placement flags in pi_args, missing values, other per-place validation) is read-only:\n- It shows each refused place's diagnostic and the source file path to fix, in the existing invalid-place surface.\n- It offers no add target, no model pick, no reorder and no save for that role; any edit action on it answers with the same diagnostic and path. The draft preview does not run for it.\n- Valid sibling roles and roles without refused places edit exactly as today.\n- Dispatch is unchanged: refused places stay refused per place and never let a bundled role take over.\n\nDelete the code added by role-presets/17 and 18 that derives group and add targets for empty or partly refused chains from authored places, including the council source-preset mapping for refused seats and the legacy-to-run conversion path for repair, if nothing else uses them. `controlFacts` must still never throw for such roles (it returns the read-only state).\n\ndocs/reference.md: one sentence that a role with refused places is read-only in Roles until its file is fixed.\n\nTests: council override with a refused first seat (inheriting `members`): Roles renders it read-only with the diagnostic and path, no add target, no throw; legacy single-place file without `split`: read-only, save is impossible, the file is untouched; a valid sibling role in the same owner file still edits and saves; dispatch of the valid sibling unchanged.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A role with any refused place is read-only in Roles and shows each diagnostic with the file path",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "No add target, model pick, reorder or save is offered for it, and no edit path writes its file",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "controlFacts never throws for such roles",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "Roles without refused places edit and save as before",
+          "done": false
+        },
+        {
+          "id": 5,
+          "text": "The repair-target code from role-presets/17-18 is removed",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T12:58:17.103Z",
+      "updated_at": "2026-11-29T12:58:17.103Z"
     }
   ]
 }

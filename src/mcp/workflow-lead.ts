@@ -27,7 +27,7 @@ const FRAME_REPAIR_RULE = 'For tickets that name sampled frames, any remaining m
 const MAX_FRAME_GAP_EXCERPTS = 16;
 
 const workerRuleStart = 'Workflow run rule: proceed on the ticket, docs/spec.md and your own default; write each assumption on its own `Assumed:` line (mark scope assumptions with `scope`);';
-const workerRuleReport = 'Use `Blockers:` only for an owner decision needed before this can land (scope, value trade-off, visible deletion, irreversible act); otherwise write `Blockers: none`. A pending live try or owner try is never a blocker: put it on a `Try:` line or elsewhere in the report. Include a `Removes:` line (`Removes: none`, a comma-separated list of user-visible features removed, or `Removes: ambiguous: <detail>` if unsure).';
+const workerRuleReport = 'Use `Blockers:` only for an owner decision needed before this can land (scope, value trade-off, visible deletion, irreversible act); otherwise write `Blockers: none`. A pending live try or owner try is never a blocker: put it on a `Try:` line or elsewhere in the report. Put each removed user-visible feature name on its own `Removes:` line. Use `Removes: none` if nothing was removed, or `Removes: ambiguous: <detail>` if unsure.';
 
 export const WORKFLOW_WORKER_RULE = `${workerRuleStart} ask with \`hud_ask\` only when no reasonable default is safe. ${workerRuleReport}`;
 export const WORKFLOW_WORKER_RULE_NO_ASK = `${workerRuleStart} do not call \`hud_ask\`. ${workerRuleReport}`;
@@ -40,7 +40,7 @@ export type RemovalsDeclaration =
   | { kind: 'missing' }
   | { kind: 'none' }
   | { kind: 'ambiguous'; detail: string }
-  | { kind: 'named'; items: string[]; raw: string };
+  | { kind: 'named'; items: string[] };
 
 export function extractRemovalsDeclaration(reportText: string): RemovalsDeclaration {
   const values: string[] = [];
@@ -54,7 +54,7 @@ export function extractRemovalsDeclaration(reportText: string): RemovalsDeclarat
   const nonNone = values.filter(v => !declaresNone(v));
   if (!nonNone.length) return { kind: 'none' };
   const items = nonNone.filter(value => /[^,;.\s]/.test(value));
-  return items.length ? { kind: 'named', items, raw: nonNone.join(', ') } : { kind: 'missing' };
+  return items.length ? { kind: 'named', items } : { kind: 'missing' };
 }
 
 export function extractTodoLines(reportText: string): string[] {
