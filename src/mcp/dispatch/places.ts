@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import { cliKinds } from '../../roles/cli-kinds.js';
 import { HarnessSwitchError } from '../../roles/harness-switches.js';
-import { currentPreset, readExhausted, roleRegistry, piSwitches, type RolePlace, type Role } from '../../roles/roster.js';
+import { currentPreset, readExhausted, roleRegistry, piPlacement, piSwitches, type RolePlace, type Role } from '../../roles/roster.js';
 import { defaultImpRoute, pickEvenPreset } from '../imp-routing.js';
 import type { PiOptions, Job, JobRoute } from '../job-contracts.js';
 import { hudHome, bundled, json } from '../store/job-store.js';
@@ -15,29 +15,11 @@ export function registry(cwd: string) {
 const supportsHeadless = (place: RolePlace) => place.harness === 'pi' ||
   (place.harness === 'cli' && !!cliKinds[place.agent!]?.headless);
 
-// Consume the last model/thinking flag in either Pi spelling, leaving only launch extras.
-export function resolvePiPlacement(piArgs: readonly string[], model: Job['model'], thinking: Job['thinking'],
-  modelOverride = false, thinkingOverride = false) {
-  const flags: Partial<Record<'model' | 'provider' | 'thinking', string>> = {};
-  const pi_args: string[] = [];
-  for (let i = 0; i < piArgs.length; i++) {
-    const arg = piArgs[i]!;
-    const match = /^--(model|provider|thinking)(?:=(.*))?$/.exec(arg);
-    if (!match) { pi_args.push(arg); continue; }
-    const value = match[2] ?? piArgs[i + 1];
-    if (!value || value.startsWith('-')) return { error: `--${match[1]} needs a value` } as const;
-    flags[match[1] as keyof typeof flags] = value;
-    if (match[2] === undefined) i++;
-  }
-  const selected = modelOverride ? model : flags.model ?? model;
-  const qualified = flags.provider && selected && !selected.includes('/') ? `${flags.provider}/${selected}` : selected;
-  if (flags.provider && !selected) pi_args.push('--provider', flags.provider);
-  return { pi_args, model: qualified, thinking: thinkingOverride ? thinking : flags.thinking ?? thinking,
-    modelFromArgs: !modelOverride && (flags.model !== undefined || qualified !== selected), thinkingFromArgs: flags.thinking !== undefined };
-}
+const validPiArgs = (args: unknown): args is string[] => Array.isArray(args) && args.length <= 128 &&
+  args.every(value => typeof value === 'string' && value.length <= 4096);
 
-function placeOptions(args: Args, configured: RolePlace, model: string | null, modelOverride: boolean, advisor: boolean) {
-  const place = { ...configured };
+function placeOptions(args: Args, candidate: Assignment['places'][number]) {
+  const place = { ...candidate.place };
   const invalid = (error?: string) => ({ ok: false, code: 'invalid_arguments', error } as const);
   if (args.mode === 'headless') {
     if (!supportsHeadless(place))
@@ -72,20 +54,17 @@ function placeOptions(args: Args, configured: RolePlace, model: string | null, m
   const piArgs = args.pi_args === undefined ? options.pi_args : args.pi_args;
   let modelFromArgs = false, thinkingFromArgs = false;
   if (piArgs !== undefined) {
-    if (!Array.isArray(piArgs) || piArgs.length > 128 ||
-      piArgs.some((value) => typeof value !== 'string' || value.length > 4096)) return invalid();
+    if (!validPiArgs(piArgs)) return invalid();
     if (piArgs.some((value) => /^--(?:orchestrator|notify)(?:=|$)/.test(value)))
       return invalid('pi_args cannot override --orchestrator or --notify caller binding');
     if (args.role === 'sonic' && piArgs.some(value => value === '--' || /^(-c|-r|--(?:continue|resume|fork|session|no-session|session-id|mode|task-dir|dispatch-slot|role-output))(?:=|$)/.test(value)))
       return invalid('pi_args cannot override the one-shot sonic lifecycle');
     if (args.mode === 'headless' && piArgs.some(value => value === '--' || /^(-c|-r|--(?:no-session|continue|resume|fork|session(?:-id|-dir)?|mode|task-dir|dispatch-slot|role-output|qa-dir|qa-timeout))(?:=|$)/.test(value)))
       return invalid('pi_args cannot override the headless session lifecycle');
-    const placement = resolvePiPlacement(advisor ? [] : piArgs, model, place.thinking, modelOverride, args.thinking !== undefined);
+    const placement = candidate[piPlacement]!;
     if ('error' in placement) return invalid(placement.error);
     ({ modelFromArgs, thinkingFromArgs } = placement);
     options.pi_args = placement.pi_args;
-    if (placement.model !== model || modelFromArgs) place.model = placement.model ?? undefined;
-    place.thinking = placement.thinking ?? undefined;
   }
   return { place, options, modelFromArgs, thinkingFromArgs };
 }
@@ -141,12 +120,13 @@ export function launchPlan(found: Registry, chain: Role, now: number, args: Args
     : useOverrides && preset !== undefined ? { preset }
     : pin !== undefined && pin !== chain.preset && !missingPin ? { preset: pin } : undefined;
   const explicit = args.mode !== undefined;
+  const piArgs = advisor ? [] : args.pi_args === undefined ? undefined : validPiArgs(args.pi_args) ? args.pi_args : [];
   const standard = found.assignment(chain, now, useOverrides ? model : undefined, routing, choice,
-    !!retryInput && retryInput.model === undefined);
+    !!retryInput && retryInput.model === undefined, piArgs);
   const tierPreset = route && chain.routing?.[route.tier]?.preset;
   const tier = !route || route.tier === 'standard' ? standard
     : tierPreset && chain.presets?.some(p => p.name === tierPreset)
-      ? found.assignment(chain, now, undefined, routing, { preset: tierPreset }) : undefined;
+      ? found.assignment(chain, now, undefined, routing, { preset: tierPreset }, false, piArgs) : undefined;
   const entries = (effective: Assignment, route?: JobRoute) => effective.places.flatMap(candidate => {
     if ((!land && !effective.available) || (candidate.state !== 'active' && candidate.state !== 'standby') ||
       (land && candidate.place.harness === 'bro')) return [];
@@ -163,11 +143,7 @@ export function launchPlan(found: Registry, chain: Role, now: number, args: Args
       } : {}) };
       if (autoHeadless) launchArgs = { ...launchArgs, mode: 'headless' };
     }
-    const prepared = placeOptions(launchArgs, candidate.place, candidate.model.value, candidate.model.source === 'hud_create', advisor);
-    const resolvedModel = 'code' in prepared ? undefined : prepared.place.model;
-    const resolved = resolvedModel !== undefined && candidate.model.value !== resolvedModel
-      ? { ...candidate, model: { ...candidate.model, value: resolvedModel } } : candidate;
-    return [{ candidate: resolved, effective, route: applied, prepared }];
+    return [{ candidate, effective, route: applied, prepared: placeOptions(launchArgs, candidate) }];
   });
   if (missingPin) return { candidates: [], effective: { ...standard, reason: `Preset ${pin} is no longer configured` }, route, fallback: undefined, error: undefined };
   const preferred = tier ? entries(tier, route) : [];

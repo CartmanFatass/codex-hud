@@ -1000,7 +1000,7 @@ With `pi:xai` off, `imp [daily]` can go to `agy` without changing the preset or 
 Restoring xai lets it return to its original position, but not until any real quota mark is cleared or expires.
 A pi provider comes from a qualified explicit or HUD pi profile model, a unique exact bare model match in the unfiltered cache, or pi settings when no model is set.
 Unknown providers are shown and do not block dispatch.
-`pi_args` are not read for attribution.
+Placement flags in a Pi place's `pi_args` are resolved before checking provider switches and quota.
 The same policy applies to per-job `preset`, `on` and `model` overrides; an explicit off target is refused, not silently rerouted.
 If no place can run, `hud_create` returns `no_available_place` before creating a job.
 

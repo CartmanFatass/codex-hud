@@ -374,7 +374,7 @@ function harnessOptions(role: Role, table: Record<string, HarnessDefault>, catal
 export function previewDraft(run: DraftPlace[], lists: ModelLists, now: number): PlaceFact[] {
   const { quota = {}, off = [] } = lists.editor ?? {};
   return evaluatePlaces(run.map(({ raw, fact }) => {
-    const mark = quota[placeKey(raw, fact.model)];
+    const mark = quota[placeKey({ ...raw, model: fact.model ?? raw.model })];
     return { place: raw, fact, missing: fact.missing,
       switch_ids: raw.harness === 'pi' ? ['pi', ...(fact.provider ? [`pi:${fact.provider}`] : [])] : [placeSwitch(raw)],
       until: mark !== undefined && mark > now ? new Date(mark).toISOString() : undefined };
@@ -398,8 +398,8 @@ export function editPlaces(
     if (edit.revision !== undefined && edit.revision !== registry.revision(role)) return refuse('Role changed on disk; reopen the action');
     // A mark is not part of a role file, so the project's file in force does not stand in the way of clearing one.
     if (edit.op === 'clear') {
-      const mark = registry.assignment(role, now).exhausted.find((e) => e.place === role.run[i]);
-      if (!mark) return refuse('not marked exhausted');
+      const mark = registry.assignment(role, now).places[i];
+      if (!mark?.until) return refuse('not marked exhausted');
       clearExhausted(hudHome, mark.key, now);
       return { ok: true, index: i };
     }

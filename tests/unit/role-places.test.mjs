@@ -158,6 +158,25 @@ test('machine switches: panel, roster and create use the same daily chain, witho
   assert.equal(fs.readFileSync(roleFile, 'utf8'), roleBytes);
 });
 
+test('Pi model flags are classified against the resolved provider switch', async t => {
+  const f = await fixture(t), home = f.env.HUD_HOME;
+  fs.mkdirSync(join(home, 'roles'));
+  fs.writeFileSync(join(home, 'roles', 'imp.json'), JSON.stringify({
+    role: 'imp', instructions: 'implementer', can_continue: true, run: [
+      { harness: 'pi', model: 'openai/gpt-fixture', pi_args: ['--provider=anthropic', '--model', 'anthropic/claude-fixture'] },
+    ],
+  }));
+  setHarnessDisabled(home, 'pi:anthropic', true);
+  const refused = await f.call('hud_create', { role: 'imp', task: 'Synthetic switched-off place.' });
+  assert.equal(refused.code, 'no_available_place', JSON.stringify(refused));
+  const { state, off_by, switch_ids, key } = refused.places[0];
+  assert.deepEqual({ state, off_by, switch_ids, key }, {
+    state: 'off', off_by: 'pi:anthropic', switch_ids: ['pi', 'pi:anthropic'], key: 'pi:anthropic/claude-fixture',
+  });
+  const override = await f.call('hud_create', { role: 'imp', task: 'Synthetic explicit model.', model: 'gpt-override' });
+  assert.equal(override.used_place, 'pi (gpt-override)', JSON.stringify(override));
+});
+
 test('provider attribution uses local settings or the unfiltered cache; unknown still dispatches', { timeout: 10000 }, async (t) => {
   const f = await fixture(t), home = f.env.HUD_HOME, settings = join(f.env.PI_CODING_AGENT_DIR, 'settings.json');
   const put = (path, value) => fs.writeFileSync(path, JSON.stringify(value));

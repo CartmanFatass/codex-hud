@@ -27,8 +27,8 @@ import { excerptTargetEnded, excerptTargetSupported, jobProjectRoot, recordSelec
 import { readReportMeta, validPreviewPath } from '../../roles/report-meta.js';
 import { EXPERIMENT_TAG_MAX_LENGTH } from '../../roles/tool-definitions.js';
 import {
-  currentPreset, harnessDefaults, readExhausted, isQuotaFailure, markExhausted, describePlace, recordFailureExhaustion,
-  type Role, type RolePlace,
+  currentPreset, harnessDefaults, readExhausted, isQuotaFailure, markExhausted, describePlace, recordFailureExhaustion, resolvePiPlacement,
+  type piPlacement, type Role, type RolePlace,
 } from '../../roles/roster.js';
 import { loadSettings, readRepairPreset } from '../../settings.js';
 import { writePrivateFile } from '../../utils/atomic-fs.js';
@@ -79,7 +79,7 @@ import { failCli, dispatchCli, supervisorPid, supervisorAlive, spawnCliSuperviso
 import { plainSkillName, dispatchPi } from './harness-pi.js';
 import {
   piOptionKeys, placementOverrides, hasPiPlacement, roleCwd, registry, launchPlan, evenPlanner, harnessSwitchFailure,
-  replayOptions, harnessesSourceFor, argsForPlace, resolvePiPlacement,
+  replayOptions, harnessesSourceFor, argsForPlace,
 } from './places.js';
 import { ensureWatcher, launchError, launchFailure, canTryNext, rejectLaunch, resolveWorkspace, run, refusedBeforeInput, type DispatchResult } from './proc.js';
 import { SHELL_WORKER_UNSUPPORTED, herdrEndpoint, herdrWorkerPreflight, isShellLaunchedWorker } from '../../runtime/herdr-socket.js';

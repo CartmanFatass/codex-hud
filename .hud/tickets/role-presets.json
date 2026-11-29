@@ -464,7 +464,7 @@
       "number": 11,
       "title": "Repair queued work: keep the repair fallback after scouts and show queued native resumes on the project board",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "Start 6 imp jobs on sol with a small brief and watch the 6th queue (pool 5); check the statusline queued count and that `hud panel` project board lists the queued job as queued, not closed",
@@ -479,19 +479,26 @@
         {
           "id": 1,
           "text": "Test: a queued repair with a scout that meets a pre-input quota refusal after the scout runs its brief on normal imp placement and records route.fallback",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Test: a queued native continuation that keeps its prior reaped_at appears in project board active work and its linked ticket job state is queued",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "The land gate passes",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T04:43:01.063Z",
+        "job": "j7d2599a2ca0f98ff",
+        "flow": "f7d2599a2ca0f98ff",
+        "replay_base": "2d4b9fd3134d37effaa1bc4cd3c54a459849fd90",
+        "gates": 5
+      },
       "comments": [
         {
           "at": "2026-11-29T04:18:34.187Z",
@@ -500,13 +507,13 @@
         }
       ],
       "created_at": "2026-11-29T01:53:04.116Z",
-      "updated_at": "2026-11-29T04:18:34.187Z"
+      "updated_at": "2026-11-29T04:43:01.063Z"
     },
     {
       "number": 12,
       "title": "Repair Pi placement: resolve the model before provider switch and exhaustion classification",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -521,19 +528,26 @@
         {
           "id": 1,
           "text": "Test: a Pi place whose pi_args --model names a provider that is switched off is not active, and its switch_ids/key name that provider and model",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Test: a quota refusal on such a place marks the exhaustion key of the resolved model, not place.model",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "The land gate passes",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T04:43:01.063Z",
+        "job": "j0248ea42c0400daf",
+        "flow": "f0248ea42c0400daf",
+        "replay_base": "2d4b9fd3134d37effaa1bc4cd3c54a459849fd90",
+        "gates": 5
+      },
       "comments": [
         {
           "at": "2026-11-29T04:18:34.208Z",
@@ -542,7 +556,7 @@
         }
       ],
       "created_at": "2026-11-29T01:53:04.116Z",
-      "updated_at": "2026-11-29T04:18:34.208Z"
+      "updated_at": "2026-11-29T04:43:01.063Z"
     }
   ]
 }

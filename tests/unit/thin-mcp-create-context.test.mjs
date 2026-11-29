@@ -143,6 +143,23 @@ test('hud_create marks a pre-spawn budget rejection exhausted and tries the next
   assert.equal(exhausted['cli:grok:synthetic-first'].reason, `invalid_request: ${reason}`);
 });
 
+test('Pi quota refusals mark the resolved model rather than the configured field', async t => {
+  const f = await fixture(t);
+  const model = 'anthropic/claude-fixture', fallback = 'openai/gpt-fixture';
+  fallbackRole(f, 'quota-check', [
+    { harness: 'pi', model: fallback, pi_args: [`--model=${model}`] },
+    { harness: 'pi', model: fallback },
+  ]);
+  writeFixtureFile(join(f.env.HOME, 'quota-pi-model'), model);
+  const create = task => f.call('hud_create', { role: 'quota-check', task });
+  const job = await create('Synthetic quota fallback.');
+  const { places } = JSON.parse(fs.readFileSync(join(f.env.HUD_HOME, 'exhausted.json')));
+  assert.deepEqual(Object.keys(places), [`pi:${model}`]);
+  assert.match(job.attempts[0].reason, /HTTP 429/);
+  assert.equal(job.used_place, `pi (${fallback})`);
+  assert.deepEqual((await create('Skip the exhausted model.')).attempts, [{ index: 1, place: `pi (${fallback})` }]);
+});
+
 test('create refuses caller Pi placement flags and does not inherit placement overrides on role change', async t => {
   const f = await fixture(t);
   const owner = { harness: 'pi', pi_role: 'implementer', model: 'synthetic/owner', thinking: 'high', pi_args: ['--thinking', 'high'] };

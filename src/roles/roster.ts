@@ -506,6 +506,32 @@ function piSettings(env: NodeJS.ProcessEnv): PiSettings | undefined {
   } catch { /* No settings evidence. An unknown provider does not block dispatch. */ }
 }
 
+// Keep launch-only parsing results out of serialized roster and refusal details.
+export const piPlacement = Symbol('piPlacement');
+
+// Consume Pi placement flags (last of each wins), leaving only launch extras.
+export function resolvePiPlacement(piArgs: readonly string[], model: Job['model'], thinking: Job['thinking'],
+  modelOverride = false) {
+  const flags: Partial<Record<'model' | 'provider' | 'thinking', string>> = {};
+  const pi_args: string[] = [];
+  for (let i = 0; i < piArgs.length; i++) {
+    const arg = piArgs[i]!;
+    const match = /^--(model|provider|thinking)(?:=(.*))?$/.exec(arg);
+    if (!match) { pi_args.push(arg); continue; }
+    const value = match[2] ?? piArgs[i + 1];
+    if (!value || value.startsWith('-')) return { error: `--${match[1]} needs a value` } as const;
+    flags[match[1] as keyof typeof flags] = value;
+    if (match[2] === undefined) i++;
+  }
+  const selected = modelOverride ? model : flags.model ?? model;
+  const provider = modelOverride ? undefined : flags.provider;
+  const qualified = provider && selected && !selected.includes('/') ? `${provider}/${selected}` : selected;
+  if (provider && !selected) pi_args.push('--provider', provider);
+  return { pi_args, model: qualified, provider: !selected && piProviderId(provider) ? provider : undefined,
+    thinking: flags.thinking ?? thinking, modelFromArgs: !modelOverride && (flags.model !== undefined || qualified !== selected),
+    thinkingFromArgs: flags.thinking !== undefined };
+}
+
 export type PlaceState = 'active' | 'standby' | 'off' | 'exhausted' | 'missing';
 /** The same ordered decision is used for a live chain and the Harnesses what-if preview. */
 export function evaluatePlaces<P extends { place: RolePlace; switch_ids: string[]; until?: string; missing?: string }>(
@@ -721,7 +747,7 @@ export function roleRegistry(
   }
   const routing = (now = Date.now(), exhausted?: ReturnType<typeof readExhausted>) => routingContext(hudHome, env, now, exhausted);
   function assignment(role: Role, nowMs = Date.now(), overrideModel?: string, context = routing(nowMs), choice?: ChainChoice,
-    inheritedModel = false) {
+    inheritedModel = false, piArgs?: readonly string[]) {
     const stored = sources.get(role);
     const layer = stored?.layers.at(-1);
     let run = role.run, preset = currentPreset(role), source = chainSource(role), canContinue = role.can_continue;
@@ -737,11 +763,23 @@ export function roleRegistry(
     }
     const evaluated = evaluatePlaces(run.map((configured, index) => {
       const overridden = overrideModel !== undefined && configured.harness !== 'bro';
-      const place = overridden ? { ...configured, model: overrideModel } : configured;
+      let place = overridden ? { ...configured, model: overrideModel } : configured;
       const details = placeDetails(role, place, source);
+      const placement = place.harness === 'pi'
+        ? resolvePiPlacement(piArgs ?? place.pi_args ?? [], details.model.value, place.thinking, overridden) : undefined;
+      const resolved = placement && !('error' in placement) ? placement : undefined;
+      if (resolved?.modelFromArgs) {
+        place = { ...place, model: resolved.model ?? undefined };
+        details.model = { value: resolved.model ?? null, source };
+      }
+      if (resolved?.thinkingFromArgs) {
+        place = { ...place, thinking: resolved.thinking ?? undefined };
+        details.thinking = { value: resolved.thinking ?? null, source };
+      }
       const pi = place.harness === 'pi' ? attributePiModel(details.model.value, context) : undefined;
-      const provider = pi?.provider;
-      const provider_source = !provider ? undefined : qualifiedPiProvider(details.model.value) ? (place.model === undefined ? 'pi_role' : 'model')
+      const provider = resolved?.provider ?? pi?.provider;
+      const provider_source = !provider ? undefined : resolved?.provider ? 'pi_args'
+        : qualifiedPiProvider(details.model.value) ? (place.model === undefined ? 'pi_role' : 'model')
         : pi?.fromSettings ? 'pi_settings' : 'cache';
       if (overridden) details.model.source = 'hud_create';
       // Pi settings attribute an external default; they do not change the HUD's model argument or its existing quota key.
@@ -749,7 +787,7 @@ export function roleRegistry(
       const mark = context.exhausted.get(key);
       const switch_ids = place.harness === 'pi' ? provider ? ['pi', `pi:${provider}`] : ['pi']
         : place.harness === 'cli' ? [`cli:${place.agent}`] : [`bro:${place.tool}`];
-      return { index, place, ...details, key, until: mark?.until, quota_reason: mark?.reason,
+      return { index, place, ...details, [piPlacement]: placement, key, until: mark?.until, quota_reason: mark?.reason,
         missing: role.role === 'sonic' && place.harness !== 'pi' ? 'headless pi place for sonic'
           : missingCommand(place, context.has), switch_ids, provider, provider_source };
     }), context.disabled, overrideModel !== undefined && !inheritedModel);
