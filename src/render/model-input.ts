@@ -51,8 +51,8 @@ const previousKey = (role: RoleFact, index: number) => JSON.stringify([role.path
 export function rememberModel(state: MonitorState, before: MonitorState, savedRole: RoleFact, model?: string) {
   const overlay = before.overlay, input = modelInput(overlay);
   if (!input || (overlay?.kind !== 'control-quick-model' && overlay?.kind !== 'control-chain')) return;
-  const { role } = overlay, { place } = input;
-  const old = role.editor?.places[input.index]?.raw.model;
+  const { place } = input;
+  const old = place.piModel?.isDefault ? undefined : place.model ?? undefined;
   if (old === model) return;
   // The first write to a shipped chain can change its path, and editing a legacy chain can change its displayed preset.
   state.control = { ...state.control, modelPrevious: { ...state.control.modelPrevious,

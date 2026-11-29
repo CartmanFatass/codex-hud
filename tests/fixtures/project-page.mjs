@@ -256,8 +256,7 @@ export function quickModelFrames(f, control) {
     const row = draw(onControl(nav, { prefs: { panelLayout } }));
     const picker = draw(send(row, 'place-model').state);
     const picked = send(draw(send(picker, '', 'grok-4.7-fast').state), 'enter');
-    const { modelIndex: index, run } = picked.action;
-    const model = run[index].model;
+    const { index, model } = picked.action;
     const saved = draw({ ...picked.state, control: { ...picked.state.control, notice: { kind: 'model', role: 'imp', index, model } } },
       data(places.map((p, i) => i === index ? { ...p, model } : p)));
     for (const [name, frame] of Object.entries({ row, picker, saved }))

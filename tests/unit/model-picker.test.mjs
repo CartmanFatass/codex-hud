@@ -32,10 +32,10 @@ const rowY = (frame, re) => {
 function picked(out, value) {
   const { action, state } = out;
   assert.equal(action?.type, 'preset-edit');
-  assert.equal(action.op, 'run');
+  assert.equal(action.op, 'model');
   assert.equal(state.overlay.kind, 'control-chain');
-  assert.equal(action.modelIndex, state.overlay.at);
-  assert.equal(action.run[action.modelIndex].model, value);
+  assert.equal(action.index, state.overlay.at);
+  assert.equal(action.model, value);
   assert.equal(state.overlay.mode.kind, 'places');
   assert.equal(state.overlay.draft, undefined);
 }

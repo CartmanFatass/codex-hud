@@ -78,7 +78,7 @@ test('wide picker frames in EN/ZH: open groups, columns, exact uses, long IDs, p
     assert.deepEqual(detailClick.state.overlay, b.state.overlay);
     const picked = click(a, 5, yOf(a, /openai\/gpt-6.1-sol/));
     assert.equal(picked.action.type, 'preset-edit');
-    assert.equal(picked.action.run[0].model, 'openai/gpt-6.1-sol');
+    assert.equal(picked.action.model, 'openai/gpt-6.1-sol');
     assert.equal(picked.state.overlay.mode.kind, 'places');
     const expanded = draw(click(a, 2, yOf(a, /^▸ anthropic /)).state);
     assert.match(left(expanded).join('\n'), /^› ▾ anthropic /m);
@@ -96,7 +96,7 @@ test('wide picker frames in EN/ZH: open groups, columns, exact uses, long IDs, p
     assert.match(right(selected), /imp \[lab\]/);
     const set = send(selected, 'enter');
     assert.equal(set.action.type, 'preset-edit');
-    assert.equal(set.action.run[0].model, 'arena/grok-4.7');
+    assert.equal(set.action.model, 'arena/grok-4.7');
     assert.equal(set.state.overlay.mode.kind, 'places');
     assert.deepEqual(send(selected, 'model-refresh').action, { type: 'refresh-models' });
     const cleared = send(selected, 'escape');

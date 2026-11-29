@@ -452,7 +452,8 @@ export type PresetChange =
   | { op: 'rename'; name: string }
   | { op: 'create'; name: string; run: RolePlace[] }
   | { op: 'delete' }
-  | { op: 'run'; run: RolePlace[]; modelIndex?: number };
+  | { op: 'run'; run: RolePlace[] }
+  | { op: 'model'; index: number; model?: string };
 function namedRole(value: unknown): string | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
   const role = (value as { role?: unknown }).role;
@@ -636,8 +637,9 @@ type Readers = {
   readBounded?: typeof readJsonBounded; slot?: (stage: 'parse' | 'resolve', origin: PlaceOrigin) => void;
 };
 const bundledRoot = fileURLToPath(new URL('../../../packages/hud-mcp/', import.meta.url));
+const ROLE_FILE_LIMIT = 65536;
 const readRoleJson = (file: string): unknown => {
-  const result = slice(file, 65536);
+  const result = slice(file, ROLE_FILE_LIMIT);
   if (!result) throw Object.assign(new Error('not found'), { code: 'ENOENT' });
   if (result.truncated) throw new SyntaxError('truncated');
   return JSON.parse(result.text);
@@ -691,6 +693,35 @@ export function roleRegistry(
   const origins = new WeakMap<RolePlace, PlaceOrigin>();
   const refusedPlaces = (run: RolePlace[]): RefusedPlace[] => (definitions.get(run) ?? []).flatMap(slot => slot.kind === 'refused'
     ? [{ index: slot.origin.index, reason: slot.diagnostic, path: slot.origin.sourceFile, preset: slot.origin.preset ?? undefined }] : []);
+  function decodeLayer(parsed: unknown, path: string, layerKind: LayerKind, prior?: Role): RoleLayer | string {
+    // Bind each definition against the instructions in force in its own layer.
+    const role = namedRole(parsed);
+    const effective = role === 'council' ? { members: prior?.members, synthesizer: prior?.synthesizer,
+      instructions: prior?.instructions ?? 'oracle', ...asRecord(parsed) } : parsed;
+    const chains = new Map<string | undefined, DefinitionSlot[]>();
+    const check: CheckSlot = (value, instructions, single, index, preset) => {
+      const checked = placeReason(value, instructions, single);
+      const origin = { role: role!, layerKind, sourceFile: path, preset: preset ?? null, index, slotId: JSON.stringify([path, preset ?? null, index]) };
+      countSlot?.('parse', origin);
+      const place = checked.reason ? undefined : normalizePlace(value as Partial<RolePlace>,
+        typeof instructions === 'string' ? instructions.trim() : undefined);
+      if (place) origins.set(place, origin);
+      const slot: DefinitionSlot = place ? { kind: 'place', origin, place } : { kind: 'refused', origin, diagnostic: checked.reason! };
+      const chain = chains.get(preset);
+      if (chain) chain.push(slot);
+      else chains.set(preset, [slot]);
+      return checked;
+    };
+    const reason = layerKind === 'project' ? projectFileReason(effective, check) : roleReason(effective, false, check);
+    if (reason) return reason;
+    const file = normalizeRole(effective as Record<string, unknown>, path, preset => {
+      const slots = chains.get(preset) ?? [];
+      const run = slots.flatMap(slot => slot.kind === 'place' ? [slot.place] : []);
+      definitions.set(run, slots);
+      return run;
+    });
+    return { file, raw: parsed as RoleLayer['raw'] };
+  }
   let scanned: ReturnType<typeof scan> | undefined;
   function scan() {
     const layers = new Map<string, RoleLayer[]>();
@@ -709,45 +740,18 @@ export function roleRegistry(
         }
         const role = namedRole(parsed);
         if (role === 'general') continue; // Retired role; leave old role files untouched.
-        // Bind each definition against the instructions in force in its own layer.
-        const prior = role === 'council' && layers.get('council')?.at(-1)?.file;
-        const effective = role === 'council' ? { members: prior ? prior.members : undefined, synthesizer: prior ? prior.synthesizer : undefined,
-          instructions: (prior ? prior.instructions : undefined) ?? 'oracle', ...asRecord(parsed) } : parsed;
-        const chains = new Map<string | undefined, DefinitionSlot[]>();
-        const check: CheckSlot = (value, instructions, single, index, preset) => {
-          const checked = placeReason(value, instructions, single);
-          const origin = { role: role!, layerKind, sourceFile: path, preset: preset ?? null, index, slotId: JSON.stringify([path, preset ?? null, index]) };
-          countSlot?.('parse', origin);
-          let slot: DefinitionSlot;
-          if (checked.reason) slot = { kind: 'refused', origin, diagnostic: checked.reason };
-          else {
-            const place = normalizePlace(value as Partial<RolePlace>, typeof instructions === 'string' ? instructions.trim() : undefined);
-            origins.set(place, origin);
-            slot = { kind: 'place', origin, place };
-          }
-          const chain = chains.get(preset);
-          if (chain) chain.push(slot);
-          else chains.set(preset, [slot]);
-          return checked;
-        };
-        const reason = layerKind === 'project' ? projectFileReason(effective, check) : roleReason(effective, false, check);
-        if (reason) {
-          invalid.push(role ? { path, reason, role } : { path, reason });
+        const layer = decodeLayer(parsed, path, layerKind, role === 'council' ? layers.get(role)?.at(-1)?.file : undefined);
+        if (typeof layer === 'string') {
+          invalid.push(role ? { path, reason: layer, role } : { path, reason: layer });
           continue;
         }
-        const raw = parsed as RoleLayer['raw'];
-        const definition = normalizeRole(effective as Record<string, unknown>, path, preset => {
-          const slots = chains.get(preset) ?? [];
-          const run = slots.flatMap(slot => slot.kind === 'place' ? [slot.place] : []);
-          definitions.set(run, slots);
-          return run;
-        });
+        const definition = layer.file;
         if (layerKind === 'owner') ownerRuns.push(definition.run);
         const reasons = [definition.run, ...(definition.presets ?? []).map(preset => preset.run)]
           .flatMap(run => refusedPlaces(run).map(place => place.reason));
         for (const reason of new Set(reasons)) invalid.push({ path, role: definition.role, reason });
         const stack = layers.get(definition.role) ?? [];
-        stack.push({ file: definition, raw });
+        stack.push(layer);
         layers.set(definition.role, stack);
       }
     };
@@ -769,41 +773,52 @@ export function roleRegistry(
     }
     const roles = new Map<string, Role>();
     for (const [name, stack] of layers) {
-      const { file, raw } = stack.at(-1)!;
-      const merged = mergePresets(stack);
-      const presets = [...merged.values()].map(({ preset }) => preset);
-      const selected = raw.active_preset ? merged.get(raw.active_preset)?.preset : undefined;
-      let role = { ...file, presets };
-      if (file.members) {
-        // Council dispatch resolves its members separately; the roster shows one preset for editing.
-        const displayed = selected ?? merged.get(file.members[0])?.preset ?? presets[0];
-        if (!displayed) { invalid.push({ role: name, path: file.source_file, reason: 'council has no presets' }); continue; }
-        role = { ...role, ...primaryFields(displayed.run[0]), run: displayed.run };
-      } else if (selected) {
-        // Launch fields follow the effective chain; the winning file still owns the role metadata.
-        const { role: name, instructions, mcp_servers, idle_grace_s, resume_s, source_file, routing, tab_visible } = file;
-        role = { role: name, instructions, mcp_servers, idle_grace_s, resume_s, source_file, routing, tab_visible, presets, run: selected.run,
-          can_continue: (!selected.run.length || selected.run.some((p) => p.harness !== 'bro')) && Boolean(raw.can_continue),
-          ...primaryFields(selected.run[0]!), ...(name === 'sonic' ? sonicLimits(file) : {}) };
-      }
-      const choices = stack.reduce<Role['thinking_choices']>((inherited, layer) => layer.file.thinking_choices ?? inherited, undefined);
-      if (choices) role.thinking_choices = choices;
-      const owner = stack.filter(layer => dirname(layer.file.source_file) === ownerRoot).at(-1)?.file;
-      if (owner?.pool) role.pool = owner.pool;
-      else delete role.pool;
-      const bundledRole = stack.find(layer => dirname(layer.file.source_file) === join(bundled, 'roles'))?.file;
-      const prewalk = owner?.prewalk ?? bundledRole?.prewalk ?? (name === 'frontend-imp' ? 'on' : undefined);
-      if (prewalk) role.prewalk = prewalk;
-      else delete role.prewalk;
-      role.preset = file.members ? presets.find(p => p.run === role.run)?.name ?? null
-        : raw.active_preset === undefined && role.run.length && !refusedPlaces(role.run).length
-          ? currentPreset({ run: role.run, presets: presets.filter(p => !refusedPlaces(p.run).length) }) : selected?.name ?? null;
-      if (raw.active_preset && !selected) role.preset_missing = raw.active_preset;
-      if (optional.has(name)) role.optionalEnabled = Object.hasOwn(switches, name) ? switches[name] : optedIn.has(name);
-      sources.set(role, { layers: stack, presets: merged });
-      roles.set(name, role);
+      const enabled = optional.has(name) ? (Object.hasOwn(switches, name) ? switches[name] : optedIn.has(name)) : undefined;
+      const role = foldRole(stack, enabled);
+      if (role) roles.set(name, role);
+      else invalid.push({ role: name, path: stack.at(-1)!.file.source_file, reason: 'council has no presets' });
     }
     return { roles, invalid, ownerRuns };
+  }
+  function chooseChain(run: RolePlace[], presets: RolePreset[], selector: string | null | undefined, members?: string[]) {
+    const explicit = selector ? presets.find(p => p.name === selector) : undefined;
+    // Council dispatch resolves its members separately; the roster shows one preset for editing.
+    const selected = explicit ?? (members ? presets.find(p => p.name === members[0]) ?? presets[0] : undefined);
+    const display = selected?.name ?? (selector === undefined && !refusedPlaces(run).length
+      ? currentPreset({ run, presets: presets.filter(p => !refusedPlaces(p.run).length) }) : null);
+    return { selected, display, missing: selector && !explicit ? selector : undefined };
+  }
+  function foldRole(stack: RoleLayer[], enabled?: boolean) {
+    const { file, raw } = stack.at(-1)!;
+    const name = file.role, ownerRoot = join(hudHome, 'roles');
+    const merged = mergePresets(stack);
+    const presets = [...merged.values()].map(({ preset }) => preset);
+    const { selected, display, missing } = chooseChain(file.run, presets, raw.active_preset, file.members);
+    let role = { ...file, presets };
+    if (file.members) {
+      if (!selected) return;
+      role = { ...role, ...primaryFields(selected.run[0]), run: selected.run };
+    } else if (selected) {
+      // Launch fields follow the effective chain; the winning file still owns the role metadata.
+      const { role: name, instructions, mcp_servers, idle_grace_s, resume_s, source_file, routing, tab_visible } = file;
+      role = { role: name, instructions, mcp_servers, idle_grace_s, resume_s, source_file, routing, tab_visible, presets, run: selected.run,
+        can_continue: (!selected.run.length || selected.run.some((p) => p.harness !== 'bro')) && Boolean(raw.can_continue),
+        ...primaryFields(selected.run[0]!), ...(name === 'sonic' ? sonicLimits(file) : {}) };
+    }
+    const choices = stack.reduce<Role['thinking_choices']>((inherited, layer) => layer.file.thinking_choices ?? inherited, undefined);
+    if (choices) role.thinking_choices = choices;
+    const owner = stack.filter(layer => dirname(layer.file.source_file) === ownerRoot).at(-1)?.file;
+    if (owner?.pool) role.pool = owner.pool;
+    else delete role.pool;
+    const bundledRole = stack.find(layer => dirname(layer.file.source_file) === join(bundled, 'roles'))?.file;
+    const prewalk = owner?.prewalk ?? bundledRole?.prewalk ?? (name === 'frontend-imp' ? 'on' : undefined);
+    if (prewalk) role.prewalk = prewalk;
+    else delete role.prewalk;
+    role.preset = display;
+    if (missing) role.preset_missing = missing;
+    if (enabled !== undefined) role.optionalEnabled = enabled;
+    sources.set(role, { layers: stack, presets: merged });
+    return role;
   }
   const loaded = () => scanned ?? scan();
   function roles(includeOff = false): Map<string, Role> {
@@ -992,95 +1007,171 @@ export function roleRegistry(
     const saved = name === null ? undefined : presets.get(name);
     // Legacy equality labels the file chain, but doesn't make the normalized preset its source.
     const selected = saved && (named !== undefined || saved.preset.run === role.run) ? saved : undefined;
-    const instructions = typeof layer.raw.instructions === 'string' ? layer.raw.instructions.trim() : undefined;
+    const profile = implicitPiProfile(layer.file.instructions);
     const run = selected?.preset.run ?? role.run;
     return (selected?.raw.run ?? fileRun(layer.raw)).map((p, i) => {
       const configured = run[i]!;
       return { ...p, harness: configured.harness,
-        ...(configured.harness === 'pi' && p.pi_role === undefined && configured.pi_role !== instructions ? { pi_role: configured.pi_role } : {}) };
+        ...(configured.harness === 'pi' && p.pi_role === undefined && configured.pi_role !== profile ? { pi_role: configured.pi_role } : {}) };
     });
   }
-  function savePreset(role: Role, change: PresetChange) {
-    assertEditable(role);
+  function beginDraft(role: Role) {
     const { layers, presets } = sources.get(role)!;
     const { file, raw } = layers.at(-1)!;
-    const roleName = role.role, rolesDir = join(hudHome, 'roles');
-    if (!VALID_ROLE.test(roleName)) throw new Error('invalid role name');
-    const owner = dirname(file.source_file) === rolesDir;
-    if (!owner && dirname(file.source_file) !== join(bundled, 'roles')) throw new Error('the project file is in force: o opens it');
-    const target = owner ? file.source_file : join(rolesDir, `${roleName}.json`);
-    lstatKind(rolesDir, true, rolesDir);
-    if (!owner && lstatKind(target, false, target)) throw new Error('owner role path is occupied');
-    if (!lstatKind(file.source_file, false, file.source_file) || !isDeepStrictEqual(json(file.source_file), raw))
-      throw new Error('role changed on disk; reopen the action');
-    const next = { ...raw };
-    if (!owner) { delete next.presets; delete next.hidden_presets; }
-    const active = currentPreset(role);
-    const patchModel = (place: RolePlace, model: string | undefined) => {
-      const next = { ...place };
-      if (model === undefined) delete next.model;
-      else next.model = model;
-      return next;
+    return { fileRun: file.run, named: new Map([...presets].map(([name, saved]) => [name, saved.preset.run])),
+      selector: raw.active_preset };
+  }
+  function draftSelection(role: Role, { fileRun, named, selector }: ReturnType<typeof beginDraft>) {
+    const { selected, display, missing } = chooseChain(fileRun, [...named].map(([name, run]) => ({ name, run })), selector, role.members);
+    return { selected: selected?.name ?? null, display, missing };
+  }
+  function editSemantics(role: Role, draft: ReturnType<typeof beginDraft>, context: Routing,
+    selection = draftSelection(role, draft)) {
+    const { fileRun, named, selector } = draft;
+    const project = (run: RolePlace[]) => {
+      const entries = run.map(place => {
+        const { origin: _origin, model, thinking, ...value } = placeView(role, place, context);
+        const sourced = (field: 'model' | 'thinking', resolved: Sourced) => [resolved.value, place[field] !== undefined];
+        return { ...value, model: sourced('model', model), thinking: sourced('thinking', thinking), until: value.mark?.until };
+      });
+      const ordered = evaluatePlaces(entries, context.disabled);
+      return { entries: ordered, next: ordered.findIndex(p => p.state === 'active'), refused: refusedPlaces(run) };
     };
-    if (change.op === 'run' || change.op === 'create') {
-      if (!change.run.length) throw new Error('invalid role places: bad run places');
-      for (const place of change.run) {
-        const { reason } = placeReason(place, file.instructions, false);
-        if (reason) throw new Error(`invalid role places: ${reason}`);
-      }
-    }
-    const editedRun = (edit: Extract<PresetChange, { op: 'run' }>, authored: RolePlace[]) =>
-      edit.modelIndex === undefined ? edit.run : authored.map((p, i) => i === edit.modelIndex
-        ? patchModel(p, edit.run[i]?.model) : p);
+    return { selector, ...selection,
+      instructions: role.instructions, members: role.members, synthesizer: role.synthesizer,
+      file: project(fileRun), named: [...named].map(([name, run]) => [name, project(run)]) };
+  }
+  function applyEdit(role: Role, change: PresetChange, owner: boolean, context: Routing) {
+    const { layers, presets } = sources.get(role)!;
+    const { file, raw } = layers.at(-1)!;
+    const draft = beginDraft(role), next = { ...raw };
+    if (!owner) { delete next.presets; delete next.hidden_presets; }
+    const active = currentPreset(role), saved = active === null ? undefined : presets.get(active);
+    const select = (name: string | null) => { draft.selector = next.active_preset = name; };
     if (change.op === 'select') {
       if (change.name !== null && !presets.has(change.name)) throw new Error('preset not found');
-      if (raw.active_preset === change.name) return;
-      next.active_preset = change.name;
-    } else if (change.op === 'run' && (!(raw.active_preset || role.members) || active === null)) {
-      if (change.modelIndex !== undefined) {
-        if (Array.isArray(raw.run)) next.run = editedRun(change, raw.run as RolePlace[]);
-        else {
-          const model = change.run[change.modelIndex]?.model;
-          if (model === undefined) delete next.model;
-          else next.model = model;
-        }
+      if (draft.selector === change.name) return;
+      select(change.name);
+      return { draft, next };
+    }
+    if (change.op === 'delete' || change.op === 'rename') {
+      if (!saved || active === null) throw new Error('choose a named preset first');
+      next.presets = next.presets?.filter(p => p.name !== active);
+      draft.named.delete(active);
+      if (mergePresets(owner ? layers.slice(0, -1) : layers).has(active) && !next.hidden_presets?.includes(active))
+        next.hidden_presets = [...(next.hidden_presets ?? []), active];
+      if (change.op === 'delete') {
+        select(null);
+        return { draft, next };
+      }
+    }
+    const patch = change.op === 'run' || change.op === 'model';
+    const named = !patch || saved?.preset.run === role.run;
+    const definition = change.op === 'rename' || (patch && named) ? saved : undefined;
+    const name = patch ? (named ? active : null) : change.name;
+    if (name !== null && (!validPresetName(name) || (role.members && name === 'main'))) throw new Error('bad preset name');
+    if (!patch && name !== null && presets.has(name)) throw new Error('preset name already exists');
+    const original = definition?.preset.run ?? role.run;
+    const reuse = change.op === 'model' || change.op === 'rename';
+    const input = reuse ? definition?.raw.run ?? fileRun(raw) : change.run;
+    if (!input.length) throw new Error('invalid role places: bad run places');
+    if (change.op === 'model') {
+      if (!original[change.index]) throw new Error('place not found');
+      if (original[change.index]!.model === change.model) return;
+    }
+    const slots = input.map((place, index) => {
+      let record = place;
+      let instructions = file.instructions;
+      if (reuse && definition) instructions = layers.find(layer => layer.file.source_file === definition.path)?.file.instructions;
+      if (change.op === 'model' && change.index === index) {
+        record = { ...record };
+        if (change.model === undefined) delete record.model;
+        else record.model = change.model;
+      }
+      const { reason } = placeReason(record, instructions, false);
+      if (reason) throw new Error(`invalid role places: ${reason}`);
+      const value = record === place && reuse ? original[index]! : normalizePlace(record, instructions);
+      // Encode the effective binding only if moving to another layer would change it.
+      if (definition && definition.path !== file.source_file && value.harness === 'pi' &&
+          record.pi_role === undefined && value.pi_role !== implicitPiProfile(file.instructions))
+        record = { ...record, pi_role: value.pi_role };
+      return { record, value };
+    });
+    const authored = slots.map(slot => slot.record), expected = slots.map(slot => slot.value);
+    const prior = [...original];
+    for (const place of expected) {
+      const value = placeView(role, place, context);
+      const at = prior.findIndex(p => p.harness === place.harness && p.tool === place.tool && p.agent === place.agent &&
+        p.provider === place.provider && p.model === place.model && placeView(role, p, context).key === value.key);
+      if (at >= 0) prior.splice(at, 1);
+      else if (value.offBy) throw new Error('Off targets cannot be selected');
+    }
+    if (name === null) {
+      if (isDeepStrictEqual(fileRun(raw), authored)) return;
+      draft.fileRun = expected;
+      if (change.op === 'model' && !Array.isArray(raw.run)) {
+        // The same encoded slot, stored at the legacy top level rather than in an array.
+        delete next.model;
+        Object.assign(next, authored[0]);
       } else {
-        if (raw.active_preset !== undefined) next.active_preset = null;
-        replaceFileRun(next, change.run, file.instructions);
+        if (change.op !== 'model' && raw.active_preset !== undefined) select(null);
+        replaceFileRun(next, authored, file.instructions);
       }
     } else {
+      if (patch && isDeepStrictEqual(definition?.raw.run, authored)) return;
       const local = [...(next.presets ?? [])];
-      const saved = active === null ? undefined : presets.get(active);
-      if (change.op === 'rename' || change.op === 'delete') {
-        if (active === null) throw new Error('choose a named preset first');
-        const at = local.findIndex((p) => p.name === active);
-        if (at >= 0) local.splice(at, 1);
-        const inherited = mergePresets(owner ? layers.slice(0, -1) : layers).has(active);
-        if (inherited && !next.hidden_presets?.includes(active)) next.hidden_presets = [...(next.hidden_presets ?? []), active];
-      }
-      if (change.op === 'delete') {
-        next.active_preset = null;
-      } else {
-        const name = change.op === 'run' ? active! : change.name;
-        if (!validPresetName(name)) throw new Error('bad preset name');
-        if (change.op !== 'run' && presets.has(name)) throw new Error('preset name already exists');
-        // Rename the saved definition, not a legacy file chain which only compares equal to it.
-        const run = change.op === 'rename' ? editableRun(role, active!)
-          : change.op === 'run' ? editedRun(change, saved!.raw.run) : change.run;
-        const updated = { ...(change.op === 'run' || change.op === 'rename' ? saved?.raw : undefined), name, run };
-        const at = local.findIndex((p) => p.name === name);
-        if (at < 0) local.push(updated);
-        else local[at] = updated;
-        if (change.op !== 'run' || !role.members) next.active_preset = name;
-      }
-      if (local.length || next.presets !== undefined) next.presets = local;
+      const updated = { ...(change.op === 'create' ? saved?.raw : definition?.raw), name, run: authored };
+      const at = local.findIndex(p => p.name === name);
+      if (at < 0) local.push(updated);
+      else local[at] = updated;
+      next.presets = local;
+      draft.named.set(name, expected);
+      if (!patch || !role.members) select(name);
     }
-    if (!role.members && next.can_continue === undefined && next.presets?.some(p =>
-      p.run.some(place => localPlace(placeReason(place, next.instructions, false).harness)))) next.can_continue = false;
-    writeRoleRecord(rolesDir, target, next, owner ? raw : null);
+    if (!role.members && next.can_continue === undefined && authored.some(place => localPlace(normalizeHarness(place.harness) as RolePlace['harness'])))
+      next.can_continue = false;
+    return { draft, next };
+  }
+  function saveRoleEdit(role: Role, expectedRevision: string, change: PresetChange, now = Date.now()) {
+    assertEditable(role);
+    if (role.optionalEnabled === false) throw new Error('role not found');
+    if (revision(role) !== expectedRevision) throw new Error('Role changed on disk; reopen the action');
+    const { layers } = sources.get(role)!;
+    const { file, raw } = layers.at(-1)!;
+    const name = role.role, rolesDir = join(hudHome, 'roles');
+    if (!VALID_ROLE.test(name)) throw new Error('invalid role name');
+    const owner = dirname(file.source_file) === rolesDir;
+    if (!owner && dirname(file.source_file) !== join(bundled, 'roles')) throw new Error('the project file is in force: o opens it');
+    const target = owner ? file.source_file : join(rolesDir, `${name}.json`);
+    lstatKind(rolesDir, true, rolesDir);
+    if (!owner && lstatKind(target, false, target)) throw new Error('owner role path is occupied');
+    if (!lstatKind(file.source_file, false, file.source_file)) throw new Error('role changed on disk; reopen the action');
+    const recheck = () => {
+      const latest = roleRegistry(hudHome, cwd, env, read, list, bundled, readJson, readBounded);
+      const current = latest.roles(true).get(name);
+      if (!current || current.optionalEnabled !== role.optionalEnabled || latest.revision(current) !== expectedRevision)
+        throw new Error('Role changed on disk; reopen the action');
+    };
+    const context = routing(now);
+    const edit = applyEdit(role, change, owner, context);
+    if (!edit) return recheck();
+    const text = JSON.stringify(edit.next, null, 2) + '\n';
+    if (Buffer.byteLength(text) > ROLE_FILE_LIMIT) throw new Error('Role file is too large');
+    const lower = owner ? layers.slice(0, -1) : layers;
+    const proposal: unknown = JSON.parse(text);
+    const layer = decodeLayer(proposal, target, 'owner', lower.at(-1)?.file);
+    if (typeof layer === 'string') throw new Error(`invalid role places: ${layer}`);
+    const reread = foldRole([...lower, layer], role.optionalEnabled);
+    if (!reread || roleRefusals(reread).length ||
+        !isDeepStrictEqual(editSemantics(role, edit.draft, context), editSemantics(reread, beginDraft(reread), context, {
+          selected: reread.presets?.find(p => p.run === reread.run)?.name ?? null,
+          display: currentPreset(reread), missing: reread.preset_missing,
+        })))
+      throw new Error('Saved role would differ from the draft');
+    writeRoleRecord(rolesDir, target, text, owner ? raw : null, recheck);
   }
   return { roles, invalid, invalidRole, assignment, selection, routing, snapshot, placeView, convention, project, projectConfigIgnored,
-    revision, editableRun, roleRefusals, assertEditable, savePreset, setOptionalRoleEnabled };
+    revision, editableRun, roleRefusals, assertEditable, saveRoleEdit, setOptionalRoleEnabled };
 }
 
 const ROLE_SWITCH_LIMIT = 64 * 1024;
@@ -1235,13 +1326,13 @@ function replaceFileRun(next: Record<string, unknown>, run: readonly RolePlace[]
   if (next.can_continue === undefined && run.some(p => localPlace(placeReason(p, next.instructions, false).harness)))
     next.can_continue = false;
 }
-function writeRoleRecord(rolesDir: string, target: string, next: Record<string, unknown>, expected: Record<string, unknown> | null) {
-  const err = roleReason(next);
-  if (err) throw new Error(`invalid role places: ${err}`);
-  writePrivateFile(target, JSON.stringify(next, null, 2) + '\n', { dotPrefix: true, beforeRename: () => {
+function writeRoleRecord(rolesDir: string, target: string, text: string,
+  expected: Record<string, unknown> | null, recheck: () => void) {
+  writePrivateFile(target, text, { dotPrefix: true, beforeRename: () => {
     lstatKind(rolesDir, true, rolesDir);
     const exists = lstatKind(target, false, target);
     if (expected === null ? exists : !exists || !isDeepStrictEqual(json(target), expected))
       throw new Error('Role changed on disk; reopen the action');
+    recheck();
   } });
 }

@@ -269,7 +269,8 @@ test('a refused legacy single place cannot be converted on Save; a sibling role 
   assert.equal(role.editor, undefined);
   assert.deepEqual(role.refused.map(({ reason, path }) => [reason, path]), [['bad pi fields', file]]);
   const reg = roleRegistry(home, f.root, f.env);
-  assert.throws(() => reg.savePreset(reg.roles().get('imp'), { op: 'run', run: [{ ...place, split: false }] }),
+  const opened = reg.roles().get('imp');
+  assert.throws(() => reg.saveRoleEdit(opened, reg.revision(opened), { op: 'run', run: [{ ...place, split: false }] }),
     error => error.message.includes('bad pi fields') && error.message.includes(file));
   const blocked = editPreset(home, f.root, f.env, { role: 'imp', op: 'run', run: [{ ...place, split: false }], revision: 'stale' });
   assert.equal(blocked.ok, false);
@@ -329,7 +330,7 @@ test('a valueless Pi flag locks even a usable fallback against quick model edits
   const selected = pane.rows.findIndex(row => row.item === 'project:role:imp:0');
   const click = { type: 'mouse', button: 'left', x: pane.x, y: pane.y + selected - pane.offset };
   assert.deepEqual(handleMonitorInput(frame.state, click, { frame, nowMs: now }).action, action);
-  const blocked = editPreset(home, f.root, f.env, { role: 'imp', op: 'run', modelIndex: 0, run: [{ ...fallback, model: next }] });
+  const blocked = editPreset(home, f.root, f.env, { role: 'imp', op: 'model', index: 0, model: next });
   assert.deepEqual(blocked.refused, role.refused);
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), own);
 });

@@ -230,7 +230,7 @@ export interface MonitorOutcome {
     /** A key on a Control plane place; the panel applies it to the role files and reads them again. */
     | ({ type: 'role-edit' } & PlaceEdit)
     | { type: 'role-edit-refused'; refused: NonNullable<RoleFact['refused']> }
-    | ({ type: 'preset-edit'; modelIndex?: number } & PresetEdit)
+    | ({ type: 'preset-edit' } & PresetEdit)
     | { type: 'model-picked'; value: string }
     | { type: 'harness-switch'; id: string; off: boolean }
     | { type: 'council-grant' }

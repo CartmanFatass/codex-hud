@@ -125,11 +125,13 @@ export function quickModelKey(state: MonitorState, overlay: QuickModelInput | Ch
   }
   const closed: ChainInput | undefined = chain && { ...chain, mode: { kind: 'places' } };
   if (picked.action?.type !== 'model-picked') return out(closed);
-  const run = [...(chain?.draft?.run ?? role.editor!.places)];
-  run[index] = fill(run[index]!, 'model', picked.action.value || undefined);
-  if (closed?.draft) return out({ ...closed, draft: { ...closed.draft, run }, error: undefined });
-  return out(closed, { type: 'preset-edit', op: 'run', role: role.role, revision: role.revision,
-    modelIndex: index, run: run.map((p) => p.raw) });
+  const model = picked.action.value || undefined;
+  if (closed?.draft) {
+    const run = [...closed.draft.run];
+    run[index] = fill(run[index]!, 'model', model);
+    return out({ ...closed, draft: { ...closed.draft, run }, error: undefined });
+  }
+  return out(closed, { type: 'preset-edit', op: 'model', role: role.role, revision: role.revision, index, model });
 }
 
 function optionRows(list: Option[], at: number, size: number, width: number): MonitorRow[] {

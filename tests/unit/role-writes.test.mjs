@@ -213,7 +213,7 @@ test('chain save refuses symlinks, non-files, bad role names, and invalid run li
   const s = makeSandbox(t);
   const registry = roleRegistry(s.hud, s.cwd, s.env, undefined, undefined, bundled);
   const opened = registry.roles().get('imp');
-  const save = (run = [{ harness: 'cli', agent: 'agy' }]) => registry.savePreset(opened, { op: 'run', run });
+  const save = (run = [{ harness: 'cli', agent: 'agy' }]) => registry.saveRoleEdit(opened, registry.revision(opened), { op: 'run', run });
   const rolesDir = join(s.hud, 'roles');
   fs.mkdirSync(rolesDir, { recursive: true });
   const decoy = join(s.root, 'decoy.json');

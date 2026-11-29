@@ -61,7 +61,7 @@ async function setup(t, { shippedImp = true, healthyOpen = true, browserRoles = 
     }
     if (out.action?.type === 'preset-edit') {
       session.done = editPreset(f.hud, f.cwd, f.env, out.action);
-      if (out.action.modelIndex === undefined && session.state.overlay?.kind === 'control-chain') {
+      if (out.action.op !== 'model' && session.state.overlay?.kind === 'control-chain') {
         if (session.done.ok) session.state = finishChain(session.state);
         else session.state.overlay.error = session.done.message;
       }
@@ -444,7 +444,7 @@ test('quick model on a role saves only the model in the active preset and target
     assert.equal(s.session.state.overlay.index, 0);
     assert.deepEqual(stored(s, 'imp'), original);
     const out = await s.press(ENTER);
-    assert.deepEqual([out.action.type, out.action.op, out.action.modelIndex], ['preset-edit', 'run', 0]);
+    assert.deepEqual([out.action.type, out.action.op, out.action.index], ['preset-edit', 'model', 0]);
     check(0, model, original);
     const after = fs.readFileSync(file);
     await s.press(ESC);
@@ -458,7 +458,7 @@ test('quick model on a role saves only the model in the active preset and target
   await s.keys('m', 'openai/gpt-6-astra');
   assert.equal(s.session.state.overlay.index, 1);
   const fallback = await s.press(ENTER);
-  assert.equal(fallback.action.modelIndex, 1);
+  assert.equal(fallback.action.index, 1);
   check(1, 'openai/gpt-6-astra', beforeFallback);
   const roster = spawn(process.execPath, [resolve('packages/hud-mcp/bin/hud-mcp.mjs')], {
     cwd: s.cwd, env: { ...s.env, HUD_MCP_SURFACE: 'roles', HUD_MCP_JSON: '1' }, stdio: ['pipe', 'pipe', 'pipe'],
@@ -558,7 +558,7 @@ test('m on oracle → claude opens the flat picker and Enter saves the active pr
   await s.keys('OPUS');
   assert.deepEqual(stored(s, 'oracle'), before);
   const { action } = await s.press(ENTER);
-  assert.deepEqual([action.type, action.op, action.modelIndex], ['preset-edit', 'run', 0]);
+  assert.deepEqual([action.type, action.op, action.index], ['preset-edit', 'model', 0]);
   assert.equal(s.session.done.ok, true);
   assert.deepEqual(stored(s, 'oracle'), { ...before, presets: [{ name: 'daily', run: [{ ...claude, model: 'opus' }] }] });
   assert.equal(s.session.state.control.roles.nav.cursor, item);
@@ -672,7 +672,8 @@ test('pi picker paints live quota, off and unknown facts without offering off or
   const s = await setup(t);
   const model = (id) => ({ harness: 'pi', pi_role: 'implementer', split: false, model: id });
   const current = (id) => {
-    saveRun(s, 'imp', [model(id)]);
+    // A configured off place can exist, but the Roles writer cannot introduce it.
+    s.put(join(s.hud, 'roles/imp.json'), { role: 'imp', instructions: 'implementer', can_continue: true, run: [model(id)] });
     s.collector.refreshRoles(s.session.snap, NOW);
   };
   const exhausted = 'openai/gpt-6.1-sol';

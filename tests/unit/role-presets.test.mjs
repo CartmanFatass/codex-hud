@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { currentPreset, readRoster, roleRegistry } from '../../dist/roles/roster.js';
+import { currentPreset, plan, readRoster, roleRegistry } from '../../dist/roles/roster.js';
 import { controlFacts, editPlaces, editPreset } from '../../dist/roles/role-control.js';
 import { readJsonBounded } from '../../dist/utils/atomic-fs.js';
 
@@ -310,4 +310,124 @@ test('create and whole-chain saves only materialize the changed named chain and 
   assert.equal(edit(f, { op: 'run', run, revision: current.revision(role) }).ok, true);
   assert.deepEqual(stored(f.file), { ...f.own, active_preset: 'copy',
     presets: [authored, { name: 'copy', run: [{ ...authored.run[0], model: 'synthetic/new' }] }] });
+  const reread = f.registry(), configured = reread.roles().get('imp'), assigned = reread.assignment(configured, 0);
+  assert.deepEqual([assigned.preset, assigned.model, assigned.thinking, assigned.places[0].key, assigned.run[0].pi_args],
+    ['copy', 'synthetic/new', 'high', 'pi:synthetic/new', ['--verbose']]);
+  assert.deepEqual(configured.presets.find(p => p.name === 'own').run, [{ ...pi, pi_args: ['--verbose'] }]);
+});
+
+const editClock = Date.parse('2026-11-29T12:00:00Z');
+const readEdit = (f, role = 'imp', root = bundled) => {
+  const snapshot = readRoster(f.hud, f.cwd, editClock, { bundled: root, env: { PATH: f.cwd } });
+  const configured = snapshot.configured.get(role);
+  const view = snapshot.view.get(role);
+  const save = (change, revision = snapshot.registry.revision(configured)) =>
+    snapshot.registry.saveRoleEdit(configured, revision, change, editClock);
+  return { ...view, configured, save,
+    dispatch: () => plan({ registry: snapshot.registry, role: configured, now: editClock, context: snapshot.context }, { args: {} }) };
+};
+const launch = ({ origin, model, thinking, ...slot }) => ({ ...slot, model: model.value, thinking: thinking.value });
+
+for (const legacy of [false, true]) test(`model set/clear round-trips a ${legacy ? 'legacy' : 'run'} file without freezing its implicit profile`, t => {
+  const f = fixture(t), { run: _, ...meta } = f.own;
+  const raw = { harness: 'pi', split: false, lens: false, mcp: true, tps: false, ui_ext: true, skills: ['synthetic.md'],
+    pi_args: ['--verbose', '--no-session-preview'], hint: { keep: 'synthetic' } };
+  const owner = { ...meta, ...(legacy ? raw : { run: [raw] }) };
+  fs.writeFileSync(join(f.cwd, 'pi'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  f.put(f.file, owner);
+  const before = readEdit(f);
+  const other = [...before.namedChains].map(([name, chain]) => [name, chain.slots.map(launch)]);
+  const picked = 'Lab/Local/Nested:High';
+  before.save({ op: 'model', index: 0, model: picked });
+  const set = readEdit(f), slot = set.fileChain.slots[0];
+  const { hint, ...flags } = raw;
+  assert.deepEqual(slot.place, { ...flags, pi_role: 'implementer', model: picked });
+  assert.deepEqual([slot.model.value, slot.thinking.value, slot.provider, slot.key, slot.switch_ids],
+    [picked, 'high', 'Lab', 'pi:lab/Local/Nested:High', ['pi', 'pi:lab']]);
+  assert.equal(set.selectedChain, set.fileChain);
+  assert.equal(set.fileChain.next.index, 0);
+  const attempt = set.dispatch().candidates[0].prepared;
+  assert.deepEqual([attempt.place.model, attempt.place.pi_role, attempt.key], [picked, 'implementer', slot.key]);
+  assert.deepEqual([...set.namedChains].map(([name, chain]) => [name, chain.slots.map(launch)]), other);
+  assert.deepEqual(stored(f.file), { ...owner, ...(legacy ? { model: picked } : { run: [{ ...raw, model: picked }] }) });
+  assert.equal(fs.statSync(f.file).mode & 0o777, 0o600);
+  set.save({ op: 'model', index: 0 });
+  assert.deepEqual(readEdit(f).fileChain.slots.map(launch), before.fileChain.slots.map(launch));
+  assert.deepEqual(stored(f.file), owner);
+  f.put(f.file, { ...owner, instructions: 'reviewer' });
+  const manual = readEdit(f).fileChain.slots[0];
+  assert.deepEqual([manual.place.pi_role, manual.thinking.value], ['reviewer', 'xhigh']);
+});
+
+for (const instructions of ['reviewer', 'synthetic-custom']) test(`inherited model edits preserve the defining profile across ${instructions} instructions`, t => {
+  const f = fixture(t), root = join(f.cwd, 'shipped'), base = join(root, 'roles/imp.json');
+  const raw = { harness: 'pi', model: 'Lab/Old', pi_args: ['--verbose'], lens: false, skills: [], extension: 42 };
+  const local = { name: 'keep', run: [pi] }, inherited = { name: 'lower', run: [raw, pi], note: 'keep' };
+  f.put(base, { role: 'imp', can_continue: true, instructions: 'oracle', run: [pi], presets: [inherited] });
+  const initial = { ...f.own, instructions, active_preset: 'lower', presets: [local] };
+  f.put(f.file, initial);
+  const bytes = fs.readFileSync(base);
+  const before = readEdit(f, 'imp', root);
+  before.save({ op: 'model', index: 0 });
+  const after = readEdit(f, 'imp', root), slot = after.selectedChain.slots[0];
+  assert.equal(after.selectedChain, after.namedChains.get('lower'));
+  assert.deepEqual(slot.place, { harness: 'pi', pi_role: 'architect', split: false, pi_args: ['--verbose'], lens: false, skills: [] });
+  assert.deepEqual([slot.model.value, slot.model.source, slot.thinking.value, slot.key],
+    ['openai/gpt-6.2-astra', 'pi_role:architect', 'high', 'pi:openai/gpt-6.2-astra']);
+  assert.deepEqual(after.selectedChain.slots.slice(1).map(launch), before.selectedChain.slots.slice(1).map(launch));
+  assert.deepEqual(after.fileChain.slots.map(launch), before.fileChain.slots.map(launch));
+  const { model: _, ...inherit } = raw;
+  assert.deepEqual(stored(f.file), { ...initial, presets: [local, { ...inherited, run: [{ ...inherit, pi_role: 'architect' }, pi] }] });
+  assert.deepEqual(fs.readFileSync(base), bytes);
+});
+
+test('a healthy partial council model save validates inherited metadata and keeps its display selector absent', t => {
+  const f = fixture(t), root = join(f.cwd, 'shipped'), base = join(root, 'roles/council.json');
+  const file = join(f.hud, 'roles/council.json'), first = { name: 'a', run: [{ harness: 'pi', model: 'Lab/Old' }], note: 'keep' };
+  f.put(base, { role: 'council', instructions: 'oracle', members: ['a', 'b'], synthesizer: 'main',
+    presets: [first, { name: 'b', run: [pi] }] });
+  const partial = { role: 'council', presets: [first], ext: 'owner' };
+  f.put(file, partial);
+  f.put(join(f.hud, 'role-switches.json'), { council: true });
+  const before = readEdit(f, 'council', root);
+  before.save({ op: 'model', index: 0, model: 'Lab/New' });
+  const after = readEdit(f, 'council', root), slot = after.selectedChain.slots[0];
+  assert.deepEqual([after.displayPreset, after.selector, after.configured.members, after.synthesizer], ['a', undefined, ['a', 'b'], 'main']);
+  assert.deepEqual([slot.place.pi_role, slot.model.value, slot.key], ['architect', 'Lab/New', 'pi:lab/New']);
+  assert.deepEqual(after.members[1].slots.map(launch), before.members[1].slots.map(launch));
+  assert.deepEqual(stored(file), { ...partial, presets: [{ ...first, run: [{ ...first.run[0], model: 'Lab/New' }] }] });
+});
+
+test('mixed-harness reorder reads back the same slots and only selects an eligible next place', t => {
+  const f = fixture(t), run = [{ ...pi, model: 'Lab/Keep', pi_args: [], skills: ['synthetic.md'], note: 'first' },
+    { harness: 'cli', agent: 'agy', model: 'synthetic', thinking: 'minimal', args: ['--verbose'], note: 'second' },
+    { harness: 'bro', tool: 'jev-ask', provider: 'gemini', model: 'synthetic', effort: 'high', note: 'third' }];
+  f.put(f.file, { ...f.own, run });
+  f.put(join(f.hud, 'harnesses.json'), { disabled: ['pi:lab'], agy: { state_trust: 'turn' } });
+  for (const command of ['pi', 'herdr', 'agy', 'jev-ask']) fs.writeFileSync(join(f.cwd, command), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  const before = readEdit(f), order = [2, 0, 1];
+  before.save({ op: 'run', run: order.map(i => run[i]) });
+  const after = readEdit(f);
+  assert.deepEqual(after.fileChain.slots.map(launch), order.map(i => launch(before.fileChain.slots[i])));
+  assert.deepEqual(stored(f.file), { ...f.own, run: order.map(i => run[i]) });
+  assert.equal(after.fileChain.next.index, 0);
+  assert.equal(after.dispatch().candidates[0].prepared.key, 'bro:jev-ask:gemini:synthetic');
+});
+
+test('stale revisions, newly off targets and mismatched serialized drafts write nothing', t => {
+  const f = fixture(t);
+  f.put(f.file, f.own);
+  const before = readEdit(f), inode = fs.statSync(f.file).ino, bytes = fs.readFileSync(f.file);
+  f.put(join(f.hud, 'harnesses.json'), { disabled: ['pi:lab'] });
+  assert.throws(() => before.save({ op: 'model', index: 0, model: 'Lab/Off' }), /Off targets/);
+  assert.throws(() => before.save({ op: 'model', index: 0, model: 'Live/One' }, 'stale'), /changed on disk/);
+  const run = [{ ...pi, model: 'Live/One', toJSON: () => ({ ...pi, model: 'Live/Two' }) }];
+  assert.throws(() => before.save({ op: 'run', run }), /differ from the draft/);
+  assert.equal(fs.statSync(f.file).ino, inode);
+  assert.deepEqual(fs.readFileSync(f.file), bytes);
+  f.put(f.file, { ...f.own, note: 'edited externally' });
+  const external = fs.readFileSync(f.file);
+  assert.throws(() => before.save({ op: 'model', index: 0, model: 'Live/One' }), /changed on disk/);
+  assert.throws(() => before.save({ op: 'model', index: 0 }), /changed on disk/);
+  assert.deepEqual(fs.readFileSync(f.file), external);
 });

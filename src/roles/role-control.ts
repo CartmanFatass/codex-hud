@@ -335,12 +335,12 @@ export function editPreset(hudHome: string, cwd: string, env: NodeJS.ProcessEnv,
     if (projectPinned(registry, role)) return { ok: false, message: 'the project file is in force: o opens it' };
     if (edit.revision !== undefined && edit.revision !== registry.revision(role))
       return { ok: false, message: 'Role changed on disk; reopen the action' };
-    if (edit.op !== 'select' && edit.op !== 'delete' && edit.op !== 'run') {
+    if (edit.op === 'create' || edit.op === 'rename') {
       if (!validPresetName(edit.name)) return { ok: false, message: 'bad preset name' };
       if (role.presets?.some((p) => p.name === edit.name)) return { ok: false, message: 'preset name already exists' };
     }
-    registry.savePreset(role, edit);
-    return { ok: true, preset: edit.op === 'run' ? undefined : edit.op === 'delete' ? null : edit.name };
+    registry.saveRoleEdit(role, edit.revision ?? registry.revision(role), edit);
+    return { ok: true, preset: edit.op === 'run' || edit.op === 'model' ? undefined : edit.op === 'delete' ? null : edit.name };
   } catch (error) {
     return editFailure(error);
   }
@@ -430,7 +430,7 @@ export function editPlaces(
     const at = presets.findIndex((p) => p.name === currentPreset(role));
     const next = presets[at < 0 ? (step > 0 ? 0 : presets.length - 1) : (at + step + presets.length) % presets.length]!;
     if (next.name === currentPreset(role)) return { ok: true, index: i };
-    registry.savePreset(role, { op: 'select', name: next.name });
+    registry.saveRoleEdit(role, edit.revision ?? registry.revision(role), { op: 'select', name: next.name }, now);
     return { ok: true, index: 0, preset: next.name };
   } catch (error) {
     return editFailure(error);

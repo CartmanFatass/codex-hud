@@ -99,17 +99,103 @@
         {
           "id": 2,
           "text": "I6: every selectable row (quick pick, sheet, new/copy/previous/pin, offline/live) yields a saveable draft as advertised, and dispatch and preview agree after re-read; refused roles cannot be edited or written; a new off target is never selectable; a stale revision writes nothing",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "I7: the boundary guard passes with zero grandfathered raw place readers, and its positive and negative self-tests pass",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T18:10:59.977Z",
+        "job": "jdc2fae88cc45a1ce",
+        "flow": "fdc2fae88cc45a1ce",
+        "replay_base": "c20442563572d62f171927782d1a5434583f1d9b",
+        "gates": 5
+      },
+      "comments": [
+        {
+          "at": "2026-11-29T18:10:51.585Z",
+          "author": "main",
+          "text": "Landed partially by its stop rule: the model-only and preset writer slice. The remaining I5 paths and the setup encoder are place-identity/04; I6 and I7 are place-identity/05. Acceptance boxes stay unticked."
+        },
+        {
+          "at": "2026-11-29T18:10:59.977Z",
+          "author": "land",
+          "text": "Partial landing (fdc2fae88cc45a1ce, job jdc2fae88cc45a1ce): acceptance left unticked: #1 I5: for every accepted edit sequence, reading back after the save gives the draft's semantic view (all ordered places and launch fields, chain and next place, refusals, keys, unaffected runs), with one save/re-read test per save path listed in design §4 ticket 3"
+        }
+      ],
+      "created_at": "2026-11-29T14:55:37.562Z",
+      "updated_at": "2026-11-29T18:10:59.977Z"
+    },
+    {
+      "number": 4,
+      "title": "Finish I5: save/re-read for every remaining Roles edit path, setup encoder through the module",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "place-identity/03"
+      ],
+      "what": "Remainder of place-identity/03, split at its stop rule (worker jdc2fae88cc45a1ce, lead j7146619d162f15d2). Design: `tmp/tasks/PLACE-IDENTITY/design.md` §2 and §4 ticket 3 (I5 lens law). Already landed by 03: file-run and legacy model-only set/clear, preset edits and cycling, cross-layer inherited profile, healthy partial council.\n\nRoute every remaining Roles edit path through the one writer and codec from 03, and add one save/re-read test per path comparing the full semantic view: full replace and reorder (beyond the mixed-harness reorder), rename, create and copy, select, null, delete and hide, and first owner override. Route setup's place encoder through the module while setup keeps its ownership. The private compatibility writer that moved with the codec in 01 is replaced, not kept as a second writer. Callers still on live rereads move onto `readRoster`.\n\nOut of scope: offer/commit (I6) and the boundary guard (I7), which are place-identity/05.\n\nSize: no more than 300 changed source lines, net non-positive across the removed branches. Stop rule: land the paths that fit, report what remains, do not expand.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Each listed path has one save/re-read test where read(afterSave).semanticView equals draft.semanticView, including unrelated keys and other files' bytes",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Setup generates places through the module; only one Roles writer remains",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "No caller of the roster outside the module rereads live without a snapshot",
           "done": false
         }
       ],
       "comments": [],
-      "created_at": "2026-11-29T14:55:37.562Z",
-      "updated_at": "2026-11-29T14:55:37.562Z"
+      "created_at": "2026-11-29T18:10:42.219Z",
+      "updated_at": "2026-11-29T18:10:42.219Z"
+    },
+    {
+      "number": 5,
+      "title": "I6 offer/commit law across every selectable row and the I7 boundary guard",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "place-identity/04"
+      ],
+      "what": "Remainder of place-identity/03 (lead j7146619d162f15d2). Design: `tmp/tasks/PLACE-IDENTITY/design.md` §4 ticket 3, I6 and I7, verbatim as the acceptance standard.\n\nI6: every selectable target, model and clear row (quick, sheet, new/copy/previous/pin, offline/live) yields a saveable draft as advertised under the same evidence; after re-read, dispatch and preview agree, including skipped, off and exhausted cases. The sheet stops holding raw/fact pairs and stops sending whole runs; it sends intents. A refused role (also an inactive preset or the first council seat) gets its diagnostic and path, with no edit, add, toggle, repair, or successful direct or stale write. Stale revisions and changed switches are no-write errors.\n\nI7: the full production boundary guard, with positive and negative self-tests and zero grandfathered raw place readers. Provider-identity sites in roster, control, switches, quota, concurrency, worker and picker are compared by a source scan plus property tests. The production receipt and placement guard is included.\n\nSize: no more than 350 changed source lines. Stop rule: land I6 first if both do not fit; report what remains.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Every selectable row's advertised draft saves and re-reads as advertised; dispatch and preview agree after re-read; refused roles cannot be written by any route",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "The sheet sends intents, not raw/fact pairs or whole runs; stale revision and changed switches give no-write errors",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "The boundary guard passes with zero grandfathered raw readers and its mutation self-test fails when a raw reader is added",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T18:10:42.219Z",
+      "updated_at": "2026-11-29T18:10:42.219Z"
     }
   ]
 }

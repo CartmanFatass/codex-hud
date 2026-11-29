@@ -234,7 +234,7 @@ export function createPanelActions(home: string, cwd: string, visits: ProjectVis
         }
         case 'preset-edit': {
           const { type: _type, ...edit } = action;
-          const modelIndex = edit.op === 'run' ? edit.modelIndex : undefined;
+          const modelIndex = edit.op === 'model' ? edit.index : undefined;
           const done = editPreset(home, host.shownRoot(), process.env, edit);
           const chainSave = modelIndex === undefined && state.overlay?.kind === 'control-chain' ? state.overlay : undefined;
           if (modelIndex === undefined && done.ok) {
@@ -252,11 +252,11 @@ export function createPanelActions(home: string, cwd: string, visits: ProjectVis
           else host.notice(done.ok || chainSave ? '' : t(done.message ?? 'could not save the change') + (done.reason ? `: ${done.reason}` : ''));
           const visit = visits.visit(host.shownRoot());
           if (visit.control) visit.collector.refreshRoles(visit.control, Date.now());
-          if (done.ok && modelIndex !== undefined && edit.op === 'run') {
+          if (done.ok && modelIndex !== undefined && edit.op === 'model') {
             const role = visit.control?.roles.find((r) => r.role === edit.role);
-            if (role) rememberModel(state, previous, role, edit.run[modelIndex]?.model);
+            if (role) rememberModel(state, previous, role, edit.model);
             const place = role?.places[modelIndex];
-            const model = place ? place.piModel?.current ?? effectiveModel(place) : edit.run[modelIndex]?.model ?? null;
+            const model = place ? place.piModel?.current ?? effectiveModel(place) : edit.model ?? null;
             const roles = state.control.roles;
             state.control = { ...state.control, notice: { kind: 'model', role: edit.role, index: modelIndex, model },
               roles: { ...roles, nav: { ...roles.nav, revealed: undefined } } };
