@@ -222,6 +222,7 @@ test('Classic expands only the selected role’s numbered chain; o opens a role�
   assert.doesNotMatch(s.text(), /^› 1 ◉/m);
   assert.deepEqual((await s.press('o')).action, { type: 'open-files', files: [resolve('packages/hud-mcp/roles/imp.json')] });
   saveRun(s, 'imp', [{ harness: 'pi', pi_role: 'implementer' }, { harness: 'pi', model: 'synthetic/backup' }]);
+  discover(s, ['openai/gpt-6.2-sol', 'synthetic/backup']);
   s.collector.refreshRoles(s.session.snap, NOW);
   await s.press(ENTER);
   assert.match(s.text(), /^› 1 ◉ pi\/openai +\[gpt-6\.2-sol ▾\] +high$/m);
@@ -406,7 +407,7 @@ test('pi picker chooses exact qualified IDs in one list, and hiding/restoring a 
   page = lines40(s).join('\n');
   assert.match(page, /^\/ grok▌ +2$/m);
   assert.doesNotMatch(page, /xai\/grok/);
-  assert.equal(s.registry().routing(NOW).byId.get('grok-4.7'), null, 'attribution still sees both providers');
+  assert.ok(s.registry().routing(NOW).providers.has('xai'), 'attribution still sees switched-off providers');
   await s.keys(ESC, ESC, ESC);
   setHarnessDisabled(s.hud, 'pi:xai', false);
   s.collector.refreshRoles(s.session.snap, NOW);
@@ -782,6 +783,7 @@ test('a project role file in force is shown apart and never written past', async
   const root = fs.realpathSync(s.cwd);
   s.put(join(s.hud, 'projects.json'), { version: 1, projects: [{ root, registered_at: '2026-11-13T00:00:00.000Z' }] });
   const own = { role: 'frontend', harness: 'pi', pi_role: 'implementer', split: false, can_continue: true, model: 'project/model' };
+  discover(s, [own.model]);
   s.put(join(s.cwd, '.hud/roles/frontend.json'), own);
   s.put(join(s.cwd, '.hud/roles/imp.json'), { ...own, role: 'imp', model: 'project/imp' });
   s.put(join(s.cwd, '.hud/project.json'), { version: 1, roles: ['imp', 'frontend', 'reviewer', 'sonic'] });

@@ -119,7 +119,7 @@ test('Harnesses keys, click targets and 40-cell rows in Classic and Split, in EN
     fs.chmodSync(path, 0o700);
   }
   const run = [{ harness: 'pi', model: 'xai/grok-4.7', thinking: 'high' }, { harness: 'cli', agent: 'agy', model: 'gemini-4-hydrogen-high' },
-    { harness: 'pi', model: 'synthetic/unseen' }];
+    { harness: 'pi', model: 'unseen', pi_args: ['--provider', 'synthetic'] }];
   f.put(join(f.hud, 'roles/imp.json'), { role: 'imp', instructions: 'implementer', can_continue: true, run, presets: [{ name: 'daily', run }] });
   f.put(join(f.hud, 'display/model-lists.json'), { version: 1, fetchedAt: NOW, pi: ['openai/gpt-6.1-sol', 'xai/grok-4.7', 'anthropic/opus'] });
   const caption = (frame) => plain(frame).join('\n');
@@ -292,6 +292,7 @@ test('role preset sheets: filter, copy, rename and preview deletion in EN/ZH, Cl
   const chain = [{ harness: 'pi', model: 'xai/grok-4.7', thinking: 'high', pi_args: ['--verbose'] }];
   const original = { role: 'imp', instructions: 'implementer', can_continue: true, run, active_preset: 'daily',
     presets: [{ name: 'daily', run: chain }] };
+  f.put(join(f.hud, 'display/model-lists.json'), { version: 1, fetchedAt: NOW, pi: [run[0].model, chain[0].model] });
   f.put(join(f.hud, 'harnesses.json'), { disabled: ['pi:xai'] });
   for (const layout of ['classic']) for (const lang of ['en', 'zh']) {
     f.put(file, original);

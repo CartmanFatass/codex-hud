@@ -120,7 +120,7 @@ export function launchPlan(found: Registry, chain: Role, now: number, args: Args
     : useOverrides && preset !== undefined ? { preset }
     : pin !== undefined && pin !== chain.preset && !missingPin ? { preset: pin } : undefined;
   const explicit = args.mode !== undefined;
-  const piArgs = advisor ? [] : args.pi_args === undefined ? undefined : validPiArgs(args.pi_args) ? args.pi_args : [];
+  const piArgs = advisor ? null : args.pi_args === undefined ? undefined : validPiArgs(args.pi_args) ? args.pi_args : [];
   const standard = found.assignment(chain, now, useOverrides ? model : undefined, routing, choice,
     !!retryInput && retryInput.model === undefined, piArgs);
   const tierPreset = route && chain.routing?.[route.tier]?.preset;

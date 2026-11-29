@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { SHIPPED_MODELS_CATALOG } from '../models/catalog.js';
 import { cliAgents } from './cli-kinds.js';
 import { isModelToken, modelSourceStatus, type ModelListCache } from './model-discovery.js';
-import { placeKey } from './exhausted.js';
+import { piModelId, placeKey } from './exhausted.js';
 import {
   attributePiModel,
   clearExhausted,
@@ -180,13 +180,14 @@ export function controlFacts(
       let piModel: PlaceFact['piModel'];
       if (place.harness === 'pi') {
         const fallback = place.model === undefined ? model : registry.placeDetails(role, { ...place, model: undefined }).model;
-        const { effective, provider: defaultProvider } = attributePiModel(fallback.value, context);
-        const id = (value: string | null, provider?: string | null) =>
-          value && provider && !qualifiedPiProvider(value) ? `${provider}/${value}` : value;
-        const defaultId = id(effective, defaultProvider);
-        const defaultMark = context.exhausted.get(placeKey({ harness: 'pi' }, fallback.value));
+        const { pi_provider } = place;
+        const { effective, provider: defaultProvider } = pi_provider
+          ? { effective: fallback.value, provider: pi_provider } : attributePiModel(fallback.value, context);
+        const defaultId = effective && piModelId(effective,
+          pi_provider ?? (!qualifiedPiProvider(effective) ? defaultProvider ?? undefined : undefined));
+        const defaultMark = context.exhausted.get(placeKey({ harness: 'pi', pi_provider }, fallback.value));
         piModel = {
-          current: place.model === undefined ? defaultId : id(model.value, provider),
+          current: place.model === undefined ? defaultId : piModelId(model.value, pi_provider),
           isDefault: place.model === undefined,
           defaultId,
           ...(defaultId ? { defaultSource: fallback.value ? 'from pi role' : 'from pi settings' } : {}),
@@ -206,10 +207,6 @@ export function controlFacts(
       };
     };
     const places = assigned.places.map((entry) => toFact(entry));
-    for (const { run } of role.presets ?? []) for (const place of run) {
-      const provider = place.harness === 'pi' ? qualifiedPiProvider(place.model) : undefined;
-      if (provider) referenced.add(provider);
-    }
     const next = destination(assigned.places.find((p) => p.state === 'active'));
     for (const id of new Set(assigned.places.flatMap((p) => p.switch_ids))) {
       const changed = new Set(disabled);

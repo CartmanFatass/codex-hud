@@ -130,8 +130,8 @@ function created(job: Job, initialRow?: JobRow) {
 const workingJobs = (all = jobs()) => all.filter(job => isWorkingForCap(job, readCachedStatus(job.job).status));
 type LaunchPlan = ReturnType<typeof launchPlan>;
 function slotPlace({ candidate }: LaunchPlan['candidates'][number]): NonNullable<Job['reserved_place']> {
-  const { model, agent, provider } = candidate.place;
-  return { place: { model, agent, provider }, model: candidate.model.value };
+  const { model, agent, provider, pi_provider } = candidate.place;
+  return { place: { model, agent, provider, pi_provider }, model: candidate.model.value };
 }
 
 async function capacity(plan: LaunchPlan, role: string, even: ReturnType<typeof evenPlanner> | undefined,
@@ -1699,11 +1699,12 @@ async function reopenJob(current: Job, status: JobStatus, row: JobRow, message: 
     headless_task_fence: automatic ? taskFence(current) : undefined,
     send_outcomes: [...(current.send_outcomes ?? []), ...delivered, ...(automatic ? [] : [outcome])] };
   // Older receipts kept placement flags in pi_args; resume what that worker actually used.
-  if (place.harness === 'pi' && !next.selection_advisor && next.pi_args && hasPiPlacement(next.pi_args)) {
+  if (place.harness === 'pi' && !place.pi_provider && !next.selection_advisor && next.pi_args && hasPiPlacement(next.pi_args)) {
     const placement = resolvePiPlacement(next.pi_args, next.model, next.thinking);
     if ('error' in placement) return;
-    const { model, thinking, pi_args } = placement;
+    const { model, thinking, pi_args, provider } = placement;
     Object.assign(next, { model, thinking, pi_args });
+    if (provider) next.place = { ...place, pi_provider: provider };
   }
   const answerFile = answerRequest && join(dir, jobFiles.qa, `${answerRequest}.answer.md`);
   if (answerRequest && answerFile) {

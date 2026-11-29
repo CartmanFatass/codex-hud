@@ -6,6 +6,7 @@ import type { Job, JobStatus } from '../mcp/job-contracts.js';
 import { clearHeadlessSends } from '../mcp/headless-sends.js';
 import { readJsonFile, writeJsonPrivate } from '../utils/atomic-fs.js';
 import { defaultSettings, loadSettings, type HudSettings } from '../settings.js';
+import { piModelId } from './exhausted.js';
 
 export const QUEUE_START_MARKER = '.queue-start';
 
@@ -55,7 +56,7 @@ export function loadConcurrencySettings(env = process.env): ConcurrencySettings 
 
 type SlotPlace = Partial<NonNullable<Job['reserved_place']>>;
 export function subscriptionPool(settings: ConcurrencySettings, { model, place }: SlotPlace): string | undefined {
-  const id = (model ?? place?.model ?? '').toLowerCase();
+  const id = (piModelId(model ?? place?.model, place?.pi_provider) ?? '').toLowerCase();
   if (id) for (const [pattern, pool] of Object.entries(settings.poolModels))
     if (matchesGlob(id, pattern.toLowerCase())) return pool;
   if (place?.agent === 'codex' || place?.provider === 'chatgpt' || /(?:^|\/)gpt-/.test(id)) return 'gpt';

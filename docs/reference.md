@@ -998,9 +998,8 @@ Invalid or unreadable switch data is a configuration error, not an all-on defaul
 Roles, `hud_roster` and `hud_create` use the same next-place evaluation: off, live quota and missing executables are skipped in order.
 With `pi:xai` off, `imp [daily]` can go to `agy` without changing the preset or deleting the pi place.
 Restoring xai lets it return to its original position, but not until any real quota mark is cleared or expires.
-A pi provider comes from a qualified explicit or HUD pi profile model, a unique exact bare model match in the unfiltered cache, or pi settings when no model is set.
-Unknown providers are shown and do not block dispatch.
-Placement flags in a Pi place's `pi_args` are resolved before checking provider switches and quota.
+An explicit `--provider` in a Pi place makes the entire model ID local to that provider, including any `/`, and a one-job `model` override keeps that provider.
+Without `--provider`, HUD passes the model unchanged and only attributes a prefix to a provider listed in Pi's discovered catalog; otherwise the provider is unknown and does not block dispatch (an unset model can use Pi's settings).
 The same policy applies to per-job `preset`, `on` and `model` overrides; an explicit off target is refused, not silently rerouted.
 If no place can run, `hud_create` returns `no_available_place` before creating a job.
 

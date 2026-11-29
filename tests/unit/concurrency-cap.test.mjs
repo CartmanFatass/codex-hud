@@ -140,30 +140,31 @@ test('GPT jobs queue across roles and start oldest-first; Gemini and mapped acco
   assert.equal(cliState(fourth.task_dir).state, 'queued');
 });
 
-test('configured Pi model flag controls subscription admission and the launched receipt', { timeout: 25000 }, async t => {
+test('pinned Pi provider and local model control subscription admission and the launched receipt', { timeout: 25000 }, async t => {
   const f = await fixture(t, { watcherTickMs: 200 });
   fs.mkdirSync(join(f.env.HUD_HOME, 'roles'), { recursive: true });
-  const run = [{ harness: 'pi', pi_role: 'implementer', model: 'openai/gpt-fixture', pi_args: ['--provider=anthropic', '--model', 'claude-fixture'] }];
-  writeFixtureFile(join(f.env.HUD_HOME, 'roles', 'imp.json'), JSON.stringify({
-    role: 'imp', can_continue: true, run, active_preset: 'configured', presets: [{ name: 'configured', run }],
-  }));
-  writeHudSettings(f, { pools: { claude: 1 }, impPlacement: 'fixed' });
   const model = 'anthropic/claude-fixture';
-  const first = await f.call('hud_create', { role: 'imp', task: 'Fill Claude pool.', model });
-  assert.equal(first.state, 'working');
-  const create = task => f.call('hud_create', { role: 'imp', task });
-  const queued = await create('Wait for the Claude slot.');
+  const pi = { harness: 'pi', pi_role: 'implementer' };
+  const run = [{ ...pi, model: 'openai/gpt-fixture', pi_args: ['--provider=openrouter', '--model', model] }];
+  writeFixtureFile(join(f.env.HUD_HOME, 'roles', 'imp.json'), JSON.stringify({
+    role: 'imp', can_continue: true, run, active_preset: 'configured', presets: [
+      { name: 'configured', run }, { name: 'direct', run: [{ ...pi, model }] },
+    ],
+  }));
+  writeHudSettings(f, { pools: { claude: 1, router: 1 }, poolModels: { [model]: 'claude', [`openrouter/${model}`]: 'router' }, impPlacement: 'fixed' });
+  const create = (task, options) => f.call('hud_create', { role: 'imp', task, ...options });
+  assert.equal((await create('Fill direct Claude pool.', { preset: 'direct' })).state, 'working');
+  const first = await create('Fill OpenRouter separately.');
+  assert.equal(first.state, 'working', JSON.stringify(first));
+  const queued = await create('Wait for the OpenRouter slot.');
   assert.equal(queued.state, 'queued', JSON.stringify(queued));
-  assert.match(queued.reason, /pool claude is full/);
+  assert.match(queued.reason, /pool router is full/);
   assert.deepEqual(queued.attempts, []);
   await publishPiGrace(t, first, null);
   await until(() => cliState(queued.task_dir)?.state === 'working', t.signal);
   const receipt = JSON.parse(fs.readFileSync(join(queued.task_dir, 'job.json')));
-  assert.equal(receipt.model, model);
-  assert.equal((await f.call('hud_read', { job: queued.job, detail: true })).model, model);
-  const { args } = f.commands().find(({ args }) => args[0] === 'agent' && args[1] === 'start' && args[2] === `${queued.job}-primary`);
-  assert.deepEqual(args.flatMap((arg, i) => arg === '--model' ? [args[i + 1]] : []), [model]);
-  assert.match((await create('Claude slot is occupied again.')).reason, /pool claude is full/);
+  assert.deepEqual([receipt.model, receipt.place.pi_provider, receipt.place_key], [model, 'openrouter', `pi:openrouter/${model}`]);
+  assert.match((await create('OpenRouter slot is occupied again.')).reason, /pool router is full/);
 });
 
 test('machine cap spans model families and unpooled workers; only the Sonic role cap blocks Sonic', { timeout: 25000 }, async t => {

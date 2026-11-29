@@ -143,7 +143,7 @@ export interface Job extends PiOptions {
   worktree_checked_head?: string;
   place?: RolePlace;
   /** A slot can be reserved before launch; `place` is evidence that an attempt began. */
-  reserved_place?: { model: string | null; place: Pick<RolePlace, 'model' | 'agent' | 'provider'> };
+  reserved_place?: { model: string | null; place: Pick<RolePlace, 'model' | 'agent' | 'provider' | 'pi_provider'> };
   place_key?: string;
   exhaustion_marked?: boolean;
   bro?: RolePlace;

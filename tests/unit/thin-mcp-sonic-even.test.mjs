@@ -114,6 +114,8 @@ test('Sonic even skips unavailable or exhausted presets, reports them, and falls
   writeSonicRole(f);
   markExhausted(f.env.HUD_HOME, 'pi:synth-haiku/haiku', 'rate limit');
   write(join(f.env.HUD_HOME, 'harnesses.json'), JSON.stringify({ disabled: ['pi:synth-luna'] }));
+  fs.mkdirSync(join(f.env.HUD_HOME, 'display'), { recursive: true });
+  write(join(f.env.HUD_HOME, 'display/model-lists.json'), JSON.stringify({ version: 1, fetchedAt: Date.now(), pi: ['synth-luna/luna'] }));
   settings(f, { sonicPlacement: 'even', sonicEvenPool: ['missing', 'haiku', 'luna', 'deepseek'] });
 
   const picked = await f.call('hud_create', { role: 'sonic', task: 'Pick available preset.' });

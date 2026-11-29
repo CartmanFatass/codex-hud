@@ -149,16 +149,19 @@ test('provider evidence comes only from Control places; match quality prefers st
   assert.deepEqual(rows(rank, 'foo').map((r) => r.label), ['xai/foo', 'xai/aafoo:foo', 'xai/ab-foo', 'xai/aafoo', 'foop/aa']);
 });
 
-test('resolved bare pi models open and rank their provider; ambiguous bare models do not', async (t) => {
+test('a provider-pinned bare Pi model opens and ranks its provider; unpinned bare models do not', async (t) => {
   const f = await fixture(t);
+  const pi = (model) => ({ harness: 'pi', pi_role: 'implementer', model });
   f.put(join(f.hud, 'roles/imp.json'), { role: 'imp', can_continue: true, hidden_presets: ['default', 'grok', 'hydrogen', 'astra'],
-    run: ['gpt-current', 'arena/gpt-other', 'shared'].map((model) => ({ harness: 'pi', pi_role: 'implementer', model })) });
+    run: [{ ...pi('gpt-current'), pi_args: ['--provider', 'openai'] }, pi('arena/gpt-other'), pi('gpt-next'), pi('shared')] });
   f.put(join(f.hud, 'display/model-lists.json'), { version: 1, fetchedAt: NOW,
     pi: ['openai/gpt-current', 'openai/gpt-next', 'arena/gpt-other', 'anthropic/shared', 'mistral/shared'] });
   const snapshot = await f.collector.collect('control', f.board, NOW);
-  const role = snapshot.roles.find((r) => r.role === 'imp'), [resolved, , ambiguous] = role.places;
-  assert.equal(resolved.model, 'gpt-current');
-  assert.equal(resolved.piModel.current, 'openai/gpt-current');
+  const role = snapshot.roles.find((r) => r.role === 'imp'), [pinned, , unique, ambiguous] = role.places;
+  assert.equal(pinned.model, 'gpt-current');
+  assert.equal(pinned.piModel.current, 'openai/gpt-current');
+  assert.equal(unique.piModel.current, 'gpt-next');
+  assert.equal(unique.provider, null);
   assert.equal(ambiguous.piModel.current, 'shared');
   assert.equal(ambiguous.provider, null);
 

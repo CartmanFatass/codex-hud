@@ -420,8 +420,8 @@ test('thin roles load a custom role file and dispatch its mapped pi role', { tim
       presets: [],
       preset: null,
       runs_on: place,
-      places: [{ index: 0, place, state: 'active', key: 'pi:synthetic/override', provider: 'synthetic', provider_source: 'model',
-        switch_ids: ['pi', 'pi:synthetic'],
+      places: [{ index: 0, place, state: 'active', key: 'pi:synthetic/override', provider: null,
+        switch_ids: ['pi'],
         model: { value: 'synthetic/override', source: join(f.env.HUD_HOME, 'roles', 'writer.json') },
         thinking: { value: 'high', source: join(f.env.HUD_HOME, 'roles', 'writer.json') } }],
       exhausted: [],
@@ -840,7 +840,7 @@ test('hud_roster cwd and hud_create use a registered project role', async (t) =>
   const compact = await f.call('hud_roster', { cwd: proj });
   assert.deepEqual(compact.roles.find((entry) => entry.role === 'local-cli'), {
     role: 'local-cli', instructions: 'implementer', available: true, can_continue: true, runs_on: cli,
-    places: [{ index: 0, state: 'active' }, { index: 1, state: 'standby', provider: 'openai', provider_source: 'pi_role' }],
+    places: [{ index: 0, state: 'active' }, { index: 1, state: 'standby', provider: null }],
   });
   const local = await f.call('hud_create', {
     role: 'local-cli', request_key: 'project-cli-untrusted', task: 'Synthetic CLI task.', cwd: proj,

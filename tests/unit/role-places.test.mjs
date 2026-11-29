@@ -92,6 +92,8 @@ test('machine switches: panel, roster and create use the same daily chain, witho
     run: [{ harness: 'pi', model: 'synthetic/file-chain' }], active_preset: 'daily', presets: [{ name: 'daily', run }] }, null, 2) + '\n';
   fs.mkdirSync(join(home, 'roles'));
   fs.writeFileSync(roleFile, roleBytes);
+  fs.mkdirSync(join(home, 'display'), { recursive: true });
+  fs.writeFileSync(join(home, 'display', 'model-lists.json'), JSON.stringify({ version: 1, fetchedAt: Date.now(), pi: [run[0].model] }));
   const other = { grok: { state_trust: 'advisory' }, catalog: { pi: { include: {} } }, unknown: { keep: true } };
   fs.writeFileSync(switches, JSON.stringify(other), { mode: 0o644 });
   const roster = async (detail = true) => (await f.call('hud_roster', { detail })).roles.find((r) => r.role === 'imp');
@@ -158,23 +160,52 @@ test('machine switches: panel, roster and create use the same daily chain, witho
   assert.equal(fs.readFileSync(roleFile, 'utf8'), roleBytes);
 });
 
-test('Pi model flags are classified against the resolved provider switch', async t => {
+test('Pi provider pins govern argv, roster, receipts and quota even for nested model IDs', async t => {
   const f = await fixture(t), home = f.env.HUD_HOME;
+  const model = 'anthropic/claude-fixture', key = `pi:openrouter/${model}`;
   fs.mkdirSync(join(home, 'roles'));
+  fs.mkdirSync(join(home, 'display'), { recursive: true });
+  fs.writeFileSync(join(home, 'display', 'model-lists.json'), JSON.stringify({
+    version: 1, fetchedAt: Date.now(), pi: [`openrouter/${model}`, model],
+  }));
   fs.writeFileSync(join(home, 'roles', 'imp.json'), JSON.stringify({
     role: 'imp', instructions: 'implementer', can_continue: true, run: [
-      { harness: 'pi', model: 'openai/gpt-fixture', pi_args: ['--provider=anthropic', '--model', 'anthropic/claude-fixture'] },
+      { harness: 'pi', model: 'openai/gpt-fixture', pi_args: ['--provider=openrouter', '--model', model] },
+      { harness: 'pi', model: 'anthropic/x' },
+      { harness: 'pi', model: 'foo/x' },
     ],
   }));
+  markExhausted(home, `pi:${model}`, 'Direct provider quota exceeded');
   setHarnessDisabled(home, 'pi:anthropic', true);
-  const refused = await f.call('hud_create', { role: 'imp', task: 'Synthetic switched-off place.' });
-  assert.equal(refused.code, 'no_available_place', JSON.stringify(refused));
-  const { state, off_by, switch_ids, key } = refused.places[0];
-  assert.deepEqual({ state, off_by, switch_ids, key }, {
-    state: 'off', off_by: 'pi:anthropic', switch_ids: ['pi', 'pi:anthropic'], key: 'pi:anthropic/claude-fixture',
-  });
-  const override = await f.call('hud_create', { role: 'imp', task: 'Synthetic explicit model.', model: 'gpt-override' });
-  assert.equal(override.used_place, 'pi (gpt-override)', JSON.stringify(override));
+  const roster = async () => (await f.call('hud_roster', { detail: true })).roles.find(r => r.role === 'imp');
+  const { places } = await roster();
+  assert.equal(places[0].provider_source, 'pi_args');
+  assert.deepEqual(places.map(p => [p.state, p.provider, p.model.value, p.switch_ids, p.key]), [
+    ['active', 'openrouter', model, ['pi', 'pi:openrouter'], key],
+    ['off', 'anthropic', 'anthropic/x', ['pi', 'pi:anthropic'], 'pi:anthropic/x'],
+    ['standby', null, 'foo/x', ['pi'], 'pi:foo/x'],
+  ]);
+  const create = async (task, expectedModel, expectedProvider, placeKey, options) => {
+    const job = await f.call('hud_create', { role: 'imp', task, ...options });
+    assert.ok(job.task_dir, JSON.stringify(job));
+    const receipt = JSON.parse(fs.readFileSync(join(job.task_dir, 'job.json')));
+    assert.deepEqual([receipt.model, receipt.place.pi_provider, receipt.place_key], [expectedModel, expectedProvider, placeKey]);
+    assert.equal(job.used_place, `pi (${placeKey.slice(3)})`);
+    const { args } = f.commands().find(({ args }) => args[0] === 'agent' && args[1] === 'start' && args[2] === `${job.job}-primary`);
+    const values = flag => args.flatMap((arg, i) => arg === flag ? [args[i + 1]] : []);
+    assert.deepEqual(values('--model'), [expectedModel]);
+    assert.deepEqual(values('--provider'), expectedProvider ? [expectedProvider] : []);
+  };
+  await create('Run the OpenRouter place.', model, 'openrouter', key);
+  await create('Override only the OpenRouter model.', 'bare-override', 'openrouter', 'pi:openrouter/bare-override',
+    { model: 'bare-override', pi_args: ['--verbose'] });
+  markExhausted(home, key, 'OpenRouter provider quota exceeded');
+  assert.equal((await roster()).places[0].state, 'exhausted');
+  await create('Pass the unattributed slash ID unchanged.', 'foo/x', undefined, 'pi:foo/x');
+  clearExhausted(home, key);
+  setHarnessDisabled(home, 'pi:openrouter', true);
+  setHarnessDisabled(home, 'pi:anthropic', false);
+  await create('Pass the attributed slash ID unchanged.', 'anthropic/x', undefined, 'pi:anthropic/x');
 });
 
 test('provider attribution uses local settings or the unfiltered cache; unknown still dispatches', { timeout: 10000 }, async (t) => {
@@ -203,10 +234,8 @@ test('provider attribution uses local settings or the unfiltered cache; unknown 
   fs.mkdirSync(join(home, 'display'), { recursive: true });
   const cache = join(home, 'display', 'model-lists.json');
   put(cache, { version: 1, fetchedAt: Date.now(), pi: ['xai/gpt-6.1-sol'] });
-  assert.equal((await roster('imp')).off_by, 'pi:xai');
-  put(cache, { version: 1, fetchedAt: Date.now(), pi: ['xai/gpt-6.1-sol', 'other/gpt-6.1-sol'] });
-  assert.equal((await roster('imp')).provider, null, 'off providers still count toward ambiguity');
-  assert.ok((await create('defaulted', 'ambiguous-cache', { model: 'gpt-6.1-sol' })).task_dir);
+  assert.equal((await roster('imp')).provider, null, 'no inference from a bare model match in the cache');
+  assert.ok((await create('defaulted', 'bare-with-cache', { model: 'gpt-6.1-sol' })).task_dir);
   setHarnessDisabled(home, 'pi', true);
   assert.equal((await roster('imp')).off_by, 'pi');
   assert.equal((await create('imp', 'runner-off')).code, 'no_available_place');
