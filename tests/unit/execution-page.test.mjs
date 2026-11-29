@@ -103,8 +103,12 @@ test('each live job has one card without screen rows or read-interval notes in E
       flow: 'q1a2b3c4d5e6f708', kind: 'queue', label: 'retry-queue', state: 'working', createdAt: NOW - 10 * 60000,
       steps: [{ key: 'tickets', state: 'running' }, { key: 'review', state: 'waiting' }, { key: 'accept', state: 'waiting' }],
       tickets: [{ ticket: '01', title: 'Compact execution', stage: 'worker', role: 'imp', jobId: IDS.imp, since: NOW - 5 * 60000 }],
-      queueWaves: {
-        prefix: [], current: [{ ticket: '01', title: 'Compact execution', stage: 'worker', role: 'imp', jobId: IDS.imp, since: NOW - 5 * 60000 }], blocked: [],
+      metro: {
+        stations: [
+          { id: '01', kind: 'worker', title: 'Compact execution', role: 'imp', state: 'working', jobId: IDS.imp, changedAt: NOW - 5 * 60000 },
+          { id: 'review', kind: 'review', state: 'waiting' }, { id: 'accept', kind: 'accept', state: 'waiting' },
+        ],
+        edges: [{ from: '01', to: 'review' }, { from: 'review', to: 'accept' }],
       },
       todo: [], heldCount: 0, repairRounds: 0, reviews: [], decisions: [],
     }],

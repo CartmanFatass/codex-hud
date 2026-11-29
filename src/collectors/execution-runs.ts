@@ -7,6 +7,7 @@ import { activeLand, isFlowId, isLandWait, type LandFlow } from '../mcp/land-sta
 import type { PrewalkInputs, ScoutOutcome } from '../mcp/prewalk-flow.js';
 import {
   isTicketQueueId,
+  TICKET_QUEUE_STATES,
   type ReviewRecord,
   type RunDecision,
   type RunTodoItem,
@@ -86,10 +87,7 @@ export interface ExecutionRunStep {
   readonly changedAt?: number;
 }
 
-export type ExecutionRunRepair = MetroRepair & {
-  /** Settled helpers of this repair job, counted here instead of taking Recent rows. */
-  readonly children?: readonly EndedExecutionJob[];
-};
+export type ExecutionRunRepair = MetroRepair;
 
 export interface ExecutionRunReview extends ReviewRecord {
   readonly execJob?: ExecutionRunJobTarget;
@@ -148,27 +146,7 @@ export interface LandProgress {
   readonly passed?: number;
   readonly since?: number;
 }
-export interface WorkflowNode {
-  readonly key: string;
-  readonly label?: string;
-  readonly word?: string;
-  readonly role?: string;
-  readonly state: RunStepState;
-  readonly blockers?: readonly string[];
-  readonly progress?: LandProgress;
-  readonly gate?: MetroGate;
-  readonly repair?: MetroRepair;
-  readonly repairs?: readonly MetroRepair[];
-  readonly since?: number;
-  readonly changedAt?: number;
-  readonly reason?: string;
-  readonly jobId?: string;
-  readonly execJob?: ExecutionRunJobTarget;
-  /** True when `jobId` is borrowed from another step, e.g. by `land` or an in-place `check` repair. */
-  readonly borrowedJob?: true;
-  /** Settled helpers of this step's job, counted here instead of taking Recent rows. */
-  readonly children?: readonly EndedExecutionJob[];
-}
+type ExecutionRunSeat = WorkerStatusInfo & Pick<MetroStation, 'execJob' | 'children'> & { readonly jobId: string };
 export interface ExecutionRun {
   readonly flow: string;
   readonly kind: 'queue' | 'batch' | 'council' | 'prewalk' | 'land' | 'graph';
@@ -188,18 +166,11 @@ export interface ExecutionRun {
     readonly jobId: string;
     readonly execJob?: ExecutionRunJobTarget;
   };
-  readonly nodes?: readonly (readonly WorkflowNode[])[];
-  readonly queueWaves?: {
-    readonly prefix: readonly ExecutionRunTicket[];
-    readonly current: readonly ExecutionRunTicket[];
-    readonly blocked: readonly (readonly ExecutionRunTicket[])[];
-  };
-  /** Metro-map stations (id, kind, state, change time) and edges for open flows. */
+  /** The workflow graph, present only for open flows. */
   readonly metro?: MetroFlow;
-  readonly batch?: WorkBatch & { readonly slots?: number; readonly pilots?: { readonly done: number; readonly total: number; readonly state: RunStepState } };
-  readonly lead?: WorkflowNode;
-  readonly acceptanceSeat?: 'lead' | 'main';
-  readonly reviewer?: WorkflowNode;
+  readonly batch?: WorkBatch & { readonly slots?: number };
+  readonly lead?: ExecutionRunSeat;
+  readonly reviewer?: ExecutionRunSeat;
   readonly steps: readonly ExecutionRunStep[];
   readonly verdict?: string;
   readonly reason?: string;
@@ -703,18 +674,6 @@ function dependencyWaves<T>(nodes: readonly T[], key: (node: T) => string, needs
   return waves;
 }
 
-function queueWaves(tickets: readonly ExecutionRunTicket[], feature?: string): NonNullable<ExecutionRun['queueWaves']> {
-  const first = tickets.findIndex((ticket) => ticket.stage !== 'landed');
-  const prefix = first < 0 ? tickets : tickets.slice(0, first);
-  const current: ExecutionRunTicket[] = [], blocked: ExecutionRunTicket[] = [];
-  for (const ticket of tickets.slice(prefix.length)) {
-    (ticket.stage === 'blocked' || (ticket.stage === 'queued' && ticket.blockers?.length) ? blocked : current).push(ticket);
-  }
-  return { prefix, current, blocked: dependencyWaves(blocked,
-    ({ ticket }) => queueTicketKey(ticket, feature),
-    ({ ticket, blockers }) => (blockers ?? []).map((ref) => queueTicketKey(ref, ticket.includes('/') ? ticket.split('/')[0] : feature))) };
-}
-
 function ticketToMetroState(ticket: ExecutionRunTicket): MetroStationState {
   switch (ticket.stage) {
     case 'landed': return 'done';
@@ -740,10 +699,9 @@ function buildQueueMetro(
   home: string,
   q: TicketQueue,
   tickets: readonly ExecutionRunTicket[],
-  waves: NonNullable<ExecutionRun['queueWaves']>,
   steps: readonly ExecutionRunStep[],
-  reviewer: WorkflowNode | undefined,
-  lead: WorkflowNode | undefined,
+  reviewer: ExecutionRunSeat | undefined,
+  lead: ExecutionRunSeat | undefined,
   workers: ReadonlyMap<string, OwnerWorker>,
 ): MetroFlow {
   const byId = new Set(tickets.map((t) => t.ticket));
@@ -781,32 +739,37 @@ function buildQueueMetro(
     return resolved;
   };
 
+  const first = tickets.findIndex((ticket) => ticket.stage !== 'landed');
+  const prefix = first < 0 ? tickets : tickets.slice(0, first);
+  const lastPrefix = prefix.at(-1)?.ticket;
   if (!waveFallback) {
-    const lastPrefix = waves.prefix.at(-1)?.ticket;
     for (const t of tickets) {
       for (const dep of recordBlockers(t)) addEdge(dep, t.ticket);
       // Mixed resumed run: a legacy resumed item without `deps` still chains after settled prefix.
       if (!Array.isArray(t.deps) && !t.blockers?.length && lastPrefix && lastPrefix !== t.ticket &&
-          !waves.prefix.some((p) => p.ticket === t.ticket)) {
+          !prefix.some((p) => p.ticket === t.ticket)) {
         addEdge(lastPrefix, t.ticket);
       }
     }
   } else {
-    for (let i = 1; i < waves.prefix.length; i++) {
-      addEdge(waves.prefix[i - 1].ticket, waves.prefix[i].ticket);
+    const current: ExecutionRunTicket[] = [], blocked: ExecutionRunTicket[] = [];
+    for (const t of tickets.slice(prefix.length)) {
+      (t.stage === 'blocked' || (t.stage === 'queued' && t.blockers?.length) ? blocked : current).push(t);
     }
-    const lastPrefix = waves.prefix.at(-1)?.ticket;
-    for (const t of waves.current) {
+    const legacyOrder = dependencyWaves(blocked, ({ ticket }) => queueTicketKey(ticket, q.feature),
+      ({ ticket, blockers }) => (blockers ?? []).map((ref) => queueTicketKey(ref, ticket.includes('/') ? ticket.split('/')[0] : q.feature)));
+    for (let i = 1; i < prefix.length; i++) addEdge(prefix[i - 1].ticket, prefix[i].ticket);
+    for (const t of current) {
       if (Array.isArray(t.deps)) {
         for (const dep of recordBlockers(t)) addEdge(dep, t.ticket);
       } else if (lastPrefix) addEdge(lastPrefix, t.ticket);
     }
-    for (const t of waves.blocked.flat()) {
+    for (const t of legacyOrder.flat()) {
       const inQueue = recordBlockers(t).filter((r) => byId.has(r));
       if (inQueue.length || Array.isArray(t.deps)) {
         for (const dep of inQueue) addEdge(dep, t.ticket);
-      } else if (waves.current.length) {
-        for (const cur of waves.current) addEdge(cur.ticket, t.ticket);
+      } else if (current.length) {
+        for (const cur of current) addEdge(cur.ticket, t.ticket);
       } else if (lastPrefix) {
         addEdge(lastPrefix, t.ticket);
       }
@@ -817,6 +780,7 @@ function buildQueueMetro(
     const blockers = stationBlockers.get(t.ticket);
     return {
       id: t.ticket,
+      ticket: t,
       kind: 'worker',
       state: ticketToMetroState(t),
       ...(t.changedAt !== undefined ? { changedAt: t.changedAt } : {}),
@@ -888,9 +852,34 @@ function buildQueueMetro(
 
 const cursorState = (cursor?: Cursor): RunStepState => cursor && cursor.state !== 'ready' && STEP_STATES.has(cursor.state) ? cursor.state : 'waiting';
 const workerTitle = (worker?: OwnerWorker) => worker?.ticketTitle ?? worker?.briefTitle;
-const readOptional = <T>(pass: HeaderPass, file: string): T | null => {
-  try { return pass.header<T>(file); } catch { return null; }
-};
+export function scanExecutionFlows(home: string) {
+  const pass = scan(home);
+  let complete = true;
+  const incomplete = () => { complete = false; return null; };
+  return {
+    ...pass, get complete() { return complete; }, incomplete,
+    header<T>(file: string): T | null {
+      try {
+        const value = pass.header<Record<string, unknown>>(file), id = file.slice(0, -5);
+        if (value === null && !fs.lstatSync(join(home, 'flows', file), { throwIfNoEntry: false })) return null;
+        if (!value || typeof value !== 'object' || Array.isArray(value) || (!file.includes('/') &&
+            (value.flow !== id || typeof value.state !== 'string' ||
+             (isTicketQueueId(id) && !TICKET_QUEUE_STATES.includes(value.state as TicketQueue['state']))))) throw new TypeError('Invalid workflow receipt');
+        return value as T;
+      } catch (error) { incomplete(); throw error; }
+    },
+  };
+}
+
+type ExecutionFlowPass = ReturnType<typeof scanExecutionFlows>;
+function sidecarList<T>(pass: ExecutionFlowPass, file: string, key: string, valid: (item: T) => boolean): T[] | null | undefined {
+  try {
+    const data = pass.header<Record<string, unknown>>(file);
+    if (!data) return undefined; // Old receipts can lack sidecars; that is not a read failure.
+    const list = data[key];
+    return Array.isArray(list) && list.every((item) => item && typeof item === 'object' && valid(item)) ? list : pass.incomplete();
+  } catch { return null; }
+}
 
 function projectComposedHandback(
   raw: (Run['handback'] & { request_id?: string; ask?: string; question?: string }) | undefined,
@@ -912,7 +901,7 @@ function projectComposedHandback(
 }
 
 function readFixedExecutionRun(
-  home: string, id: string, pass: HeaderPass, root: string, workers: ReadonlyMap<string, OwnerWorker>, cache: JobIndexCache, now: number,
+  home: string, id: string, pass: ExecutionFlowPass, root: string, workers: ReadonlyMap<string, OwnerWorker>, cache: JobIndexCache, now: number,
 ): ExecutionRun | undefined {
   if (!/^[a-z][a-z0-9_-]{0,63}$/.test(id)) return;
   const file = `${id}.json`;
@@ -925,27 +914,29 @@ function readFixedExecutionRun(
   const endedTime = (updated: number | null = null) => Math.min(updated ?? Infinity, fs.statSync(join(home, 'flows', file)).mtimeMs);
   const recent = (end: number) => end >= now - ENDED_MS && end <= now;
   const base = { flow: id, unattended: false, steps: [], tickets: [], todo: [], decisions: [], reviews: [], heldCount: 0, repairRounds: 0 };
-  const nodeFor = (key: string, jobId: string | undefined, state: RunStepState, fields: Partial<WorkflowNode> = {}): WorkflowNode => {
+  const jobStation = (id: string, kind: MetroStationKind, jobId: string | undefined, fallback: RunStepState,
+    fields: Partial<MetroStation> = {}): MetroStation => {
     const worker = jobId ? workers.get(jobId) : undefined;
-    const info = jobId ? workerStatusInfo(cache, jobId, state, worker) : { state, changedAt: undefined };
-    return { key, state: info.state,
-      jobId, execJob: jobTargetFor(home, worker, jobId), since: worker?.startedAt ?? undefined,
-      ...(info.changedAt !== undefined ? { changedAt: info.changedAt } : {}), ...fields };
+    const info = jobId ? workerStatusInfo(cache, jobId, fallback, worker) : { state: fallback };
+    const state = fields.state ?? stepToMetroState(info.state);
+    return { id, kind, jobId, execJob: jobTargetFor(home, worker, jobId), ...fields, state,
+      changedAt: info.changedAt ?? (state !== 'waiting' ? fields.changedAt : undefined) };
   };
-  if (isBatchId(id)) {
+  if (isBatchId(file.slice(0, -5))) {
     const b = pass.header<Batch>(file);
     if (b?.flow === id && b.scale && b.totals && visible(b, b.cwd) &&
         ['working', 'paused', 'stopped', 'completed'].includes(b.state)) {
+      if (![b.scale.count, b.totals.done, b.totals.running, b.totals.waiting, b.totals.failed].every(Number.isFinite)) throw new TypeError('Invalid batch totals');
       const open = batchActive(b) || b.state === 'paused', end = open ? undefined : endedTime();
       if (end !== undefined && !recent(end)) return;
-      const index = readOptional<{ items: ItemResult[] }>(pass, `${id}/index.json`);
-      const items = index?.items ?? [];
+      const index = sidecarList<ItemResult>(pass, `${id}/index.json`, 'items', (item) => STEP_STATES.has(item.state));
+      const items = index ?? [];
       const pilots = items.filter((item) => item.pilot);
       const done = pilots.filter((item) => item.state === 'done').length;
       const pilotState: RunStepState = done === pilots.length ? 'done' : pilots.some((item) => item.state === 'failed') ? 'failed'
-        : pilots.some((item) => item.state === 'running') ? 'running' : 'waiting';
+        : pilots.some((item) => item.state === 'running') ? 'running' : pilots.some((item) => item.state === 'waiting') ? 'waiting' : 'cancelled';
       const batch = { flow: id, role: b.scale.role, count: b.scale.count, state: b.state, reason: b.reason, totals: b.totals,
-        slots: b.scale.max_parallel, pilots: index ? { done, total: pilots.length, state: pilotState } : undefined };
+        slots: b.scale.max_parallel };
       const result = end === undefined ? undefined : b.state === 'stopped' ? 'stopped' : b.totals.failed > 0 ? 'failed' : 'done';
       const createdAt = parseTime(b.created_at);
       const batchUpdated = parseTime(b.updated_at);
@@ -989,7 +980,8 @@ function readFixedExecutionRun(
           ...(b.totals.waiting ? { waiting: b.totals.waiting } : {}),
           ...(b.totals.cancelled ? { stopped: b.totals.cancelled } : {}),
         };
-        const poolState: MetroStationState = b.totals.running ? 'working' : b.totals.waiting ? 'waiting' : b.totals.failed ? 'failed' : 'done';
+        const poolState: MetroStationState = index === null ? 'unknown'
+          : b.totals.running ? 'working' : b.totals.waiting ? 'waiting' : b.totals.failed ? 'failed' : b.totals.cancelled ? 'stopped' : 'done';
         const poolWorkerAt = itemWorkerAt(hasPilot ? tail : items);
         const poolAt = poolChangedAt !== null
           ? maxTime(poolChangedAt, poolWorkerAt)
@@ -1001,13 +993,13 @@ function readFixedExecutionRun(
           kind: 'pool',
           state: poolState,
           role: b.scale.role,
-          pool: poolCounts,
+          ...(index !== null ? { pool: poolCounts } : {}),
           count: b.scale.count,
           ...(stations.length ? { blockers: ['pilot'] } : {}),
           ...(poolAt !== undefined ? { changedAt: poolAt } : {}),
           ...(b.reason ? { reason: b.reason } : {}),
         });
-        stations.push({ id: 'summary', kind: 'summary', state: 'waiting', blockers: ['pool'] });
+        stations.push({ id: 'summary', kind: 'summary', state: index === null ? 'unknown' : 'waiting', blockers: ['pool'] });
         edges.push({ from: 'pool', to: 'summary' });
         const lastChangedId = lastChangedStationId(stations);
         metro = { stations, edges, ...(lastChangedId !== undefined ? { lastChangedId } : {}) };
@@ -1017,9 +1009,12 @@ function readFixedExecutionRun(
         ...(metro ? { metro } : {}),
         jobIds: items.flatMap((item) => [item.job, ...item.previous?.map((a) => a.job) ?? []]).filter((job): job is string => !!job) };
     }
+    if (b && (!b.scale || !b.totals || !Object.hasOwn(STATE_RANK, b.state))) pass.incomplete();
+    return;
   }
   if (isFlowId(file.slice(0, -5))) {
     const land = pass.header<LandFlow>(file);
+    if (land && typeof land.step !== 'string') pass.incomplete();
     if (land?.flow !== id || land.ticket_queue || !land.wt?.main_root || !visible({}, land.wt.main_root) || !activeLand(land) || typeof land.step !== 'string') return;
     const { progress, gate: metroGate, repair: metroRepair, repairs: metroRepairs } = extractLandGateAndRepair(home, land, workers, cache, 'gate');
     const waiting = progress?.kind === 'lease';
@@ -1057,26 +1052,6 @@ function readFixedExecutionRun(
       : gateState === 'failed' || gateState === 'done' ? (updatedAt ?? stepStarted ?? createdAt ?? undefined) : undefined;
     const leaseChangedAt = waiting ? (stepStarted ?? updatedAt ?? createdAt ?? undefined) : undefined;
     const mergeChangedAt = land.landed_sha ? (landedAt ?? updatedAt ?? undefined) : publishing ? (stepStarted ?? updatedAt ?? undefined) : undefined;
-    const repairNodes: WorkflowNode[][] = (metroRepairs ?? []).map((rep) => [{
-      key: rep.round === 1 ? 'repair' : `repair-${rep.round}`,
-      word: rep.round === 1 ? 'Repair' : `Repair ${rep.round}`,
-      state: rep.state === 'working' ? 'running' as const
-        : rep.state === 'asking' ? 'asking' as const
-          : rep.state === 'done' ? 'done' as const
-            : rep.state === 'stopped' ? 'cancelled' as const : 'failed' as const,
-      progress: { kind: 'repair' as const, index: rep.round, total: rep.total },
-      jobId: rep.jobId,
-      ...(rep.changedAt !== undefined ? { changedAt: rep.changedAt } : {}),
-      label: rep.label, role: rep.role, execJob: rep.execJob,
-    }]);
-    const nodes: WorkflowNode[][] = [
-      [{ key: 'pick', word: 'Pick', state: pickState, ...(pickChangedAt !== undefined ? { changedAt: pickChangedAt } : {}), ...(picking && source) }],
-      [{ key: 'gate', word: 'Gate', progress: gate, ...(metroGate ? { gate: metroGate } : {}), ...(metroRepair ? { repair: metroRepair } : {}), ...(metroRepairs?.length ? { repairs: metroRepairs } : {}),
-        ...(gateChangedAt !== undefined ? { changedAt: gateChangedAt } : {}), ...(progress?.kind === 'gate' && source), state: gateState }],
-      ...repairNodes,
-      ...(waiting ? [[{ key: 'lease', word: 'Lease wait', progress, state: 'running' as const, ...(leaseChangedAt !== undefined ? { changedAt: leaseChangedAt } : {}), ...source }]] : []),
-      [{ key: 'merge', word: 'Merge', state: land.landed_sha ? 'done' : publishing ? 'running' : 'waiting', ...(mergeChangedAt !== undefined ? { changedAt: mergeChangedAt } : {}), ...(publishing && source) }],
-    ];
     const pickStation: MetroStation = {
       id: 'pick', kind: 'worker', state: stepToMetroState(pickState),
       ...(pickChangedAt !== undefined ? { changedAt: pickChangedAt } : {}), ...(picking ? source : {}),
@@ -1105,7 +1080,7 @@ function readFixedExecutionRun(
     const landStations: MetroStation[] = orderedLand.map((s, idx) => idx === 0 ? s : { ...s, blockers: [orderedLand[idx - 1].id] });
     const landEdges: MetroEdge[] = landStations.slice(1).map((s, idx) => ({ from: landStations[idx].id, to: s.id }));
     const landLastChanged = lastChangedStationId(landStations);
-    return { ...base, kind: 'land', label: workerTitle(job) ?? land.job.slice(0, 8), state: 'working', nodes,
+    return { ...base, kind: 'land', label: workerTitle(job) ?? land.job.slice(0, 8), state: 'working',
       ...(!published ? { landActivity: { progress, ...current } } : {}),
       metro: { stations: landStations, edges: landEdges, ...(landLastChanged !== undefined ? { lastChangedId: landLastChanged } : {}) },
       // Keep a settled source job's own recent outcome after the land flow closes.
@@ -1114,7 +1089,8 @@ function readFixedExecutionRun(
   }
   const run = pass.header<Run & RunScope & { template?: string; cwd?: string; created_at?: string | number; updated_at?: string | number;
     job?: string; handback?: Run['handback'] & { request_id?: string; ask?: string; question?: string; refs?: string[] } }>(file);
-  if (run?.flow !== id || run.state === 'proposed' || !Object.hasOwn(STATE_RANK, run.state)) return;
+  if (!run || run.state === 'proposed') return;
+  if (!Object.hasOwn(STATE_RANK, run.state)) throw new TypeError('Invalid workflow state');
   const owner = JOB_ID_RE.test(id) ? getJob(id) : undefined;
   if (!visible({ project_root: run.project_root ?? owner?.project_root ?? owner?.worktree?.main_root }, run.cwd ?? owner?.cwd)) return;
   const open = run.state === 'working' || run.state === 'paused';
@@ -1126,96 +1102,60 @@ function readFixedExecutionRun(
   if (JOB_ID_RE.test(id) && run.template === 'council') {
     const end = open ? undefined : endedTime(updatedAt ?? parent?.settledAt);
     if (end !== undefined && !recent(end)) return;
-    const members = (owner?.council_members ?? []).map((member, i) => nodeFor(`member-${i}`, member.job, 'waiting',
-      { label: member.preset, role: 'oracle', ...(member.failure ? { state: 'failed', reason: member.failure } : {}) }));
-    const synthesis = nodeFor('synthesis', owner?.synthesis_job, run.state === 'completed' ? 'done' : 'waiting',
-      { word: 'Synthesis', role: 'lead', label: owner?.synthesizer });
+    const members = owner?.council_members ?? [];
     const result = end === undefined ? undefined : run.state === 'completed' ? 'done' : run.state === 'failed' ? 'failed' : 'stopped';
-    let metro: MetroFlow | undefined;
-    if (open) {
-      const councilStepAt = parseTime(run.steps?.council?.changed_at) ?? undefined;
-      const memberStations: MetroStation[] = members.map((m) => {
-        const at = m.changedAt ?? (m.state === 'failed' ? (updatedAt ?? createdAt ?? undefined) : undefined);
-        return {
-          id: m.key, kind: 'worker', state: stepToMetroState(m.state),
-          ...(at !== undefined ? { changedAt: at } : {}),
-          ...(m.label ? { label: m.label } : {}),
-          role: m.role,
-          ...(m.reason ? { reason: m.reason } : {}),
-          ...(m.jobId ? { jobId: m.jobId } : {}),
-          ...(m.execJob ? { execJob: m.execJob } : {}),
-        };
-      });
-      const synthAt = synthesis.changedAt ?? (synthesis.state !== 'waiting' ? councilStepAt : undefined);
-      const synthStation: MetroStation = {
-        id: synthesis.key, kind: 'synth', state: stepToMetroState(synthesis.state),
-        ...(synthAt !== undefined ? { changedAt: synthAt } : {}),
-        ...(synthesis.label ? { label: synthesis.label } : {}),
-        role: synthesis.role,
-        ...(members.length ? { blockers: members.map((m) => m.key) } : {}),
-        ...(synthesis.jobId ? { jobId: synthesis.jobId } : {}),
-        ...(synthesis.execJob ? { execJob: synthesis.execJob } : {}),
-      };
-      const stations = [...memberStations, synthStation];
-      const edges: MetroEdge[] = members.map((m) => ({ from: m.key, to: synthesis.key }));
-      const lastChangedId = lastChangedStationId(stations);
-      metro = { stations, edges, ...(lastChangedId !== undefined ? { lastChangedId } : {}) };
-    }
-    return { ...common, kind: 'council', label: workerTitle(parent) ?? id.slice(0, 8), endedAt: end, result,
-      ...(metro ? { metro } : {}),
-      nodes: [members, [synthesis]], jobIds: [id, ...[...members, synthesis].flatMap((node) => node.jobId ? [node.jobId] : [])] };
+    const council: ExecutionRun = { ...common, kind: 'council', label: workerTitle(parent) ?? id.slice(0, 8), endedAt: end, result,
+      jobIds: [id, ...members.map((m) => m.job), owner?.synthesis_job].filter((job): job is string => !!job) };
+    if (!open) return council;
+    const memberStations = members.map((m, i) => jobStation(`member-${i}`, 'worker', m.job, 'waiting', {
+      label: m.preset, role: 'oracle', ...(m.failure ? { state: 'failed', reason: m.failure, changedAt: updatedAt ?? createdAt ?? undefined } : {}),
+    }));
+    const synthesis = jobStation('synthesis', 'synth', owner?.synthesis_job, 'waiting', {
+      role: 'lead', label: owner?.synthesizer, blockers: memberStations.map((m) => m.id),
+      changedAt: parseTime(run.steps?.council?.changed_at) ?? undefined,
+    });
+    const stations = [...memberStations, synthesis];
+    const edges = memberStations.map((m) => ({ from: m.id, to: synthesis.id }));
+    return { ...council, metro: { stations, edges, lastChangedId: lastChangedStationId(stations) } };
   }
   if (!open) return;
   if (JOB_ID_RE.test(id) && run.template === 'prewalk') {
-    const specs = readOptional<PrewalkInputs>(pass, `${id}/manifest.json`)?.scouts ?? [];
-    const outcomes = readOptional<{ scouts?: ScoutOutcome[] }>(pass, `${id}/index.json`)?.scouts;
+    const hasKind = ({ kind }: { kind: string }) => typeof kind === 'string' && kind.length > 0;
+    const specs = sidecarList<PrewalkInputs['scouts'][number]>(pass, `${id}/manifest.json`, 'scouts', hasKind);
+    const outcomes = sidecarList<ScoutOutcome>(pass, `${id}/index.json`, 'scouts', hasKind);
     const scouts = new Map<string, string>();
     for (const [jobId, worker] of workers) if (worker.parentJobId === `thin-job:${id}`) {
       const job = getJob(jobId);
       if (job?.prewalk_kind) scouts.set(job.prewalk_kind, jobId);
     }
-    const kinds = outcomes?.map(({ kind }) => kind) ?? (specs.length ? specs.map(({ kind }) => kind) : [...scouts.keys()]);
-    const nodes = kinds.map((kind, i) => {
-      const outcome = outcomes?.[i];
-      return nodeFor(kind, outcome?.id ?? scouts.get(kind), outcome ? 'done' : 'waiting',
-        { label: kind, word: 'Scout', ...(outcome?.failure ? { state: 'failed', reason: outcome.failure } : {}) });
-    });
-    const scoutNodes = nodes.length ? nodes : [{ key: 'scouts', word: 'Scouts', state: cursorState(run.steps?.scouts),
-      changedAt: parseTime(run.steps?.scouts?.changed_at) ?? undefined }];
-    const targetNode = nodeFor('target', id, cursorState(run.steps?.target), { word: 'Worker', role: parent?.role ?? owner?.role ?? undefined });
+    const kinds = outcomes?.map(({ kind }) => kind) ?? (specs?.length ? specs.map(({ kind }) => kind) : [...scouts.keys()]);
     const scoutsStepAt = parseTime(run.steps?.scouts?.changed_at) ?? undefined;
-    const targetStepAt = parseTime(run.steps?.target?.changed_at) ?? undefined;
-    const scoutStations: MetroStation[] = scoutNodes.map((n) => {
-      const at = n.changedAt ?? (n.state !== 'waiting' ? (scoutsStepAt ?? updatedAt ?? createdAt ?? undefined) : undefined);
-      return {
-        id: n.key, kind: 'worker', state: stepToMetroState(n.state), role: 'sonic',
-        ...(at !== undefined ? { changedAt: at } : {}),
-        ...(n.label ? { label: n.label } : {}),
-        ...(n.reason ? { reason: n.reason } : {}),
-        ...(n.jobId ? { jobId: n.jobId } : {}),
-        ...(n.execJob ? { execJob: n.execJob } : {}),
-      };
+    const unknown = outcomes === null || (!outcomes && specs === null);
+    const scoutStations = kinds.map((kind, i) => {
+      const outcome = outcomes?.[i];
+      const station = jobStation(kind, 'worker', outcome?.id ?? scouts.get(kind), outcome ? 'done' : 'waiting', {
+        label: kind, role: 'sonic', changedAt: scoutsStepAt ?? updatedAt ?? createdAt ?? undefined,
+        ...(outcome?.failure ? { state: 'failed', reason: outcome.failure } : {}),
+      });
+      return unknown && station.state === 'waiting' ? { ...station, state: 'unknown' as const } : station;
     });
-    const targetAt = targetNode.changedAt ?? (targetNode.state !== 'waiting' ? targetStepAt : undefined);
-    const targetStation: MetroStation = {
-      id: targetNode.key, kind: 'worker', state: stepToMetroState(targetNode.state),
-      ...(targetAt !== undefined ? { changedAt: targetAt } : {}),
-      ...(targetNode.role ? { role: targetNode.role } : {}),
-      ...(workerTitle(parent) ? { title: workerTitle(parent) } : {}),
-      blockers: scoutStations.map((s) => s.id),
-      ...(targetNode.jobId ? { jobId: targetNode.jobId } : {}),
-      ...(targetNode.execJob ? { execJob: targetNode.execJob } : {}),
-    };
-    const stations = [...scoutStations, targetStation];
-    const edges: MetroEdge[] = scoutStations.map((s) => ({ from: s.id, to: targetStation.id }));
-    const lastChangedId = lastChangedStationId(stations);
+    if (!scoutStations.length) scoutStations.push({ id: 'scouts', kind: 'worker', role: 'sonic',
+      state: unknown ? 'unknown' : stepToMetroState(cursorState(run.steps?.scouts)), changedAt: scoutsStepAt });
+    const target = jobStation('target', 'worker', id, cursorState(run.steps?.target), {
+      role: parent?.role ?? owner?.role ?? undefined, title: workerTitle(parent), blockers: scoutStations.map((s) => s.id),
+      changedAt: parseTime(run.steps?.target?.changed_at) ?? undefined,
+    });
+    const stations = [...scoutStations, target];
+    const edges = scoutStations.map((s) => ({ from: s.id, to: target.id }));
     return { ...common, kind: 'prewalk', label: workerTitle(parent) ?? id.slice(0, 8),
-      metro: { stations, edges, ...(lastChangedId !== undefined ? { lastChangedId } : {}) },
-      nodes: [scoutNodes, [targetNode]],
-      jobIds: nodes.flatMap((node) => node.jobId ? [node.jobId] : []) };
+      metro: { stations, edges, lastChangedId: lastChangedStationId(stations) },
+      jobIds: scoutStations.flatMap((station) => station.jobId ? [station.jobId] : []) };
   }
-  const graph = readOptional<Pick<Graph, 'version' | 'name' | 'steps'>>(pass, `${id}/graph.json`);
-  if (graph?.version !== 1 || !graph.steps || !run.steps) return;
+  const graph = pass.header<Pick<Graph, 'version' | 'name' | 'steps'>>(`${id}/graph.json`);
+  if (graph?.version !== 1 || typeof graph.name !== 'string' || !graph.steps || !Object.keys(graph.steps).length || !run.steps) {
+    if (graph || run.template === 'composed') pass.incomplete();
+    return;
+  }
   const stepEntries = Object.entries(graph.steps);
   const cursors: Partial<Record<string, ComposedCursor>> = run.steps;
   const composedItemStalled = (stepKey: string, idx: number, item: NonNullable<ComposedCursor['items']>[number]): boolean =>
@@ -1233,7 +1173,8 @@ function readFixedExecutionRun(
     }
     return best;
   };
-  const nodes: WorkflowNode[] = stepEntries.map(([key, step]) => {
+  const stepIds = new Set(stepEntries.map(([key]) => key));
+  const graphStations: MetroStation[] = stepEntries.map(([key, step]) => {
     const cursor = cursors[key];
     const inputJobId = step.kind === 'land' || step.kind === 'check' ? cursors[step.job]?.job : undefined;
     // A settled worker can still leave its workflow step running or asking.
@@ -1242,15 +1183,8 @@ function readFixedExecutionRun(
     const changedAt = step.kind === 'batch'
       ? maxTime(parseTime(cursor?.changed_at), batchMembersChangedAt(cursor?.items))
       : parseTime(cursor?.changed_at) ?? undefined;
-    return { key, state: cursorState(cursor), blockers: step.needs, reason: cursor?.reason,
-      role: step.kind === 'job' || step.kind === 'batch' ? step.role : (worker?.role ?? (jobId && JOB_ID_RE.test(jobId) ? getJob(jobId)?.role : undefined)),
-      jobId, ...(jobId && jobId === inputJobId ? { borrowedJob: true as const } : {}),
-      execJob: jobTargetFor(home, worker, jobId), since: worker?.startedAt ?? undefined,
-      changedAt };
-  });
-  const stepIds = new Set(stepEntries.map(([key]) => key));
-  const graphStations: MetroStation[] = stepEntries.map(([key, step], i) => {
-    const node = nodes[i];
+    const role = step.kind === 'job' || step.kind === 'batch' ? step.role
+      : (worker?.role ?? (jobId && JOB_ID_RE.test(jobId) ? getJob(jobId)?.role : undefined));
     const kind: MetroStationKind = step.kind === 'handback' ? 'accept'
       : step.kind === 'council' ? 'synth'
         : step.kind === 'batch' ? 'pool'
@@ -1276,17 +1210,11 @@ function readFixedExecutionRun(
         pool = { waiting: count };
       }
     }
-    const stationState: MetroStationState = stalledReason && !pool?.working ? 'stalled' : stepToMetroState(node.state);
-    const stationReason = node.reason ?? stalledReason;
     return {
-      id: key, kind, workflowKind: step.kind, state: stationState,
+      id: key, kind, workflowKind: step.kind, state: stalledReason && !pool?.working ? 'stalled' : stepToMetroState(cursorState(cursor)),
       ...(pool ? { pool, count } : {}),
-      ...(node.changedAt !== undefined ? { changedAt: node.changedAt } : {}),
-      ...(node.role ? { role: node.role } : {}),
-      ...(step.needs.length ? { blockers: step.needs } : {}),
-      ...(stationReason ? { reason: stationReason } : {}),
-      ...(node.jobId ? { jobId: node.jobId } : {}),
-      ...(node.execJob ? { execJob: node.execJob } : {}),
+      changedAt, role, blockers: step.needs, reason: cursor?.reason ?? stalledReason, jobId,
+      ...(jobId && jobId === inputJobId ? { borrowedJob: true } : {}), execJob: jobTargetFor(home, worker, jobId),
     };
   });
   const graphEdges: MetroEdge[] = stepEntries.flatMap(([key, step]) =>
@@ -1294,9 +1222,8 @@ function readFixedExecutionRun(
   const graphLastChanged = lastChangedStationId(graphStations);
   return { ...common, kind: 'graph', label: graph.name,
     metro: { stations: graphStations, edges: graphEdges, ...(graphLastChanged !== undefined ? { lastChangedId: graphLastChanged } : {}) },
-    nodes: dependencyWaves(nodes, (node) => node.key, (node) => node.blockers ?? []),
     jobIds: [
-      ...nodes.flatMap((node) => node.jobId ? [node.jobId] : []),
+      ...graphStations.flatMap((station) => station.jobId ? [station.jobId] : []),
       ...stepEntries.flatMap(([key]) => cursors[key]?.items?.flatMap((item) => item.job ? [item.job] : []) ?? []),
     ] };
 }
@@ -1324,8 +1251,8 @@ export function readExecutionRuns(
   scope: { root: string; pane: string | null },
   workers: ReadonlyMap<string, OwnerWorker>,
   now = Date.now(),
+  pass = scanExecutionFlows(home),
 ): ExecutionRun[] {
-  const pass = scan(home);
   const queues = displayTicketQueues(pass);
   const cache = getJobIndexCache(home);
   let ticketFacts: ReturnType<typeof scanTicketStore> | undefined;
@@ -1361,12 +1288,8 @@ export function readExecutionRuns(
       const reviewInfo = q.review_job
         ? workerStatusInfo(cache, q.review_job, cursorState(q.steps?.review), reviewWorker, { home, step: 'review', decisions: q.decisions })
         : undefined;
-      const reviewer: WorkflowNode | undefined = q.review_job ? {
-        key: 'review', role: 'reviewer', jobId: q.review_job,
-        state: reviewInfo!.state,
-        execJob: jobTargetFor(home, reviewWorker, q.review_job),
-        since: reviewWorker?.startedAt ?? undefined,
-        ...(reviewInfo!.changedAt !== undefined ? { changedAt: reviewInfo!.changedAt } : {}),
+      const reviewer: ExecutionRunSeat | undefined = q.review_job ? {
+        jobId: q.review_job, ...reviewInfo!, execJob: jobTargetFor(home, reviewWorker, q.review_job),
       } : undefined;
       const acceptSeat: 'lead' | 'main' = q.handback_to === 'main' ? 'main' : 'lead';
       const acceptActiveLead = acceptSeat === 'lead' && q.active_lead?.kind === 'accept' && q.active_lead.step === 'accept' &&
@@ -1374,15 +1297,10 @@ export function readExecutionRuns(
         ? q.active_lead : undefined;
       const leadWorker = acceptActiveLead ? workers.get(acceptActiveLead.job) : undefined;
       const leadInfo = acceptActiveLead ? workerStatusInfo(cache, acceptActiveLead.job, 'running', leadWorker) : undefined;
-      const lead: WorkflowNode | undefined = acceptActiveLead ? {
-        key: 'lead', role: 'lead', jobId: acceptActiveLead.job,
-        state: leadInfo!.state,
-        execJob: jobTargetFor(home, leadWorker, acceptActiveLead.job),
-        since: leadWorker?.startedAt ?? undefined,
-        ...(leadInfo!.changedAt !== undefined ? { changedAt: leadInfo!.changedAt } : {}),
+      const lead: ExecutionRunSeat | undefined = acceptActiveLead ? {
+        jobId: acceptActiveLead.job, ...leadInfo!, execJob: jobTargetFor(home, leadWorker, acceptActiveLead.job),
       } : undefined;
-      const waves = open ? queueWaves(tickets, q.feature) : undefined;
-      const metro = open ? buildQueueMetro(home, q, tickets, waves!, steps, reviewer, lead, workers) : undefined;
+      const metro = open ? buildQueueMetro(home, q, tickets, steps, reviewer, lead, workers) : undefined;
       const run: ExecutionRun = {
         flow: q.flow,
         kind: 'queue',
@@ -1391,7 +1309,6 @@ export function readExecutionRuns(
           ...tickets.flatMap((ticket) => ticket.landRepairs?.map((repair) => repair.jobId) ?? [])]
           .filter((id): id is string => !!id),
         reviewer,
-        acceptanceSeat: q.handback_to,
         lead,
         label: q.unattended?.objective || q.feature || q.flow.slice(0, 8),
         ...(q.feature ? { feature: q.feature } : {}),
@@ -1407,7 +1324,6 @@ export function readExecutionRuns(
         ...(q.held ? { held: q.held } : {}),
         ...(q.handback ? { handback: q.handback } : {}),
         tickets,
-        queueWaves: waves,
         ...(metro ? { metro } : {}),
         todo: q.todo ?? [],
         decisions: (q.decisions ?? []).map((decision) => {
@@ -1422,7 +1338,10 @@ export function readExecutionRuns(
         repairRounds: q.repair_rounds ?? 0,
       };
       return [run];
-    } catch { return []; } // An unreadable or vanished header has no row.
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') pass.incomplete();
+      return [];
+    }
   });
   const rank = (run: ExecutionRun) => run.state === 'working' && run.heldCount > 0 ? 0 : STATE_RANK[run.state];
   const nestedLand = new Set(runs.filter((run) => run.kind === 'queue' && run.endedAt === undefined)

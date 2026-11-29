@@ -273,11 +273,10 @@ test('queued stations get titles and dependency waves from JSON even without job
   putJson(file, header);
   await f.execution.refresh(undefined, NOW + 1);
   const view = f.execution.view(f.project), working = view.runs.find((r) => r.flow === FLOWS.working);
-  assert.deepEqual(working.queueWaves.blocked.map((wave) => wave.map(({ ticket }) => ticket)), [['07'], ['exec-runs/08'], ['09']]);
   assert.deepEqual(working.metro.edges.filter(({ to }) => ['07', 'exec-runs/08', '09'].includes(to)), [
     { from: '03', to: '07' }, { from: '07', to: 'exec-runs/08' }, { from: 'exec-runs/08', to: '09' },
   ]);
-  assert.ok(working.queueWaves.current.some(({ ticket }) => ticket === '10'), 'omitted waiting_on in a receipt means ready');
+  assert.equal(working.tickets.find(({ ticket }) => ticket === '10').stage, 'queued', 'omitted waiting_on in a receipt means ready');
   assert.deepEqual(working.metro.edges.filter(({ to }) => to === '10'), [{ from: '01', to: '10' }], 'receipt edges take precedence over store edges');
   const station = working.metro.stations.find(({ id }) => id === '07');
   assert.equal(station.title, 'Replay the synthetic queue');
@@ -936,7 +935,7 @@ test('helpers of council, batch and unrecorded reviewer steps fold into their Ru
 
   for (const [flow, expectedItem, expectedWorker, expectedCount, expectedAsk] of [
     [qFlow, 'project:run-reviewer', unrecordedRev, '+1 sonic', 'inspect unrecorded review'],
-    [council, 'project:run-node:member-0', seat, '+2 sonic', 'council fact one'],
+    [council, `project:run-step:${seat}`, seat, '+2 sonic', 'council fact one'],
     [batch, `project:run-step:${batchItem}`, batchItem, '+1 sonic', 'inspect batch target'],
   ]) {
     const detail = press(onExecution({ cursor: `project:exec-run:${flow}` }), 'enter');
@@ -1046,9 +1045,9 @@ test('graph helpers fold onto the owning node instead of a waiting land step reu
 
   const { execution, view } = await f.collect();
   assert.deepEqual(view.endedJobs, [], 'build helper folds into the graph run');
-  const flatNodes = view.runs[0].nodes.flat();
-  const buildNode = flatNodes.find((n) => n.key === 'build');
-  const publishNode = flatNodes.find((n) => n.key === 'publish');
+  const { stations } = view.runs[0].metro;
+  const buildNode = stations.find((s) => s.id === 'build');
+  const publishNode = stations.find((s) => s.id === 'publish');
   assert.deepEqual(buildNode.children?.map((c) => c.jobId), [buildHelper]);
   assert.equal(publishNode.jobId, build);
   assert.equal(publishNode.borrowedJob, true);
@@ -1110,9 +1109,9 @@ for (const inPlace of [true, false]) {
     });
 
     const { view } = await f.collect();
-    const [buildNode, verifyNode] = view.runs[0].nodes.flat();
-    assert.equal(buildNode.key, 'build');
-    assert.equal(verifyNode.key, 'verify');
+    const [buildNode, verifyNode] = view.runs[0].metro.stations;
+    assert.equal(buildNode.id, 'build');
+    assert.equal(verifyNode.id, 'verify');
     assert.equal(verifyNode.jobId, repair);
     assert.deepEqual(buildNode.children?.map((c) => c.jobId), [buildHelper]);
     assert.deepEqual(verifyNode.children?.map((c) => c.jobId), inPlace ? undefined : [repairHelper]);

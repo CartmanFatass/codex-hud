@@ -1,6 +1,8 @@
 /** Shared workflow state formatting and the Inspector-style Run Detail / Station Detail scroll views. Pure; no I/O. */
 import type { ExecutionRun, ExecutionRunMember, ExecutionRunStep, ExecutionRunTicket, MetroPoolCounts, MetroStation, RunStepKey, RunStepState } from '../collectors/execution-runs.js';
 import type { EndedExecutionJob } from '../collectors/execution.js';
+import { compareMetroUrgency, stationRepairs, type MetroStationState } from '../collectors/execution-metro.js';
+import { collectorStationTitle } from './execution-metro.js';
 import type { MonitorRow } from './monitor.js';
 import type { MetroStationInspect } from './monitor-state.js';
 import { theme, truncateAnsi, visualLength } from './colors.js';
@@ -44,10 +46,11 @@ export function stepStateView(state: RunStepState): { glyph: string; ink: Ink } 
 }
 
 /** `tickets → review → accept` with state marks, role icons, and accept verdict. */
-function formatRunStepsPlain(steps: readonly ExecutionRunStep[]): string {
+function formatRunStepsPlain(steps: readonly ExecutionRunStep[], stations?: readonly MetroStation[]): string {
   const sep = mark(' → ', ' -> ');
   return steps.map((step) => {
-    const { glyph } = stepStateView(step.state);
+    const station = stations?.find((s) => s.id === step.key && s.kind === step.key);
+    const { glyph } = station ? metroStatePresentation(station.state) : stepStateView(step.state);
     const icon = roleIcon(STEP_ROLE[step.key]);
     const verdict = step.verdict ? `: ${monitorText(t(step.verdict))}` : '';
     return `${glyph} ${icon} ${t(step.key)}${verdict}`;
@@ -149,33 +152,42 @@ export function runDetailRows(run: ExecutionRun, width: number, now: number, dia
   const plain = (text: string) => boardRow(fit(text, width));
   const state = runStateView(run.state);
   const elapsed = runElapsed(run, now);
+  const stations = run.endedAt === undefined ? run.metro?.stations : undefined;
+  const totals = run.endedAt !== undefined ? run.batch?.totals : undefined;
   const titleLeft = `${state.ink(state.glyph)} ${monitorText(run.label)}`;
   const waitingMain = run.state === 'paused' || (run.state === 'working' && run.handback?.kind === 'blocker');
   const rows: MonitorRow[] = [
     boardRow(theme.board.title(pair(titleLeft, muted(run.flow.slice(0, 8)), width))),
     ...kvRows('Run', run.flow, width),
     ...kvRows('State', [t(run.state), waitingMain ? t('Waiting on main') : '', run.unattended ? t('Unattended') : ''].filter(Boolean).join(' · '), width),
-    ...(run.steps.length ? kvRows('Steps', formatRunStepsPlain(run.steps), width) : []),
+    ...(run.steps.length ? kvRows('Steps', formatRunStepsPlain(run.steps, stations), width) : []),
     ...(elapsed ? kvRows('Elapsed', elapsed, width) : []),
     ...(run.verdict ? kvRows('Verdict', run.verdict, width) : []),
     ...(run.repairRounds > 0 ? kvRows('Repairs', String(run.repairRounds), width) : []),
     ...(run.reason ? kvRows('Reason', run.reason, width, theme.board.attention) : []),
     ...(run.held ? kvRows('Held', run.held.reason, width, theme.board.attention) : []),
+    ...(totals ? kvRows('Counts', formatPoolCounts({ done: totals.done, failed: totals.failed, stopped: totals.cancelled }), width) : []),
   ];
 
   if (diagram) return [...rows, plain(''), section(t('Steps'), width), ...diagram];
 
-  rows.push(plain(''), section(t('Tickets'), width, String(run.tickets.length)));
-  if (!run.tickets.length) {
+  const byTicket = new Map(run.tickets.map((tk) => [tk.ticket, tk]));
+  const ticketRows = stations ? stations.flatMap((station) => {
+    const tk = station.ticket ?? byTicket.get(station.id);
+    return tk && station.kind === 'worker' ? [{ tk, station }] : [];
+  }) : run.tickets.map((tk) => ({ tk, station: undefined }));
+  rows.push(plain(''), section(t('Tickets'), width, String(ticketRows.length)));
+  if (!ticketRows.length) {
     rows.push(plain(`  ${muted(t('none'))}`));
   } else {
-    for (const tk of run.tickets) {
-      const stage = ticketStageView(tk);
-      const rolePart = tk.role ? `${runRoleInk(tk.role)(roleIcon(tk.role))} ${runRoleInk(tk.role)(monitorText(tk.role))}` : '';
-      const jobPart = tk.jobId ? muted(tk.jobId.slice(0, 8)) : '';
+    for (const { tk, station } of ticketRows) {
+      const stage = queueStageView(tk, station);
+      const { role, jobId, execJob, reason } = station ?? tk;
+      const rolePart = role ? `${runRoleInk(role)(roleIcon(role))} ${runRoleInk(role)(monitorText(role))}` : '';
+      const jobPart = jobId ? muted(jobId.slice(0, 8)) : '';
       // A row with folded helpers opens its job's Inspector; their count outlasts the role and job ID.
-      const tag = childTag(tk.children);
-      const open = tag && tk.execJob ? { item: `project:run-ticket:${tk.ticket}`, execJob: tk.execJob } : undefined;
+      const tag = childTag(byTicket.get(tk.ticket)?.children ?? tk.children);
+      const open = tag && execJob ? { item: `project:run-ticket:${tk.ticket}`, execJob } : undefined;
       const rightChoices = [[rolePart, jobPart], [rolePart], []]
         .map((parts) => [tag && muted(tag), parts.filter(Boolean).join(' ')].filter(Boolean).join(muted(' · ')));
       const marker = open && cursor === open.item ? `${theme.board.active(mark('▸', '>'))} ` : '  ';
@@ -186,14 +198,14 @@ export function runDetailRows(run: ExecutionRun, width: number, now: number, dia
       const room = Math.max(0, width - visualLength(leftHead) - (right ? visualLength(right) + 2 : 0));
       const stageText = visualLength(stage.fullText) <= room ? stage.fullText : truncateAnsi(stage.fullText, room);
       rows.push({ ...plain(pair(leftHead + stage.ink(stageText), right, width)), ...open });
-      if (tk.reason && (tk.stage === 'held' || tk.stage === 'failed')) {
-        rows.push(...stemLines(tk.reason, width, stage.ink).map((line) => boardRow(line)));
+      if (reason && (tk.stage === 'held' || tk.stage === 'failed')) {
+        rows.push(...stemLines(reason, width, stage.ink).map((line) => boardRow(line)));
       }
-      for (const rep of tk.landRepairs ?? []) {
-        const repTag = childTag(rep.children);
+      for (const rep of station ? stationRepairs(station) : tk.landRepairs ?? []) {
+        const repTag = childTag(byTicket.get(tk.ticket)?.landRepairs?.find((r) => r.id === rep.id)?.children);
         if (!repTag || !rep.execJob) continue;
         const repOpen = { item: `project:run-ticket-repair:${tk.ticket}:${rep.round}`, execJob: rep.execJob };
-        const repState = stepStateView(rep.state === 'working' ? 'running' : rep.state === 'asking' ? 'asking' : rep.state === 'done' ? 'done' : rep.state === 'stopped' ? 'cancelled' : 'failed');
+        const repState = metroStatePresentation(rep.state);
         const repMarker = cursor === repOpen.item ? `${theme.board.active(mark('▸', '>'))} ` : '  ';
         const repHead = `${repMarker}  ${repState.ink(repState.glyph)} ${mark('↻', '~')} ${t('Repair')} ${rep.round}/${rep.total}`;
         rows.push(stepDetailRow(repHead, repTag, [rep.jobId ? muted(rep.jobId.slice(0, 8)) : ''], width, repOpen));
@@ -230,7 +242,8 @@ export function runDetailRows(run: ExecutionRun, width: number, now: number, dia
       const tag = childTag(extraReviewer.children);
       const open = tag && extraReviewer.execJob ? { item: 'project:run-reviewer', execJob: extraReviewer.execJob } : undefined;
       const marker = open && cursor === open.item ? `${theme.board.active(mark('▸', '>'))} ` : '  ';
-      const st = stepStateView(extraReviewer.state);
+      const live = stations?.find((s) => s.kind === 'review');
+      const st = live ? metroStatePresentation(live.state) : stepStateView(extraReviewer.state);
       const head = `${marker}${st.ink(st.glyph)} ${runRoleInk('reviewer')(roleIcon('reviewer'))} ${t('review')}`;
       rows.push(stepDetailRow(head, tag, [extraReviewer.jobId ? muted(extraReviewer.jobId.slice(0, 8)) : ''], width, open));
     }
@@ -256,7 +269,8 @@ export function runDetailRows(run: ExecutionRun, width: number, now: number, dia
       const tag = childTag(extraLead.children);
       const open = tag && extraLead.execJob ? { item: 'project:run-lead', execJob: extraLead.execJob } : undefined;
       const marker = open && cursor === open.item ? `${theme.board.active(mark('▸', '>'))} ` : '  ';
-      const st = stepStateView(extraLead.state);
+      const live = stations?.find((s) => s.kind === 'accept');
+      const st = live ? metroStatePresentation(live.state) : stepStateView(extraLead.state);
       const head = `${marker}${st.ink(st.glyph)} ${roleIcon('lead')} ${t('accept')}`;
       rows.push(stepDetailRow(head, tag, [extraLead.jobId ? muted(extraLead.jobId.slice(0, 8)) : ''], width, open));
     }
@@ -279,7 +293,7 @@ export function runDetailRows(run: ExecutionRun, width: number, now: number, dia
   return rows;
 }
 
-function metroStatePresentation(state: string): { glyph: string; word: string; ink: Ink } {
+export function metroStatePresentation(state: MetroStationState): { glyph: string; word: string; ink: Ink } {
   const b = theme.board;
   switch (state) {
     case 'done': return { glyph: stateMark.done(), word: t('done'), ink: b.success };
@@ -295,7 +309,14 @@ function metroStatePresentation(state: string): { glyph: string; word: string; i
   }
 }
 
-function formatPoolCounts(counts: MetroPoolCounts): string {
+function queueStageView(ticket: ExecutionRunTicket, station?: MetroStation): TicketStagePresentation {
+  const phase = ticketStageView(station?.ticket ?? ticket);
+  if (!station) return phase;
+  const state = metroStatePresentation(station.state);
+  return station.state === 'unknown' ? { ...state, shortText: state.word, fullText: state.word } : { ...phase, ...state };
+}
+
+export function formatPoolCounts(counts: MetroPoolCounts): string {
   const order: Array<[keyof MetroPoolCounts, string]> = [
     ['done', stateMark.done()],
     ['working', mark('◉', '@')],
@@ -314,106 +335,85 @@ function formatPoolCounts(counts: MetroPoolCounts): string {
   }).join(' · ');
 }
 
-function findLiveStation(run: ExecutionRun, stationId: string): { station?: MetroStation; repair?: NonNullable<MetroStation['repair']>; host?: MetroStation } {
-  for (const s of run.metro?.stations ?? []) {
-    if (s.id === stationId) return { station: s };
-    const reps = s.repairs?.length ? s.repairs : s.repair ? [s.repair] : [];
-    const hit = reps.find((r) => r.id === stationId);
-    if (hit) return { repair: hit, host: s };
+function findLiveStation(stations: readonly MetroStation[], stationId: string) {
+  for (const station of stations) {
+    if (station.id === stationId) return { station, repair: undefined };
+    const repair = stationRepairs(station).find((r) => r.id === stationId);
+    if (repair) return { station, repair };
   }
-  return {};
+  return undefined;
 }
 
 /** Inspection view for a selectable metro station without a retained worker Inspector (pools, future tickets, main hand-back, folded groups). */
 export function stationDetailRows(
-  run: ExecutionRun,
+  run: ExecutionRun | undefined,
   stationId: string,
-  snapshot: MetroStationInspect | undefined,
+  selection: Pick<MetroStationInspect, 'groupedIds'> | undefined,
   width: number,
   now: number,
 ): MonitorRow[] {
   const plain = (text: string) => boardRow(fit(text, width));
-  const live = findLiveStation(run, stationId);
-  const ticket = run.tickets.find((tk) => tk.ticket === stationId || (snapshot?.hostId && tk.ticket === snapshot.hostId));
-  const kind = snapshot?.kind ?? live.station?.kind ?? 'worker';
-  const rawState = live.repair?.state ?? live.station?.state ?? snapshot?.state ?? 'waiting';
+  if (!run?.metro || run.endedAt !== undefined) return [plain(t('Station not available'))];
+  const { stations } = run.metro;
+  const ids = selection?.groupedIds;
+  const members = ids?.length ? stations.filter((s) => ids.includes(s.id)).sort(compareMetroUrgency) : undefined;
+  const live = members ? undefined : findLiveStation(stations, stationId);
+  if (members ? members.length !== ids!.length : !live) return [plain(t('Station not available'))];
+  const station = live?.station, repair = live?.repair, member = repair ?? station;
+  const ticket = !repair ? station?.ticket : undefined;
+  const kind = station?.kind;
+  const rawState = (member ?? members![0]).state;
   const pres = metroStatePresentation(rawState);
-  const acceptSeat = live.station?.kind === 'accept' || snapshot?.kind === 'accept'
-    ? (live.station?.label ?? snapshot?.label ?? (run.kind === 'queue' ? (run.acceptanceSeat ?? 'lead') : undefined))
-    : undefined;
-  const poolCount = live.station?.count ?? run.batch?.count ?? snapshot?.count;
-  const heading = snapshot?.title
-    ?? live.station?.title
-    ?? (kind === 'accept' ? (acceptSeat === 'main' ? t('Hand-back (main)') : t('Lead acceptance'))
-      : kind === 'review' ? t('Run review')
-        : kind === 'pool' ? (poolCount !== undefined ? t('Pool of {n}', { n: poolCount }) : t('Pool'))
-          : kind === 'summary' ? t('metro: summary')
-            : ticket?.title ?? live.station?.label ?? stationId);
-  const numPrefix = snapshot?.num && heading !== snapshot.num ? `${monitorText(snapshot.num)} ` : '';
-  const titleLeft = `${pres.ink(pres.glyph)} ${numPrefix}${monitorText(heading)}`;
-  const since = live.repair?.changedAt ?? live.station?.changedAt ?? snapshot?.since;
-  const age = compactAge(since, now);
+  const acceptSeat = kind === 'accept' && !repair ? station?.label ?? (run.kind === 'queue' ? 'lead' : undefined) : undefined;
+  const heading = members ? t('Pool of {n}', { n: members.length })
+    : repair ? t('Repair') : collectorStationTitle(run, station!) ?? stationId;
+  const prefix = ticket && heading !== stationId ? `${monitorText(stationId)} ` : '';
+  const titleLeft = `${pres.ink(pres.glyph)} ${prefix}${monitorText(heading)}`;
   const stateLine = [
-    live.repair ? `${t('repair')} ${live.repair.round}/${live.repair.total}` : snapshot?.round ? `${t('repair')} ${snapshot.round}` : '',
-    ticket && !live.repair ? ticketStageView(ticket).fullText : pres.word,
-    age,
+    repair ? `${t('repair')} ${repair.round}/${repair.total}` : '',
+    ticket ? queueStageView(ticket, station).fullText : pres.word,
+    compactAge(member?.changedAt, now),
   ].filter(Boolean).join(' · ');
 
   const rows: MonitorRow[] = [
     boardRow(theme.board.title(pair(titleLeft, muted(run.flow.slice(0, 8)), width))),
-    ...kvRows('Run', `${monitorText(run.label)} (${run.flow.slice(0, 8)})`, width),
-    ...kvRows(ticket && !live.repair ? 'Ticket' : 'Station', ticket && !live.repair ? ticket.ticket : stationId, width),
+    ...kvRows('Run', `${run.label} (${run.flow.slice(0, 8)})`, width),
+    ...kvRows(ticket ? 'Ticket' : 'Station', stationId, width),
     ...kvRows('State', stateLine, width, rawState === 'failed' ? theme.board.danger : rawState === 'asking' || rawState === 'held' ? theme.board.attention : undefined),
   ];
 
-  const role = live.repair?.role ?? live.station?.role ?? ticket?.role ?? snapshot?.role;
+  const role = member?.role;
   if (role) rows.push(...kvRows('Role', `${roleIcon(role)} ${role}`, width, runRoleInk(role)));
   if (acceptSeat) rows.push(...kvRows('Seat', acceptSeat === 'main' ? 'main' : t(acceptSeat), width));
 
-  const blockers = live.station?.blockers ?? ticket?.blockers ?? ticket?.deps ?? snapshot?.blockers;
-  if (blockers?.length) rows.push(...kvRows('Blocked by', blockers.map(monitorText).join(', '), width));
+  const blockers = !repair ? station?.blockers : undefined;
+  if (blockers?.length) rows.push(...kvRows('Blocked by', blockers.join(', '), width));
 
-  const gate = live.station?.gate ?? ticket?.landGate;
+  const gate = !repair ? station?.gate : undefined;
   if (gate) {
-    const gateText = `${gate.index}/${gate.total} (${t(gate.state)})${gate.command ? ` · ${monitorText(gate.command)}` : ''}`;
+    const gateText = `${gate.index}/${gate.total} (${t(gate.state)})${gate.command ? ` · ${gate.command}` : ''}`;
     rows.push(...kvRows('Gate', gateText, width, gate.state === 'failed' ? theme.board.danger : undefined));
-  } else if (snapshot?.gate) {
-    const g = snapshot.gate;
-    const gateText = `${g.k}/${g.n} (${t(g.state)})${g.command ? ` · ${monitorText(g.command)}` : ''}`;
-    rows.push(...kvRows('Gate', gateText, width, g.state === 'failed' ? theme.board.danger : undefined));
   }
 
-  const repairs = live.station?.repairs ?? ticket?.landRepairs;
+  const repairs = station && !repair ? stationRepairs(station) : undefined;
   if (repairs?.length) {
     rows.push(...kvRows('Repairs', repairs.map((r) => `${r.round}/${r.total} ${t(r.state)}`).join(' · '), width));
   }
 
-  const jobId = live.repair?.jobId ?? live.station?.jobId ?? ticket?.jobId ?? snapshot?.jobId;
-  if (jobId) rows.push(...kvRows('Job', `${jobId} · ${t('Job not retained')}`, width, muted));
+  if (member?.jobId) rows.push(...kvRows('Job', [member.jobId, member.execJob ? '' : t('Job not retained')].filter(Boolean).join(' · '), width, muted));
 
-  const holdTag = live.station?.holdTag ?? ticket?.holdTag ?? snapshot?.holdTag;
-  const reason = live.repair?.reason ?? live.station?.reason ?? ticket?.reason ?? snapshot?.reason;
-  if (holdTag) rows.push(...kvRows('Held', t(holdTag), width, theme.board.attention));
+  const reason = member?.reason;
+  if (!repair && station?.holdTag) rows.push(...kvRows('Held', t(station.holdTag), width, theme.board.attention));
   if (reason) rows.push(...kvRows('Reason', reason, width, rawState === 'failed' ? theme.board.danger : theme.board.attention));
 
-  // Batch pool facts (slots, pilots, totals).
-  if (run.kind === 'batch' && run.batch && (kind === 'pool' || stationId === 'pool' || stationId === 'pilot' || stationId === 'summary')) {
-    const { batch } = run;
-    if (batch.slots !== undefined) rows.push(...kvRows('Slots', `${batch.totals.running}/${batch.slots}`, width));
-    const countsText = formatPoolCounts({
-      done: batch.totals.done, working: batch.totals.running, waiting: batch.totals.waiting,
-      failed: batch.totals.failed, stopped: batch.totals.cancelled,
-    });
-    if (countsText) rows.push(...kvRows('Counts', countsText, width));
-    if (batch.pilots && batch.pilots.total > 0) {
-      rows.push(...kvRows('Pilot', `${batch.pilots.done}/${batch.pilots.total} · ${t(batch.pilots.state)}`, width));
-    }
-    if (batch.reason && !reason) rows.push(...kvRows('Reason', batch.reason, width, theme.board.attention));
-  } else if (kind === 'pool' || kind === 'group') {
-    const counts = live.station?.pool ?? snapshot?.counts;
-    const countsText = counts ? formatPoolCounts(counts) : '';
-    if (countsText) rows.push(...kvRows('Counts', countsText, width));
-  }
+  const pool = run.kind === 'batch' ? stations.find((s) => s.kind === 'pool')?.pool : station?.pool;
+  const counts: Partial<Record<MetroStationState, number>> = { ...pool };
+  for (const s of members ?? []) counts[s.state] = (counts[s.state] ?? 0) + 1;
+  const countsText = formatPoolCounts(counts);
+  if (pool && run.batch?.slots !== undefined) rows.push(...kvRows('Slots', `${pool.working ?? 0}/${run.batch.slots}`, width));
+  if (countsText) rows.push(...kvRows('Counts', countsText, width));
+  const pilot = run.kind === 'batch' ? stations.find((s) => s.id === 'pilot') : undefined;
+  if (pilot?.label) rows.push(...kvRows('Pilot', `${pilot.label} · ${metroStatePresentation(pilot.state).word}`, width));
 
   // Hand-back / acceptance facts, scoped to this station's step.
   if (kind === 'accept') {
@@ -427,11 +427,8 @@ export function stationDetailRows(
       if (hb) rows.push(...kvRows('Hand-back', hb, width, theme.board.attention));
       if (run.handback.choices?.length) rows.push(...kvRows('Decisions', run.handback.choices.join(' · '), width));
     }
-    const holdBelongs = rawState !== 'waiting' && (
-      run.handback
-        ? handbackBelongs
-        : (acceptStep?.state === 'asking' || acceptStep?.state === 'failed' || rawState === 'asking' || rawState === 'held' || rawState === 'failed')
-    );
+    const holdBelongs = rawState !== 'waiting' && (run.handback ? handbackBelongs
+      : (rawState === 'asking' || rawState === 'held' || rawState === 'failed'));
     if (holdBelongs && run.held && !reason) rows.push(...kvRows('Held', run.held.reason, width, theme.board.attention));
     if (holdBelongs && run.reason && !reason) rows.push(...kvRows('Reason', run.reason, width, theme.board.attention));
     const acceptDecisions = run.decisions.filter((d) => d.step === stepKey);
@@ -455,17 +452,13 @@ export function stationDetailRows(
   }
 
   // Folded group or overflow pool member listing.
-  if (snapshot?.groupedIds?.length) {
-    rows.push(plain(''), section(t('Items'), width, String(snapshot.groupedIds.length)));
-    const metroById = new Map((run.metro?.stations ?? []).map((s) => [s.id, s]));
-    const ticketById = new Map(run.tickets.map((tk) => [tk.ticket, tk]));
-    for (const memberId of snapshot.groupedIds) {
-      const ms = metroById.get(memberId);
-      const mt = ticketById.get(memberId);
-      const st = metroStatePresentation(ms?.state ?? (mt?.stage === 'landed' || mt?.stage === 'settled' ? 'done' : 'waiting'));
-      const label = [monitorText(memberId), monitorText(ms?.title ?? mt?.title ?? ms?.label ?? '')].filter(Boolean).join('  ');
-      const right = mt ? ticketStageView(mt).shortText : st.word;
-      rows.push(plain(pair(`  ${st.ink(st.glyph)} ${label}`, st.ink(right), width)));
+  if (members) {
+    rows.push(plain(''), section(t('Items'), width, String(members.length)));
+    for (const s of members) {
+      const st = metroStatePresentation(s.state);
+      const label = [monitorText(s.id), monitorText(s.title ?? s.label ?? '')].filter(Boolean).join('  ');
+      const word = s.ticket ? queueStageView(s.ticket, s).shortText : st.word;
+      rows.push(plain(pair(`  ${st.ink(st.glyph)} ${label}`, st.ink(word), width)));
     }
   }
 

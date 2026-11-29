@@ -475,7 +475,6 @@ test('Execution collector projects metro stations, edges, change times, gate ste
   assert.deepEqual(landRun.metro.stations[1].gate, { index: 3, total: 3, passed: 2, state: 'working', command: 'lint' });
   assert.equal(landRun.metro.stations[1].changedAt, agoMs(1));
   assert.equal(landRun.metro.lastChangedId, 'gate');
-  assert.equal(landRun.nodes[1][0].progress.passed, 2);
 
   // 7. Graph.json projection (with skip-a-column edge a -> c reduced cleanly)
   const graphRun = byFlow.get(g1);
@@ -639,10 +638,6 @@ test('repair rounds: round two preserves round one with a distinct station id in
     ['gate↻2', 2, 'working', agoMs(3)],
   ]);
   assert.equal(soloRun.metro.lastChangedId, 'gate↻2');
-  assert.deepEqual(soloRun.nodes.flat().filter((n) => n.key.startsWith('repair')).map((n) => [n.key, n.progress.index, n.state]), [
-    ['repair', 1, 'failed'],
-    ['repair-2', 2, 'running'],
-  ]);
 
   // Direct lastChangedStationId check across multiple repair rounds on one station.
   assert.equal(lastChangedStationId([
@@ -738,7 +733,6 @@ test('acceptance seat: tickets-step leads never appear as accept; accept reflect
 
   const rMain = byFlow.get(qMain);
   assert.equal(rMain.lead, undefined);
-  assert.equal(rMain.acceptanceSeat, 'main');
   const acceptMain = rMain.metro.stations.find((s) => s.id === 'accept');
   assert.equal(acceptMain.state, 'asking');
   assert.equal(acceptMain.label, 'main');

@@ -3,7 +3,9 @@
  * Pure; no I/O. Uses collector `run.metro` + `reduceMetroLanes`; width fitting, glyph placement and hit geometry live here.
  */
 import {
+  compareMetroUrgency,
   reduceMetroLanes,
+  stationRepairs,
   type MetroFlow as CollectorMetroFlow,
   type MetroGate,
   type MetroJunction,
@@ -13,14 +15,13 @@ import {
   type MetroStationState,
   type ReducedMetroMap,
 } from '../collectors/execution-metro.js';
-import type { ExecutionRun, ExecutionRunTicket, RunStepState } from '../collectors/execution-runs.js';
+import type { ExecutionRun } from '../collectors/execution-runs.js';
 import type { WorkBatch } from '../collectors/workboard-types.js';
 import { theme, truncateAnsi, visualLength } from './colors.js';
 import { displayConfig } from './hud-config.js';
 import { t } from './i18n.js';
 import { roleIcon } from './model-glyphs.js';
 import type { MetroEdgeTarget, MetroStationTarget, MonitorRow } from './monitor.js';
-import type { MetroStationInspect } from './monitor-state.js';
 import { fit, monitorText } from './monitor-text.js';
 import { PROJECT_STRIP_MORE } from './project-strip.js';
 import { asciiBoard, boardRow } from './workboard-rows.js';
@@ -98,9 +99,6 @@ const LIGHT_BOX: Readonly<Record<string, string>> = {
 const POOL_STATES: readonly MetroStationState[] = [
   'done', 'working', 'asking', 'held', 'failed', 'lease', 'stalled', 'waiting', 'stopped', 'unknown',
 ];
-const URGENCY: Record<MetroStationState, number> = {
-  asking: 0, held: 0, failed: 1, stalled: 2, working: 3, lease: 3, waiting: 4, stopped: 4, unknown: 4, done: 5,
-};
 const KIND_WORD: Record<MetroFlowKind, string> = {
   queue: 'Queue', batch: 'Batch', council: 'Council', prewalk: 'Scouting', land: 'Land', graph: 'Graph',
 };
@@ -311,11 +309,6 @@ interface FoldStep {
   readonly compact?: boolean;
 }
 
-function stationRepairs(station: Pick<MetroStation, 'repair' | 'repairs'>): readonly MetroRepair[] {
-  if (station.repairs?.length) return station.repairs;
-  return station.repair ? [station.repair] : [];
-}
-
 function nodeWidth(node: WorkNode, ascii: boolean): number {
   if (node.kind === 'group') return visualLength(`●${ascii ? '' : '×'}${node.count ?? 0}`);
   if (node.kind === 'pool') {
@@ -424,9 +417,10 @@ function foldReduced(
     const totalDone = gone.reduce((sum, n) => sum + memberCountOf(n), 0);
     if (prefixCols > 0 && totalDone > 1) {
       const goneIds = new Set(gone.map((n) => n.id));
+      const groupedIds = gone.flatMap(memberIdsOf);
       const group: WorkNode = {
-        id: 'done×', kind: 'group', state: 'done', count: totalDone,
-        groupedIds: gone.flatMap(memberIdsOf),
+        id: 'done×', kind: 'group', state: 'done', count: totalDone, groupedIds,
+        ...(groupedIds.some((id) => displayById.get(id)?.stateWord === 'settled') ? { stateWord: 'done' } : {}),
         compact: step.compact, col: 0, lane: trunk, x: 0, w: 1,
       };
       columns = [[group], ...columns.slice(prefixCols)];
@@ -849,7 +843,7 @@ function defaultDetailStation(flow: MetroFlow, all: readonly WorkNode[]): WorkNo
     }
   }
   if (best) return best;
-  return [...all].sort((a, b) => URGENCY[a.state] - URGENCY[b.state])[0];
+  return [...all].sort(compareMetroUrgency)[0];
 }
 
 /* ───────────────────────── rows: header, map, detail, legend ───────────────────────── */
@@ -907,7 +901,7 @@ function stationStateWord(node: WorkNode, flow: MetroFlow, gate: MetroGate | und
 function stationDefaultLabel(node: WorkNode, flow: MetroFlow): string {
   if (node.kind === 'group') {
     return node.state === 'done'
-      ? (flow.kind === 'queue' ? t('{n} landed', { n: node.count ?? 0 }) : t('{n} done', { n: node.count ?? 0 }))
+      ? t(flow.kind === 'queue' && !node.stateWord ? '{n} landed' : '{n} done', { n: node.count ?? 0 })
       : t('{n} not started', { n: node.count ?? 0 });
   }
   if (node.title) return monitorText(node.title);
@@ -954,34 +948,6 @@ function renderDetailRow(flow: MetroFlow, node: WorkNode | undefined, width: num
   const rightFg: FgRole = attention ? 'attention' : state === 'failed' ? 'danger' : 'muted';
   if (rightWidth <= width) cv.text(r, Math.max(0, width - rightWidth), truncateAnsi(right, width), { fg: rightFg });
   return boardRow(fit(paintRow(r, noColour), width));
-}
-
-function stationInspectOf(node: WorkNode, flow: MetroFlow): MetroStationInspect {
-  const since = node.since ?? node.changedAt;
-  const title = node.title ?? node.host?.title ?? stationDefaultLabel(node, flow);
-  const gate = node.gate;
-  return {
-    id: node.id,
-    kind: node.kind,
-    state: node.state,
-    ...(node.num ? { num: node.num } : node.host?.num ? { num: node.host.num } : {}),
-    ...(title ? { title } : {}),
-    ...(node.label ? { label: node.label } : {}),
-    ...(node.role ? { role: node.role } : {}),
-    ...(since !== undefined ? { since } : {}),
-    ...(node.blockers?.length ? { blockers: node.blockers } : {}),
-    ...(gate && gate.state !== 'done' ? {
-      gate: { k: gate.index, n: gate.total, state: gate.state, ...(gate.command ? { command: gate.command } : {}) },
-    } : {}),
-    ...(node.round ? { round: node.round } : {}),
-    ...(node.host ? { hostId: node.host.id } : {}),
-    ...(node.pool ? { counts: node.pool } : {}),
-    ...(node.count !== undefined ? { count: node.count } : {}),
-    ...(node.groupedIds?.length ? { groupedIds: node.groupedIds } : {}),
-    ...(node.holdTag ? { holdTag: node.holdTag } : {}),
-    ...(node.reason ? { reason: node.reason } : {}),
-    ...(node.jobId ? { jobId: node.jobId } : {}),
-  };
 }
 
 /** Render one open flow: header row + 1–3 Hairline map rows + 1 detail row. */
@@ -1109,7 +1075,7 @@ export function renderMetroFlow(flow: MetroFlow, selected: string | undefined, w
       ...(off ? { offscreen: off } : {}),
       ...(n.id === defaultLayoutId ? { defaultEntry: true as const } : {}),
       ...(n.execJob ? { execJob: n.execJob } : {}),
-      inspect: stationInspectOf(n, flow),
+      ...(n.groupedIds || n.host ? { inspect: { id: n.id, kind: n.kind, state: n.state, groupedIds: n.groupedIds, hostId: n.host?.id } } : {}),
     });
   }
   for (const lane of byLane) lane.sort((a, b) => a.x - b.x);
@@ -1222,7 +1188,7 @@ export function renderMetroLegend(
   return cv.rows.map((row) => boardRow(fit(paintRow(row, noColour), width)));
 }
 
-/* ───────────────────────── ExecutionRun -> MetroFlow (collector metro + legacy wave fallback) ───────────────────────── */
+/* ───────────────────────── Display metadata for the collector graph ───────────────────────── */
 
 const ticketShort = (key: string) => key.split('/').at(-1)!;
 
@@ -1230,17 +1196,17 @@ function acceptTitle(seat: 'lead' | 'main' | string | undefined): string {
   return seat === 'main' ? t('Hand-back (main)') : t('Lead acceptance');
 }
 
-function collectorStationTitle(run: ExecutionRun, s: CollectorMetroStation): string | undefined {
+export function collectorStationTitle(run: ExecutionRun, s: CollectorMetroStation): string | undefined {
   if (s.title) return s.title;
   if (run.kind === 'queue') {
     if (s.kind === 'review') return t('Run review');
-    if (s.kind === 'accept') return acceptTitle(s.label ?? run.acceptanceSeat);
+    if (s.kind === 'accept') return acceptTitle(s.label);
     return undefined;
   }
   if (run.kind === 'batch') {
-    if (s.id === 'pilot') return s.label ? `${t('Pilot')} ${monitorText(s.label)}` : t('Pilot');
+    if (s.id === 'pilot') return s.label ? `${t('Pilot')} ${s.label}` : t('Pilot');
     if (s.kind === 'pool') {
-      const count = s.count ?? run.batch?.count;
+      const count = s.count;
       return count !== undefined ? t('Pool of {n}', { n: count }) : t('Pool');
     }
     if (s.kind === 'summary') return t('metro: summary');
@@ -1252,174 +1218,33 @@ function collectorStationTitle(run: ExecutionRun, s: CollectorMetroStation): str
     if (s.id === 'merge') return t('Merge');
   }
   if (run.kind === 'council') {
-    if (s.kind === 'synth') return s.label ? t('Synthesis ({seat})', { seat: monitorText(s.label) }) : t('Synthesis');
-    return s.label ? t('Member {name}', { name: monitorText(s.label) }) : t('Worker');
+    if (s.kind === 'synth') return s.label ? t('Synthesis ({seat})', { seat: s.label }) : t('Synthesis');
+    return s.label ? t('Member {name}', { name: s.label }) : t('Worker');
   }
   if (run.kind === 'prewalk') {
     if (s.id === 'target') return t('Worker');
-    return s.label ? t('{kind} prewalk scout', { kind: monitorText(s.label) }) : t('Scouts');
+    return s.label ? t('{kind} prewalk scout', { kind: s.label }) : t('Scouts');
   }
   return s.label ?? s.id;
 }
 
 function collectorStationDisplay(run: ExecutionRun): NonNullable<MetroFlow['stationDisplay']> {
-  const ticketById = run.kind === 'queue' ? new Map(run.tickets.map((tk) => [tk.ticket, tk])) : undefined;
-  const labelRef = (ref: string) => (!run.unattended && ticketById?.has(ref) ? ticketShort(ref) : ref);
+  const tickets = new Set(run.kind === 'queue' ? run.metro?.stations.filter((s) => s.kind === 'worker').map((s) => s.id) : []);
+  const labelRef = (ref: string) => (!run.unattended && tickets.has(ref) ? ticketShort(ref) : ref);
   return (station) => ({
-    num: ticketById?.has(station.id) ? labelRef(station.id) : undefined,
+    num: tickets.has(station.id) ? labelRef(station.id) : undefined,
     title: collectorStationTitle(run, station),
     waits: station.blockers?.length ? station.blockers.map(labelRef).join(',') : undefined,
-    stateWord: station.state === 'done' && ticketById?.get(station.id)?.stage === 'settled' ? 'settled' : undefined,
+    stateWord: station.state === 'done' && station.ticket?.stage === 'settled' ? 'settled' : undefined,
   });
 }
 
-function mapStepState(state: RunStepState): MetroStationState {
-  switch (state) {
-    case 'running': return 'working';
-    case 'asking': return 'asking';
-    case 'done': return 'done';
-    case 'failed': return 'failed';
-    case 'skipped':
-    case 'cancelled': return 'stopped';
-    case 'waiting': return 'waiting';
-  }
-}
-
-type LegacyStation = MetroStation & { readonly deps: readonly string[] };
-
-function legacyTicketStation(ticket: ExecutionRunTicket, label: (ref: string) => string, deps: readonly string[]): LegacyStation {
-  const num = label(ticket.ticket);
-  const waits = ticket.blockers?.length ? ticket.blockers.map(label).join(',') : undefined;
-  const base = {
-    id: ticket.ticket,
-    num,
-    kind: 'worker' as const,
-    ...(ticket.title ? { title: ticket.title } : {}),
-    role: ticket.role ?? 'imp',
-    deps,
-    ...(ticket.blockers?.length ? { blockers: ticket.blockers } : {}),
-    ...(waits ? { waits } : {}),
-    ...(ticket.holdTag ? { holdTag: ticket.holdTag } : {}),
-    ...(ticket.reason ? { reason: ticket.reason } : {}),
-    ...(ticket.changedAt !== undefined ? { changedAt: ticket.changedAt } : {}),
-    ...(ticket.jobId ? { jobId: ticket.jobId } : {}),
-    ...(ticket.execJob ? { execJob: ticket.execJob } : {}),
-  };
-  switch (ticket.stage) {
-    case 'landed': return { ...base, state: 'done' };
-    case 'settled': return { ...base, state: 'done', stateWord: 'settled' };
-    case 'held': return { ...base, state: 'held', ...(ticket.since !== undefined ? { since: ticket.since } : {}) };
-    case 'failed': return { ...base, state: 'failed', ...(ticket.since !== undefined ? { since: ticket.since } : {}) };
-    case 'queued':
-    case 'blocked': return { ...base, state: 'waiting' };
-    case 'worker':
-      return {
-        ...base,
-        state: ticket.statusUnknown ? 'unknown' : ticket.asking ? 'asking' : ticket.stalled ? 'stalled' : 'working',
-        ...(ticket.since !== undefined ? { since: ticket.since } : {}),
-      };
-    case 'land-gate': {
-      if (ticket.landingUnknown) return { ...base, state: 'unknown' };
-      const p = ticket.landProgress;
-      const since = p?.since ?? ticket.since;
-      if (p?.kind === 'lease') return { ...base, state: 'lease', ...(since !== undefined ? { since } : {}) };
-      const lg = ticket.landGate;
-      const index = p?.index ?? 1;
-      const gate: MetroGate = lg && lg.state !== 'done' ? lg
-        : p?.kind === 'repair' ? { index: 1, total: 1, passed: 0, state: 'failed' }
-          : { index, total: p?.total ?? Math.max(1, index), passed: index - 1, state: 'working' };
-      const rawRepairs = ticket.landRepairs?.length ? ticket.landRepairs : ticket.landRepair ? [ticket.landRepair] : [];
-      const repairs: MetroRepair[] = rawRepairs.length
-        ? rawRepairs.map((r) => ({ ...r, label: ticket.title ?? num, role: r.role ?? ticket.role ?? 'imp' }))
-        : p?.kind === 'repair' ? [{
-            id: `${ticket.ticket}↻`, state: ticket.asking ? 'asking' : 'working',
-            round: index, total: p.total ?? 2, role: ticket.role ?? 'imp', label: ticket.title ?? num,
-            ...(since !== undefined ? { changedAt: since } : {}),
-            ...(ticket.jobId ? { jobId: ticket.jobId } : {}),
-            ...(ticket.execJob ? { execJob: ticket.execJob } : {}),
-          }] : [];
-      return {
-        ...base,
-        state: 'working',
-        gate,
-        ...(repairs.length ? { repairs } : {}),
-        ...(since !== undefined ? { since } : {}),
-      };
-    }
-  }
-}
-
-/** Wave inference fallback used only for legacy queue runs that lack collector `run.metro`. */
-function legacyQueueMetroFlow(run: ExecutionRun): MetroFlow {
-  const flowState: MetroFlowState = run.state === 'paused' ? 'paused' : 'running';
-  const own = new Set(run.tickets.map((tk) => tk.ticket));
-  const label = (ref: string) => (!run.unattended && own.has(ref) ? ticketShort(ref) : ref);
-  const stations: LegacyStation[] = [];
-  const referenced = new Set<string>();
-  const waves = run.queueWaves;
-  if (waves) {
-    let lastPrefixId: string | undefined;
-    for (const tk of waves.prefix) {
-      const deps = lastPrefixId ? [lastPrefixId] : [];
-      if (lastPrefixId) referenced.add(lastPrefixId);
-      stations.push(legacyTicketStation(tk, label, deps));
-      lastPrefixId = tk.ticket;
-    }
-    const currentIds: string[] = [];
-    for (const tk of waves.current) {
-      const deps = tk.blockers?.length
-        ? tk.blockers.filter((b) => own.has(b))
-        : lastPrefixId ? [lastPrefixId] : [];
-      for (const dep of deps) referenced.add(dep);
-      stations.push(legacyTicketStation(tk, label, deps));
-      currentIds.push(tk.ticket);
-    }
-    let prevWaveIds = currentIds.length ? currentIds : lastPrefixId ? [lastPrefixId] : [];
-    for (const wave of waves.blocked) {
-      const waveIds: string[] = [];
-      for (const tk of wave) {
-        const explicit = (tk.blockers ?? []).filter((b) => own.has(b));
-        const deps = explicit.length ? explicit : prevWaveIds;
-        for (const dep of deps) referenced.add(dep);
-        stations.push(legacyTicketStation(tk, label, deps));
-        waveIds.push(tk.ticket);
-      }
-      prevWaveIds = waveIds;
-    }
-  }
-  const leaves = stations.filter((s) => !referenced.has(s.id)).map((s) => s.id);
-  const reviewStep = run.steps.find((s) => s.key === 'review');
-  const acceptStep = run.steps.find((s) => s.key === 'accept');
-  stations.push({
-    id: 'review',
-    kind: 'review',
-    state: mapStepState(run.reviewer?.state ?? reviewStep?.state ?? 'waiting'),
-    title: t('Run review'),
-    deps: leaves,
-    ...(run.reviewer?.since !== undefined ? { since: run.reviewer.since } : {}),
-    ...(run.reviewer?.jobId ? { jobId: run.reviewer.jobId } : {}),
-    ...(run.reviewer?.execJob ? { execJob: run.reviewer.execJob } : {}),
-  });
-  stations.push({
-    id: 'accept',
-    kind: 'accept',
-    state: mapStepState(run.lead?.state ?? acceptStep?.state ?? 'waiting'),
-    title: acceptTitle(run.acceptanceSeat),
-    ...(run.acceptanceSeat ? { label: run.acceptanceSeat } : {}),
-    deps: ['review'],
-    ...(run.lead?.since !== undefined ? { since: run.lead.since } : {}),
-    ...(run.lead?.jobId ? { jobId: run.lead.jobId } : {}),
-    ...(run.lead?.execJob ? { execJob: run.lead.execJob } : {}),
-  });
-  const edges = stations.flatMap((s) => s.deps.map((from) => ({ from, to: s.id })));
-  return { flow: run.flow, kind: run.kind, name: run.label, state: flowState, createdAt: run.createdAt, stations, edges };
-}
-
-/** Use the collector graph as-is, falling back to wave inference only for legacy queues without `metro`. */
-export function metroFlowFromRun(run: ExecutionRun): MetroFlow {
-  if (!run.metro && run.kind === 'queue') return legacyQueueMetroFlow(run);
-  const batch = run.metro && run.kind === 'batch' ? run.batch : undefined;
-  const slots = batch?.slots !== undefined && batch.state === 'working' ? `${batch.totals.running}/${batch.slots}` : undefined;
+/** Add presentation metadata without synthesizing a graph for ended or missing runs. */
+export function metroFlowFromRun(run: ExecutionRun): MetroFlow | undefined {
+  if (!run.metro || run.endedAt !== undefined || (run.state !== 'working' && run.state !== 'paused')) return;
+  const batch = run.kind === 'batch' ? run.batch : undefined;
+  const pool = batch && run.metro.stations.find((s) => s.id === 'pool')?.pool;
+  const slots = pool && batch?.slots !== undefined && batch.state === 'working' ? `${pool.working ?? 0}/${batch.slots}` : undefined;
   return {
     flow: run.flow,
     kind: run.kind,
@@ -1428,7 +1253,8 @@ export function metroFlowFromRun(run: ExecutionRun): MetroFlow {
     createdAt: run.createdAt,
     ...(batch ? { batch } : {}),
     ...(slots ? { slots } : {}),
-    ...(run.metro ? { ...run.metro, stationDisplay: collectorStationDisplay(run) } : { stations: [], edges: [] }),
+    ...run.metro,
+    stationDisplay: collectorStationDisplay(run),
   };
 }
 

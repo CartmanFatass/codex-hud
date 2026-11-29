@@ -11,6 +11,7 @@ import { featureCrumb, featureDetailRows } from './feature-detail.js';
 import { runDetailRows, stationDetailRows } from './execution-run-detail.js';
 import { executionRows } from './execution-view.js';
 import { workflowDetailRows } from './execution-workflow.js';
+import { executionWaitingRuns } from '../collectors/execution.js';
 import { findMetroStation, renderMetroLegend } from './execution-metro.js';
 import { activeFilter, missingObjectiveTarget, pendingObjectiveTarget, type RowNav } from './monitor-state.js';
 import { isHudJob, jobTarget, jobsRows } from './work-jobs.js';
@@ -317,9 +318,8 @@ export function renderWorkboardFrame(
   })();
   const detailFlow = runDetail?.flow ?? stationDetail?.flow;
   const activeRun = detailFlow ? input.execution?.runs?.find((r) => r.flow === detailFlow) : undefined;
-  const stationCrumbLabel = stationDetail?.station?.title ?? stationDetail?.station?.num ?? stationDetail?.stationId ?? '';
   const crumb = help ? t('Help') : objective ? t('Objective')
-    : stationDetail ? `${t('Station')} · ${monitorText(stationCrumbLabel)}`
+    : stationDetail ? `${t('Station')} · ${monitorText(stationDetail.stationId)}`
     : runDetail ? `${t('Run')} · ${monitorText(activeRun ? `${activeRun.label} ${activeRun.flow.slice(0, 8)}` : runDetail.flow.slice(0, 8))}`
     : native ? t('Native subagents') : jobs ? t('Jobs')
     : t('Inspector') + (worker ? ` · ${monitorText(worker.displayId || worker.id.replace(/^thin-job:/, ''))}` : '');
@@ -355,10 +355,8 @@ export function renderWorkboardFrame(
     // A count is a `?` and its number, the mark of what waits for the owner everywhere else: a bare number beside a tab reads as its key.
     const badge = (n: number) => (n ? ' ' + theme.board.attention(`?${n}`) : '');
     const counts = { home: homeCount, project: projectCount, execution: 0, control: 0 };
-    const waitingRuns = (input.execution?.runs ?? []).filter((run) =>
-      run.endedAt === undefined && (run.state === 'paused' || (run.state === 'working' && run.handback?.kind === 'blocker'))).length;
-    const liveJobs = input.executionCount ?? ((input.execution?.jobs.length ?? input.project?.active.length ?? 0) + waitingRuns);
-    const liveBadge = (active: boolean) => (liveJobs > 0 ? `·${active ? String(liveJobs) : theme.board.active(String(liveJobs))}` : '');
+    const liveJobs = input.executionCount ?? (input.execution?.complete ? input.execution.jobs.length + executionWaitingRuns(input.execution) : undefined);
+    const liveBadge = (active: boolean) => (liveJobs ? `·${active ? String(liveJobs) : theme.board.active(String(liveJobs))}` : '');
     const tabs = MAIN_TABS, calendar = scheduleBadge(schedule);
     const labels = (requests: 'all' | 'active' | 'none', due: boolean, live: boolean) => tabs.map((tab) =>
       ` ${t(tab.label)}${live && tab.id === 'execution' ? liveBadge(state.activeTab === 'execution') : ''}${requests === 'all' || (requests === 'active' && tab.id === state.activeTab) ? badge(counts[tab.id]) : ''}${due && tab.id === 'home' ? calendar : ''} `);
@@ -416,8 +414,8 @@ export function renderWorkboardFrame(
     ? helpContent.rows
     : feat ? featureDetailRows(feat, width, now, featProject, input.projectActivity, input.projectLandings)
     : objDetail ? objectiveDetailRows(objDetail, width, now, objProject, input.projectActivity, objResultAt)
-    : stationDetail ? activeRun ? stationDetailRows(activeRun, stationDetail.stationId, stationDetail.station, width, now) : [boardRow(fit(t('Run not available'), width))]
-    : runDetail ? activeRun ? runDetailRows(activeRun, width, now, activeRun.kind === 'queue' ? undefined : workflowDetailRows(activeRun, width, now, runDetail.cursor), runDetail.cursor) : [boardRow(fit(t('Run not available'), width))]
+    : stationDetail ? stationDetailRows(activeRun, stationDetail.stationId, stationDetail.station, width, now)
+    : runDetail ? activeRun ? runDetailRows(activeRun, width, now, activeRun.kind === 'queue' ? undefined : workflowDetailRows(activeRun, width, runDetail.cursor), runDetail.cursor) : [boardRow(fit(t('Run not available'), width))]
     : native ? nativeInspectorRows(input.tree, width, now)
       : inspector ? worker ? workInspectorRows(worker, width, now, source.workers.filter((w) => w.parentJobId === worker.id), workerObjectiveTarget)
         : [boardRow(t('Job not available'))]

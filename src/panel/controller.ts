@@ -48,7 +48,7 @@ import { createPanelLifecycle, type InstallCleanup } from './lifecycle.js';
 import { createPanelModelDiscovery } from './model-discovery.js';
 import { PanelExecution, subpageProjectRoot, usesProjectJobBoard } from './execution.js';
 import { PanelObjectiveSync } from './objective-detail.js';
-import { countProjectLiveJobs, countProjectWaitingRuns, type ExecutionView } from '../collectors/execution.js';
+import { countProjectLiveJobs, countProjectWaitingRuns, executionWaitingRuns } from '../collectors/execution.js';
 import { callsByFeature, ModelRuntimeStore } from '../collectors/model-runtime-store.js';
 import { computeRepaintDelay, createCollectionScheduler } from './scheduler.js';
 import { createSettingsFlow } from './settings-flow.js';
@@ -141,7 +141,7 @@ export async function runPanel(reload: PanelReload, installCleanup?: InstallClea
   const executionKept = () => executionTargetRoot() !== undefined;
   const activityOnly = () => !executionPage() && (projectHub() || !!subProjectRoot());
   const syncExecution = () => execution.sync(executionTargetRoot());
-  let executionCount: { root: string; count: number } | undefined;
+  let executionCount: { root: string; count: number | null } | undefined;
   applyDisplaySettings(settings);
   setLanguage(resolveLanguage(settings.language));
   if (settingsFailure) settingsError = t('Settings: {reason}', { reason: String(settingsFailure) });
@@ -231,11 +231,9 @@ export async function runPanel(reload: PanelReload, installCleanup?: InstallClea
         : painted.activeTab !== 'project' ? { root: HUD_CWD_REAL, snapshot: visits.snapshot(HUD_CWD_REAL) }
           : painted.project.view.kind === 'waiting' ? { root: chosen, snapshot: chosenSnapshot }
             : visits.shown(chosen);
-    const waitingRuns = (view?: ExecutionView) => (view?.runs ?? []).filter((run) =>
-      run.endedAt === undefined && (run.state === 'paused' || (run.state === 'working' && run.handback?.kind === 'blocker'))).length;
     const execView = executing ? execution.view(chosen) : undefined;
-    const liveJobs = (execView ? execView.jobs.length + waitingRuns(execView) : undefined)
-      ?? (executionCount?.root === chosen ? executionCount.count : undefined);
+    const liveJobs = execView ? (execView.complete ? execView.jobs.length + executionWaitingRuns(execView) : undefined)
+      : executionCount?.root === chosen ? executionCount.count ?? undefined : undefined;
     const output = time('render', () => {
       const width = process.stdout.columns || 30, height = process.stdout.rows || 24;
       const settingsLines = settingsFlow.paint(width, height, () => ({
@@ -406,11 +404,11 @@ export async function runPanel(reload: PanelReload, installCleanup?: InstallClea
       const full = shown && !listing(state);
       const countRoot = shownRoot();
       const activeExecView = state.activeTab === 'execution' ? execution.view(countRoot) : undefined;
+      const waiting = activeExecView ? executionWaitingRuns(activeExecView) : countProjectWaitingRuns(jobPipeline.home, countRoot);
       executionCount = {
         root: countRoot,
-        count: (activeExecView ? activeExecView.jobs.length + (activeExecView.runs ?? []).filter((run) =>
-          run.endedAt === undefined && (run.state === 'paused' || (run.state === 'working' && run.handback?.kind === 'blocker'))).length : undefined)
-          ?? (countProjectLiveJobs(jobPipeline.home, countRoot) + countProjectWaitingRuns(jobPipeline.home, countRoot)),
+        count: waiting === null || activeExecView?.complete === false ? null
+          : (activeExecView?.jobs.length ?? countProjectLiveJobs(jobPipeline.home, countRoot)) + waiting,
       };
       if (visible && !home && (projects.length > 1 || !full) && now - overviewAt >= 5000) {
         overviewAt = now;
@@ -459,7 +457,7 @@ export async function runPanel(reload: PanelReload, installCleanup?: InstallClea
         if (isClosed()) return;
       }
       const currentOverview = overview.get(countRoot);
-      if (currentOverview) overview.set(countRoot, { ...currentOverview, running: executionCount.count });
+      if (currentOverview && executionCount.count !== null) overview.set(countRoot, { ...currentOverview, running: executionCount.count });
       error = settingsError || roleNotice || null;
     } catch (err) {
       error = t('Refresh: {reason}', { reason: String(err) });

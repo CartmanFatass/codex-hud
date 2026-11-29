@@ -526,17 +526,19 @@ test('keyboard and mouse: station cursor, lane moves, Tab switching, Enter targe
           { ticket: '05', role: 'imp', stage: 'land-gate', landProgress: { kind: 'lease', since: ago(3) }, title: 'Metrics counters', since: ago(3), jobId: J5, execJob: jobTarget(J5) },
           { ticket: '06', role: 'imp', stage: 'blocked', blockers: ['03', '04', '05'], title: 'Replay test' },
         ],
-        queueWaves: {
-          prefix: [
-            { ticket: '01', role: 'imp', stage: 'landed', title: 'File format' },
-            { ticket: '02', role: 'imp', stage: 'landed', title: 'Restart order' },
+        metro: {
+          stations: [
+            { id: '01', kind: 'worker', role: 'imp', state: 'done', title: 'File format' },
+            { id: '02', kind: 'worker', role: 'imp', state: 'done', title: 'Restart order' },
+            { id: '03', kind: 'worker', role: 'imp', state: 'working', title: 'Dead-letter view', changedAt: ago(14), jobId: J3, execJob: jobTarget(J3) },
+            { id: '04', kind: 'worker', role: 'imp', state: 'asking', title: 'Backoff settings', changedAt: ago(6), jobId: J4, execJob: jobTarget(J4) },
+            { id: '05', kind: 'worker', role: 'imp', state: 'lease', title: 'Metrics counters', changedAt: ago(3), jobId: J5, execJob: jobTarget(J5) },
+            { id: '06', kind: 'worker', role: 'imp', state: 'waiting', blockers: ['03', '04', '05'], title: 'Replay test' },
+            { id: 'review', kind: 'review', state: 'waiting' }, { id: 'accept', kind: 'accept', state: 'waiting', label: 'lead' },
           ],
-          current: [
-            { ticket: '03', role: 'imp', stage: 'worker', title: 'Dead-letter view', since: ago(14), jobId: J3, execJob: jobTarget(J3) },
-            { ticket: '04', role: 'imp', stage: 'worker', asking: true, title: 'Backoff settings', since: ago(6), jobId: J4, execJob: jobTarget(J4) },
-            { ticket: '05', role: 'imp', stage: 'land-gate', landProgress: { kind: 'lease', since: ago(3) }, title: 'Metrics counters', since: ago(3), jobId: J5, execJob: jobTarget(J5) },
-          ],
-          blocked: [[{ ticket: '06', role: 'imp', stage: 'blocked', blockers: ['03', '04', '05'], title: 'Replay test' }]],
+          edges: [['01', '02'], ['02', '03'], ['02', '04'], ['02', '05'], ['03', '06'], ['04', '06'], ['05', '06'],
+            ['06', 'review'], ['review', 'accept']].map(([from, to]) => ({ from, to })),
+          lastChangedId: '05',
         },
         todo: [], decisions: [], reviews: [], heldCount: 0, repairRounds: 0,
       },
@@ -889,13 +891,11 @@ test('collection + renderMonitor: queue branches, failed 2/3 gate, main hand-bac
   const leaseRow = waiting.workboard.rows.find((r) => r.metroStations?.some((s) => s.stationId === 'demo/03'));
   const leaseHit = leaseRow.metroStations.find((s) => s.stationId === 'demo/03');
   assert.equal(stripAnsi(leaseRow.text)[leaseHit.x], '◷');
-  assert.equal(leaseHit.inspect.state, 'lease');
   assert.equal(leaseHit.width, 1, 'lease is a single station, not a gate strip');
-  assert.deepEqual(leaseHit.inspect.gate, { k: 2, n: 3, state: 'failed', command: 'unit' });
   assert.match(waiting.lines.map(stripAnsi).join('\n'), /◷ 03 Worker on alpha only\s+.*lease wait/);
   assert.doesNotMatch(waiting.lines.map(stripAnsi).join('\n'), /✗|gate failed|‹▮/);
   const leaseDetail = draw({ ...baseState, subpage: {
-    kind: 'station-detail', flow: qFlow, stationId: 'demo/03', station: leaseHit.inspect, scroll: 0,
+    kind: 'station-detail', flow: qFlow, stationId: 'demo/03', scroll: 0,
   } });
   assert.match(leaseDetail.lines.map(stripAnsi).join('\n'), /Gate\s+2\/3 \(failed\) · unit/);
   assert.match(leaseDetail.lines.map(stripAnsi).join('\n'), /Repairs\s+1\/2 done/);
@@ -1045,12 +1045,12 @@ test('an inline repair keeps the first failed or held ticket, its target, and it
     const row = rows.find((r) => r.metroStations?.some((s) => s.stationId === id));
     const hit = row.metroStations.find((s) => s.stationId === id);
     assert.equal(row.text[hit.x], glyph);
-    assert.equal(hit.inspect.state, state);
+    assert.equal(run.metro.stations.find((station) => station.id === id).state, state);
     assert.equal(hit.execJob, execJob);
     assert.match(rows.at(-1).text, new RegExp(`${glyph} 01 Original ticket\\s+${word}`));
     const detail = withMode({ lang: 'en', theme: 'none' }, () => renderMonitor({
       state: { ...initialMonitorState(), activeTab: 'execution', subpage: {
-        kind: 'station-detail', flow: flowId, stationId: id, station: hit.inspect, scroll: 0,
+        kind: 'station-detail', flow: flowId, stationId: id, scroll: 0,
       } },
       width: 62, height: 24, nowMs: NOW, projectName: 'demo',
       execution: { root: '/synthetic/proj', complete: true, screens: new Map(), endedJobs: [], jobs: [], runs: [run] },

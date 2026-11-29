@@ -7,7 +7,6 @@ import { jobCallerPane } from '../roles/job-pane.js';
 import { readSelectionExcerpts, type SelectionExcerpt } from '../roles/selection-excerpts.js';
 import { isTicketQueueId } from '../mcp/ticket-queue-state.js';
 import { isComposedId, type ComposedRun } from '../workflows/composed-state.js';
-import { headerScanner } from '../workflows/header-scan.js';
 import { runVisible } from '../workflows/scope.js';
 import { stopRequested } from '../workflows/store.js';
 import {
@@ -15,12 +14,14 @@ import {
   isPublishingLandStep,
   jobTargetFor,
   readExecutionRuns,
+  scanExecutionFlows,
   type ExecutionRun,
   type ExecutionRunJobTarget,
   type ExecutionRunMember,
   type LandProgress,
   type RunStepState,
 } from './execution-runs.js';
+import { stationRepairs, type MetroRepair, type MetroStation } from './execution-metro.js';
 import { readHeadlessOutput, type HeadlessOutput } from './headless-output.js';
 import type { ProjectSnapshot } from './project-board.js';
 import { targetKey } from './ticket-evidence.js';
@@ -54,7 +55,6 @@ export type {
   RunStepKey,
   RunStepState,
   TicketRunStage,
-  WorkflowNode,
 } from './execution-runs.js';
 export { lastChangedStationId, reduceMetroLanes } from './execution-runs.js';
 
@@ -118,15 +118,16 @@ const jobIdOf = (id: string | undefined) => id?.replace(/^thin-job:/, '');
 const byStart = (a: ExecutionJob, b: ExecutionJob) =>
   (a.worker.startedAt ?? 0) - (b.worker.startedAt ?? 0) || a.jobId.localeCompare(b.jobId);
 
-const scanWaitingRuns = headerScanner();
+export const executionWaitingRuns = (view: ExecutionView): number => (view.runs ?? []).filter((run) =>
+  run.endedAt === undefined && (run.state === 'paused' || (run.state === 'working' && run.handback?.kind === 'blocker'))).length;
 
-/** Count open workflow runs waiting on main (paused or live blocker hand-back) for `projectRoot`. */
-export function countProjectWaitingRuns(home: string, projectRoot: string): number {
+/** Count open runs waiting on main, or null when flow coverage is incomplete. */
+export function countProjectWaitingRuns(home: string, projectRoot: string): number | null {
   let root: string;
   try { root = fs.realpathSync(projectRoot); } catch { root = resolve(projectRoot); }
   let count = 0;
   try {
-    const pass = scanWaitingRuns(home);
+    const pass = scanExecutionFlows(home);
     const queues = displayTicketQueues(pass);
     for (const file of pass.files) {
       if (!file.endsWith('.json')) continue;
@@ -148,10 +149,12 @@ export function countProjectWaitingRuns(home: string, projectRoot: string): numb
             count++;
           }
         }
-      } catch { /* An unreadable flow header does not hide other runs. */ }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') pass.incomplete();
+      }
     }
-  } catch { /* Missing flows directory means zero waiting runs. */ }
-  return count;
+    return pass.complete ? count : null;
+  } catch { return null; }
 }
 
 /** Count live (running, waiting, queued) jobs belonging to `projectRoot`, using the same membership and settlement rules as Execution. */
@@ -196,7 +199,11 @@ export function executionSnapshot(home: string, board: WorkboardSnapshot, scope:
   const cache = getJobIndexCache(home);
   const workers = new Map(board.workers.map((worker) => [jobIdOf(worker.id)!, worker]));
   let complete = scope.complete, runs: ExecutionRun[] = [];
-  try { runs = readExecutionRuns(home, { root: scope.root, pane: scope.pane }, workers, now); }
+  try {
+    const pass = scanExecutionFlows(home);
+    runs = readExecutionRuns(home, { root: scope.root, pane: scope.pane }, workers, now, pass);
+    complete &&= pass.complete;
+  }
   catch { complete = false; } // An unreadable flows directory does not hide the jobs we could read.
   if (runs.some((run) => run.tickets.some((ticket) => ticket.landingUnknown))) complete = false;
   const receipts = new Map<string, Partial<Job>>();
@@ -356,7 +363,7 @@ export function executionSnapshot(home: string, board: WorkboardSnapshot, scope:
       run.reviewer?.jobId,
       ...run.decisions.map((decision) => decision.job),
       run.lead?.jobId,
-      ...(run.nodes ?? []).flat().map((node) => node.jobId),
+      ...(run.metro?.stations ?? []).flatMap((station) => [station.jobId, ...stationRepairs(station).map((repair) => repair.jobId)]),
     ];
     for (const id of ids) if (id && !runJobToFlow.has(id)) runJobToFlow.set(id, run.flow);
   }
@@ -468,25 +475,26 @@ export function executionSnapshot(home: string, board: WorkboardSnapshot, scope:
     const leadFolded = run.lead && !decisionJobs.has(run.lead.jobId ?? '')
       ? claim(run.lead.jobId, run.lead.execJob) : undefined;
     const lead = run.lead && leadFolded ? { ...run.lead, children: leadFolded } : run.lead;
-    const flatNodes = (run.nodes ?? []).flat();
-    const targetNodeIndexForJob = new Map<string, number>();
-    flatNodes.forEach((node, idx) => {
-      if (!node.jobId || !node.execJob) return;
-      const prev = targetNodeIndexForJob.get(node.jobId);
-      if (prev === undefined || !node.borrowedJob || flatNodes[prev].borrowedJob) {
-        targetNodeIndexForJob.set(node.jobId, idx);
+    let metro = run.metro;
+    if (metro && run.kind !== 'queue') {
+      const byJob = new Map<string, MetroStation | MetroRepair>();
+      for (const member of metro.stations.flatMap((s) => [s, ...stationRepairs(s)])) {
+        if (member.jobId && member.execJob && (!('borrowedJob' in member) || !byJob.has(member.jobId))) byJob.set(member.jobId, member);
       }
-    });
-    let flatIdx = 0;
-    const nodes = run.nodes?.map((wave) => wave.map((node) => {
-      const idx = flatIdx++;
-      const folded = node.jobId && targetNodeIndexForJob.get(node.jobId) === idx
-        ? claim(node.jobId, node.execJob) : undefined;
-      return folded ? { ...node, children: folded } : node;
-    }));
+      const withChildren = <T extends MetroStation | MetroRepair>(member: T): T => {
+        const folded = member.jobId && byJob.get(member.jobId) === member ? claim(member.jobId, member.execJob) : undefined;
+        return folded ? { ...member, children: folded } : member;
+      };
+      metro = { ...metro, stations: metro.stations.map((station) => {
+        const host = withChildren(station);
+        const repairs = stationRepairs(station).map(withChildren);
+        return repairs.length ? { ...host, repairs, repair: repairs.at(-1) } : host;
+      }) };
+    }
     const otherSteps: ExecutionRunMember[] = [];
-    for (const [jobId, folded] of foldedChildren) {
-      if (claimed.has(jobId) || !folded.length || runForJob(jobId) !== run.flow) continue;
+    const endedSeats = run.kind === 'council' && run.endedAt !== undefined ? run.jobIds?.slice(1) ?? [] : [];
+    for (const jobId of new Set([...foldedChildren.keys(), ...endedSeats])) {
+      if (claimed.has(jobId) || runForJob(jobId) !== run.flow) continue;
       const worker = workers.get(jobId);
       const execJob = jobTargetFor(home, worker, jobId);
       const isLive = liveSet.has(jobId);
@@ -503,7 +511,7 @@ export function executionSnapshot(home: string, board: WorkboardSnapshot, scope:
         ...(label ? { label } : {}),
         state,
         execJob,
-        children: folded,
+        children: foldedChildren.get(jobId) ?? [],
       });
     }
     otherSteps.sort((a, b) => (workers.get(a.jobId)?.startedAt ?? 0) - (workers.get(b.jobId)?.startedAt ?? 0) || a.jobId.localeCompare(b.jobId));
@@ -514,7 +522,7 @@ export function executionSnapshot(home: string, board: WorkboardSnapshot, scope:
       ...(reviewer ? { reviewer } : {}),
       decisions,
       ...(lead ? { lead } : {}),
-      ...(nodes ? { nodes } : {}),
+      ...(metro ? { metro } : {}),
       ...(otherSteps.length ? { otherSteps } : {}),
     };
   });

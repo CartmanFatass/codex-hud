@@ -1,6 +1,8 @@
 /** Pure metro-map graph types and 3-lane reduction for Execution workflows. No I/O or render imports. */
 
 import type { Step } from '../workflows/graph.js';
+import type { ExecutionRunTicket } from './execution-runs.js';
+import type { EndedExecutionJob } from './execution.js';
 
 export type MetroStationKind = 'worker' | 'review' | 'accept' | 'synth' | 'pool' | 'summary';
 
@@ -41,6 +43,7 @@ export interface MetroRepair {
   readonly reason?: string;
   readonly jobId?: string;
   readonly execJob?: MetroJobTarget;
+  readonly children?: readonly EndedExecutionJob[];
 }
 
 export interface MetroPoolCounts {
@@ -61,6 +64,7 @@ export interface MetroStation {
   readonly kind: MetroStationKind;
   /** Original kind for composed steps (e.g. a land step also uses the worker station shape). */
   readonly workflowKind?: Step['kind'];
+  readonly ticket?: ExecutionRunTicket;
   readonly state: MetroStationState;
   /** Last state-change timestamp (ms epoch) for "changed last" detail selection and station age. */
   readonly changedAt?: number;
@@ -81,6 +85,9 @@ export interface MetroStation {
   readonly reason?: string;
   readonly jobId?: string;
   readonly execJob?: MetroJobTarget;
+  /** A land/check station may show the step's input job, but does not own its helpers. */
+  readonly borrowedJob?: true;
+  readonly children?: readonly EndedExecutionJob[];
 }
 
 export interface MetroEdge {
@@ -154,7 +161,11 @@ const URGENCY: Record<MetroStationState, number> = {
   done: 7,
 };
 
-function stationRepairs(station: MetroStation): readonly MetroRepair[] {
+export function compareMetroUrgency(a: { state: MetroStationState }, b: { state: MetroStationState }): number {
+  return URGENCY[a.state] - URGENCY[b.state];
+}
+
+export function stationRepairs(station: Pick<MetroStation, 'repairs' | 'repair'>): readonly MetroRepair[] {
   if (station.repairs?.length) return station.repairs;
   return station.repair ? [station.repair] : [];
 }
@@ -326,7 +337,7 @@ export function reduceMetroLanes(
     reduced = true;
     const keepCount = Math.max(0, limit - 1);
     const ranked = [...col].sort(
-      (a, b) => (URGENCY[a.state] - URGENCY[b.state]) || ((order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)),
+      compareMetroUrgency,
     );
     const kept = ranked.slice(0, keepCount);
     const grouped = ranked.slice(keepCount);
