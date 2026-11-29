@@ -6,7 +6,7 @@
       "number": 1,
       "title": "Resolve the layered roster once; one typed identity and eligibility view",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -17,22 +17,29 @@
         {
           "id": 1,
           "text": "I1: generated permutations of layer, legacy/run, defined/hidden/shadowed preset, selector state, council seat, refused-slot position and the four placement flags follow the fold; no refused slot runs or uncovers a lower layer; counters show one parse and resolve per slot per read",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "I2: provider case varied independently across role, cache, switches, marks and catalog gives the same switches, quota and availability for the same account and local ID, and distinct keys for distinct local IDs; old mixed-case disabled entries and marks match without any disk rewrite; a switched-off provider stays off across a case-changing refresh and turns on again only through an explicit enable",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Owner catalog.pi.models rows no longer appear in the offline picker (cut C), and hud_roster's external shape is unchanged",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T16:00:13.541Z",
+        "job": "jcacb40550abf6bc5",
+        "flow": "fcacb40550abf6bc5-2",
+        "replay_base": "819e66caca7227a93fe010971570d0db13820f19",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T14:55:37.562Z",
-      "updated_at": "2026-11-29T14:55:37.562Z"
+      "updated_at": "2026-11-29T16:00:13.541Z"
     },
     {
       "number": 2,

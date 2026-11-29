@@ -134,6 +134,44 @@
       "comments": [],
       "created_at": "2026-11-29T14:59:11.237Z",
       "updated_at": "2026-11-29T15:44:56.268Z"
+    },
+    {
+      "number": 4,
+      "title": "Oracle writes inside the project only through the native write tool; Bash scratch stays outside the project",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Main's design after the second repeated-kind escalation (D-2026-11-29-04; reviews j45c2118cec4affb0 and j49fb0b35f6577f1e). Every finding across three rounds came from Bash operations (`rmdir -p`, recursive copies, `mv` of an external directory carrying `.git`, compound commands) whose full write set the guard cannot verify. Remove that class rather than patching it.\n\nIn `src/harness/pi/worker/guard.ts` oracle mode, the Bash scratch exemption accepts destinations only under `/tmp`, `/dev/shm` and the job directory, as before worker-guard/01. No Bash write may land anywhere inside a project root or worktree, including `tmp/tasks/`. The native `write` tool keeps the worker-guard/03 rule for `<root>/tmp/tasks/`: tracked and index files refused, nested checkouts refused, pi-normalised spelling checked. Delete the Bash-specific project-path code that this makes unreachable, together with its tests. Update the refusal hint and both references: \"documents go to `tmp/tasks/` with the write tool; scripts and scratch go to /tmp or the job directory\".\n\nSize: net negative source lines, plus tests in `tests/unit/pi-worker-guard.test.mjs`. Stop rule: stop and report if keeping the native write rule needs any new Bash parsing.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Any oracle Bash write whose destination resolves inside a project root or worktree (including tmp/tasks, through mv, cp -r, rmdir, redirects or compound commands) is refused; Bash writes to /tmp, /dev/shm and the job directory still work",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "The native write tool can still create <root>/tmp/tasks/X/file.md, and the worker-guard/03 refusals (tracked, nested checkout, unstable spelling, outside tmp/tasks) still hold",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Net source lines go down; the refusal hint and the EN/ZH references describe the split",
+          "done": false
+        }
+      ],
+      "comments": [
+        {
+          "at": "2026-11-29T15:53:31.159Z",
+          "author": "main",
+          "text": "Main 2026-11-29, folding in a lead todo from run q4403918ef0df96d1: when pi's path resolver (public or `dist/core/tools/path-utils.js`) fails to load, write one diagnostic line, so that refused native writes can be diagnosed. `hud_report` stays unaffected."
+        }
+      ],
+      "created_at": "2026-11-29T15:53:24.780Z",
+      "updated_at": "2026-11-29T15:53:31.159Z"
     }
   ]
 }

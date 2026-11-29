@@ -2,7 +2,7 @@
 import * as fs from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
-import { readFileBounded } from '../utils/atomic-fs.js';
+import { readFileBounded, readJsonBounded } from '../utils/atomic-fs.js';
 import { executable, readRoster } from '../roles/resolved-place/index.js';
 import { getJobIndexCache, JOB_ID_RE } from '../roles/job-index-cache.js';
 import { controlFacts, type HarnessFact, type HarnessSwitchFact, type ModelLists, type RoleFact } from '../roles/role-control.js';
@@ -226,19 +226,19 @@ export class ProjectCollector {
     this.resultReceipts = new ResultReceipts(join(hudHome, 'events'));
   }
   /** Test seam: cached Home to-try commit timestamps currently retained. */
-  private cached<T>(path: string, load: (st: fs.Stats) => T, preStat?: fs.Stats | null): T | null {
+  private cached<T>(path: string, load: (st: fs.Stats) => T, preStat?: fs.Stats | null, key = path): T | null {
     try {
       const st = preStat !== undefined ? preStat : fs.lstatSync(path, { throwIfNoEntry: false });
-      if (!st) { this.cache.delete(path); return null; }
-      this.seen.add(path);
+      if (!st) { this.cache.delete(key); return null; }
+      this.seen.add(key);
       if (!st.isFile() && !st.isDirectory()) return null;
       const stamp = stampOf(st);
-      const hit = this.cache.get(path);
+      const hit = this.cache.get(key);
       if (hit?.stamp === stamp) return hit.value as T;
       const value = load(st);
-      this.cache.set(path, { stamp, value });
+      this.cache.set(key, { stamp, value });
       return value;
-    } catch { this.cache.delete(path); return null; }
+    } catch { this.cache.delete(key); return null; }
   }
   private names = (path: string, limit = 128): string[] => this.cached(path, (st) => {
     if (!st.isDirectory()) return [];
@@ -296,8 +296,15 @@ export class ProjectCollector {
     if (file.truncated) throw new SyntaxError('truncated');
     return JSON.parse(file.text);
   };
+  private readRosterEvidence = (path: string, limit: number): unknown => {
+    const stat = fs.lstatSync(path, { throwIfNoEntry: false }) ?? null;
+    // Keep the roster's per-source bound (not the smaller Project text bound).
+    const hit = this.cached(path, () => ({ value: readJsonBounded(path, limit) }), stat, `${limit}\0${path}`);
+    if (!hit) throw Object.assign(new Error('unreadable'), { code: stat ? 'EACCES' : 'ENOENT' });
+    return hit.value;
+  };
   private roster = (now: number) => readRoster(this.hudHome, this.cwd, now, {
-    env: this.env, read: this.read, list: this.names, readJson: this.readJson,
+    env: this.env, read: this.read, list: this.names, readJson: this.readJson, readBounded: this.readRosterEvidence,
   });
   /** The roles and harnesses again at once (signature-cached reads): a Control plane key shows its result before the next full collection. */
   refreshRoles(snapshot: ProjectSnapshot, now: number): void {
