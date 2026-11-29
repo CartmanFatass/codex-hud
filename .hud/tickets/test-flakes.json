@@ -753,7 +753,7 @@
       "number": 32,
       "title": "Gate flakes collected after test-flakes/31",
       "kind": "flake-list",
-      "status": "ready-for-agent",
+      "status": "done",
       "owner_try": false,
       "live_try": "none",
       "approved_removals": [],
@@ -797,17 +797,24 @@
         {
           "id": 1,
           "text": "Each listed case passes 20 consecutive runs under parallel load",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "No assertion or product bound weakened",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T14:47:40.905Z",
+        "job": "jb191d8199e7ec5d0",
+        "flow": "fb191d8199e7ec5d0",
+        "replay_base": "0c5d8d79a9c2ebf4fbcc96139e57c0716b194ebe",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-28T23:58:42.361Z",
-      "updated_at": "2026-11-29T14:27:57.475Z"
+      "updated_at": "2026-11-29T14:47:40.905Z"
     }
   ]
 }

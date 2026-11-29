@@ -1547,14 +1547,14 @@ test('unattended scan error with a pending flake fallback backs off instead of r
   assert.ok(state.flakeRetryAt > performance.now(), 'stale deadline advanced past now');
 });
 
-function settleDispatchedFlakeJob(f, jobId, reportText, { state = 'idle_grace', timedOutQuestion = false } = {}) {
+function settleDispatchedFlakeJob(f, jobId, reportText, { state = 'idle_grace', timedOutQuestion = false, sessionSignal } = {}) {
   const dir = join(f.home, 'jobs', jobId);
   const jobFile = join(dir, 'job.json');
   const receipt = readJson(jobFile);
   // Ensure report mtime is strictly after created_at even when written within the same ms in fast tests.
   const createdMs = Date.parse(receipt.created_at);
   if (Number.isFinite(createdMs)) receipt.created_at = new Date(createdMs - 5_000).toISOString();
-  fs.writeFileSync(jobFile, JSON.stringify(receipt));
+  writeFixtureFile(jobFile, JSON.stringify(receipt));
   const reportFile = join(dir, 'report.md');
   if (timedOutQuestion) {
     const handlers = new Map();
@@ -1572,30 +1572,36 @@ function settleDispatchedFlakeJob(f, jobId, reportText, { state = 'idle_grace', 
         cancel: () => { timer = undefined; },
       },
     });
+    const sessionId = 'synthetic-flake-worker';
     const ctx = {
       mode: 'tui', model: { provider: 'fake', id: 'model', promptCache: { short: 60, long: 60 } },
-      sessionManager: { getSessionId: () => 'synthetic-flake-worker', getSessionFile: () => undefined },
+      sessionManager: { getSessionId: () => sessionId, getSessionFile: () => undefined },
       isIdle: () => idle,
     };
     const emit = event => handlers.get(event)({}, ctx);
     emit('session_start');
-    emit('before_agent_start');
-    const question = publishQuestion(join(dir, 'qa'), { tag: 'imp@demo', question: 'Use the synthetic layout?', default: 'Yes' });
-    tab.trackQuestion(ctx, question, 1000);
-    fs.writeFileSync(reportFile, reportText);
-    tab.reportPublished(ctx);
-    idle = true;
-    emit('agent_settled');
-    assert.equal(readJson(statusFile).state, 'waiting_orchestrator');
-    now = 1000;
-    timer();
-    assert.equal(readJson(statusFile).state, 'idle_grace');
-    assert.equal(readJson(statusFile).output_written, true);
-    assert.equal(fs.existsSync(question.qfile), true);
-    assert.equal(fs.existsSync(question.afile), false);
-    assert.deepEqual(readJson(jobFile).timed_out_questions, ['q1']);
-    assert.deepEqual(readJson(jobFile).moot_timed_out_questions, ['q1']);
-    return;
+    const askReportAndSettle = () => {
+      emit('before_agent_start');
+      const question = publishQuestion(join(dir, 'qa'), { tag: 'imp@demo', question: 'Use the synthetic layout?', default: 'Yes' });
+      tab.trackQuestion(ctx, question, 1000);
+      fs.writeFileSync(reportFile, reportText);
+      tab.reportPublished(ctx);
+      idle = true;
+      emit('agent_settled');
+      assert.equal(readJson(statusFile).state, 'waiting_orchestrator');
+      now = 1000;
+      timer();
+      assert.equal(readJson(statusFile).state, 'idle_grace');
+      assert.equal(readJson(statusFile).output_written, true);
+      assert.equal(fs.existsSync(question.qfile), true);
+      assert.equal(fs.existsSync(question.afile), false);
+      assert.deepEqual(readJson(jobFile).timed_out_questions, ['q1']);
+      assert.deepEqual(readJson(jobFile).moot_timed_out_questions, ['q1']);
+    };
+    // Let the background watcher finish recording session startup before the
+    // synthetic clock jumps straight through the worker's first turn and ask.
+    return sessionSignal ? until(() => readJson(jobFile).sessions?.some(s => s.id === sessionId), sessionSignal,
+      'job watcher did not record the synthetic Pi session').then(askReportAndSettle) : askReportAndSettle();
   }
   fs.writeFileSync(reportFile, reportText);
   const reportStat = fs.statSync(reportFile);
@@ -1671,6 +1677,7 @@ test('a caller-supplied flakes request key does not auto-land a manual worktree 
 test('a promoted flake that asks, reports, then times out lands without a main call or completion notice', { timeout: 45_000 }, async t => {
   const f = await checkout(t, ['npm run test:sample'], { after: ['test "$WRAPPED" = yes && pwd > after-ran'] });
   setFlakesConfig(f, { feature: 'test-flakes' });
+  writeFixtureFile(join(f.env.HOME, 'defer-pi-report'), '');
 
   // Trigger two rerun-pass gates on the same test so test-flakes/01 promotes and dispatches automatically.
   for (const [idx, id] of ['j0000000000000a11', 'j0000000000000a12'].entries()) {
@@ -1684,7 +1691,10 @@ test('a promoted flake that asks, reports, then times out lands without a main c
     await until(() => f.flowState(flow).state === 'completed' && f.flowState(flow).flake_collection?.state === 'done', t.signal);
   }
 
-  await until(() => listFlakeJobs(f).some(j => j.ticket === 'test-flakes/01' && j.worktree?.root && fs.existsSync(join(f.home, 'jobs', j.job, 'brief.md'))), t.signal);
+  // The brief is written before dispatch finishes updating job.json. Let the fake
+  // launch finish before the in-process Pi lifecycle takes over the job.
+  await until(() => listFlakeJobs(f).some(j => j.ticket === 'test-flakes/01' && j.dispatch_exit_code === 0 &&
+    j.worktree?.root && fs.existsSync(join(f.home, 'jobs', j.job, 'brief.md'))), t.signal);
   const [dispatched] = listFlakeJobs(f);
   assert.equal(dispatched.auto_land, true);
   assert.match(fs.readFileSync(join(f.home, 'jobs', dispatched.job, 'brief.md'), 'utf8'), /Auto-land rule:/);
@@ -1693,8 +1703,6 @@ test('a promoted flake that asks, reports, then times out lands without a main c
   const mainNotices = [];
   const stopWatch = startSessionWatch(f.home, f.env.HERDR_PANE_ID, f.main, lines => mainNotices.push(...lines), 50);
   t.after(stopWatch);
-  await until(() => mainNotices.length >= 0, t.signal);
-  mainNotices.length = 0;
 
   // Worker fixes the flaky test in its managed worktree, commits, writes a clean report, and settles in idle_grace.
   fs.writeFileSync(join(dispatched.worktree.root, 'sample', 'alpha.test.mjs'), [
@@ -1705,7 +1713,9 @@ test('a promoted flake that asks, reports, then times out lands without a main c
   ].join('\n'));
   f.git(dispatched.worktree.root, 'add', 'sample/alpha.test.mjs');
   f.git(dispatched.worktree.root, 'commit', '-qm', 'fix alpha flake');
-  settleDispatchedFlakeJob(f, dispatched.job, 'Fixed alpha flake.\nAssumed: kept synthetic test layout\nBlockers: none\n', { timedOutQuestion: true });
+  await settleDispatchedFlakeJob(f, dispatched.job, 'Fixed alpha flake.\nAssumed: kept synthetic test layout\nBlockers: none\n', {
+    timedOutQuestion: true, sessionSignal: t.signal,
+  });
 
   // Without any hud_land call from main, HUD starts the land flow through the project's land block.
   const autoFlow = `f${dispatched.job.slice(1)}`;
@@ -1718,6 +1728,9 @@ test('a promoted flake that asks, reports, then times out lands without a main c
   assert.equal(f.git(f.main, 'rev-parse', 'origin/base'), landedFlow.landed_sha);
   assert.equal(fs.existsSync(join(f.main, 'after-ran')), true, 'project land after command ran');
   assert.equal(listFlakeRecords(f).find(r => r.number === 1)?.status, 'done');
+  // A separate question published after the land proves the watcher scanned again.
+  publishQuestion(join(f.home, 'jobs', sourceJob, 'qa'), { tag: 'imp@demo', question: 'Synthetic scan sentinel?', default: 'Yes' });
+  await until(() => mainNotices.some(line => line.includes('Synthetic scan sentinel?')), t.signal);
   assert.deepEqual((await workflowEvents(f.home, f.env.HERDR_PANE_ID, false, f.main)).lines, [], 'no completion notice for auto-landed flake');
   // The question itself can be announced before it times out; the clean land is silent.
   assert.equal(mainNotices.some(line => line.includes(autoFlow) ||

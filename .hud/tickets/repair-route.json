@@ -147,6 +147,33 @@
       "comments": [],
       "created_at": "2026-11-29T14:10:02.021Z",
       "updated_at": "2026-11-29T14:27:41.192Z"
+    },
+    {
+      "number": 4,
+      "title": "Missing-preset notices survive job retention; a healthy queued repair ends a missing episode",
+      "kind": "impl",
+      "status": "needs-triage",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Parked input for the runtime deep review (design review D-2026-11-29-05), not a repair round. Review j06660c9837faca5f found two problems.\n\n1. `src/workflows/repair-preset-notices.ts:73-86` recovers the recipient from the live `jobs/<id>/job.json`, and the delivery marker lives in the same directory. When job retention removes that directory (`src/runtime/watch-runtime.ts:1330-1360`, 1 day), the pending entry can no longer be delivered, yet it still counts toward the 64-slot limit.\n2. Queue start records repair-preset state only inside its refusal branch (`src/mcp/dispatch/orchestrator.ts:1214-1224`). A healthy queued repair therefore never clears `missing`, and the second episode of the same missing selection gives no notice.\n\nBoth are the \"delivery or cleanup treated as settlement\" kind that the hotspot report ranks first in runtime. Fix them under the rules that the runtime review settles; do not patch them alone. Today's impact is nil, because `repairPreset` is `sol` and resolves.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "After the original job is archived, reconnecting delivers the pending notice once, and a second drain is empty",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Revalidating a queued repair on the selected, resolving preset ends the missing episode without changing placement or dropping older pending notices",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T14:34:16.179Z",
+      "updated_at": "2026-11-29T14:34:16.179Z"
     }
   ]
 }

@@ -200,6 +200,7 @@ test('typed ticket links validate the entire add and archive write set before pu
 
 test('archive and sweep preserve a staged owner edit even when worktree bytes match the HUD receipt', { timeout: 25_000 }, async t => {
   const f = await checkout(t, ['true'], { after: [] });
+  await f.call('hud_roster'); // Baseline the independent change stream after checkout seeds its closed source job.
   seedArchiveProject(f, [nearCap('sample', [record(1, 'done'), record(2, 'ready-for-agent')])]);
   const rel = '.hud/tickets/sample.json', path = join(f.main, rel);
   const head = f.git(f.main, 'rev-parse', 'HEAD');

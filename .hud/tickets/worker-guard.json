@@ -40,6 +40,51 @@
       "comments": [],
       "created_at": "2026-11-29T14:17:35.530Z",
       "updated_at": "2026-11-29T14:33:43.389Z"
+    },
+    {
+      "number": 2,
+      "title": "Oracle tmp/ exception refuses tracked and non-ignored paths",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "worker-guard/01"
+      ],
+      "what": "Repair of worker-guard/01 (milestone review j175022f92ea2f0c6, major). `src/harness/pi/worker/guard.ts:178-193` accepts any physical path below `<projectRoot>/tmp/` or `<cwd>/tmp/` (line 193 `if (inTmp) return ...`) without checking Git. The pi guard runs in any owner project, not only MyHUD, so a tracked file such as `tmp/README.md` becomes writable by the native write tool and by recognized Bash writes. That breaks spec §2 (`oracle` advises without changing tracked files) and ticket 01 acceptance item 2.\n\nChange: keep the single `allowed()` predicate shared by write and Bash (do not add a second Bash policy). For a destination under a repository `tmp/`, allow it only when Git confirms the destination is ignored and no tracked path exists at or below it (directory operations such as `rm -r tmp/x` must not reach tracked descendants). Fail closed: if Git is missing, the root is not a work tree, the command errors or times out, refuse. Run Git without shell, with a short timeout, and without running repository-configured hooks or programs (for example pass `-c core.fsmonitor=false`; the guard must not execute repository-provided commands). Keep every existing check (`..`, symlinks, dangling symlinks, hard links, the `tmp` directory itself, strict mode, edit refusal, /tmp, /dev/shm, job dir).\n\nTests in `tests/unit/pi-worker-guard.test.mjs`: build a synthetic Git repository fixture with `.gitignore` ignoring `tmp/tasks/` (or similar) and a tracked file under the same `tmp/` (e.g. `tmp/README.md`, committed). Ignored scratch output stays writable via write and Bash; the tracked file and a directory containing it are refused via write and Bash; a non-Git project root refuses `tmp/` writes. Cover the worktree cwd case too.\n\nUpdate the refusal hint and `docs/reference.md` / `docs/reference.zh.md` oracle sentence to say git-ignored, untracked `tmp/` paths only. Size: about 25 source lines plus tests.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "In oracle mode, write and Bash writes to a git-ignored, untracked path under `<projectRoot>/tmp/` or a worktree `<cwd>/tmp/` are allowed (synthetic Git fixture)",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "A tracked file under `tmp/` and a directory containing a tracked file are refused for both write and Bash; a project root that is not a Git work tree, or a failing Git call, refuses tmp/ writes",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "The Git check runs without a shell, with a timeout, and does not run repository-configured hooks or programs (e.g. core.fsmonitor disabled)",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "All ticket 01 refusals (tmp dir itself, `..`, escaping/dangling symlinks, hard links, strict mode, edit) still hold",
+          "done": false
+        },
+        {
+          "id": 5,
+          "text": "EN and ZH references and the refusal hint say oracle scratch under project tmp/ must be git-ignored and untracked",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T14:37:31.718Z",
+      "updated_at": "2026-11-29T14:37:31.718Z"
     }
   ]
 }

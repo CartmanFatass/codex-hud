@@ -411,7 +411,17 @@ test('a subdirectory Sonic cwd charges sibling data at plan and admission with t
 });
 
 test('plan, admission and dispatch charge the same assembled references including standing brief', { timeout: 30_000 }, async t => {
-  const f = await setupWorkflowProject(t, { count: 0 });
+  // Hold the first driver process alive after it releases its runner lock and PID.
+  const holdDriver = `
+    if (process.argv[1]?.endsWith('/workflow-runner.mjs') && process.argv[2]?.startsWith('w')) {
+      const { existsSync, watch } = await import('node:fs');
+      const release = process.env.HOME + '/release-paused-driver';
+      const ready = () => { if (existsSync(release)) watcher.close(); };
+      const watcher = watch(process.env.HOME, ready);
+      ready();
+    }`;
+  const preload = ' --import=data:text/javascript,' + encodeURIComponent(holdDriver);
+  const f = await setupWorkflowProject(t, { count: 0, fixtureOptions: { probe: `process.env.NODE_OPTIONS += ${JSON.stringify(preload)};` } });
   sonicTask(f);
   const standingPath = join(f.root, '.hud', 'brief.md');
   put(standingPath, 'Synthetic standing brief.\n'.repeat(160));
@@ -431,14 +441,18 @@ test('plan, admission and dispatch charge the same assembled references includin
   const costly = await call(f, 'plan', { graph: recipe });
   assert.equal(costly.cost, 'costly');
   assert.equal(costly.scale.read.input_bytes, SONIC_BYTES_LIMIT + 1);
-  await start(f, p);
-  await until(() => f.flow(p.run).state === 'paused', t.signal);
+  assert.equal((await start(f, p)).state, 'working');
+  await until(() => {
+    const run = f.flow(p.run);
+    return run.state === 'paused' && !run.pid;
+  }, t.signal);
   assert.match((await call(f, 'status', { run: p.run })).reason, new RegExp(`${SONIC_BYTES_LIMIT + 1} Sonic input bytes across the run.*re-plan`));
   assert.equal(f.flow(p.run).sonic_input_bytes, 0);
   assert.equal(f.flow(p.run).sonic_ledger_version, SONIC_LEDGER_VERSION);
   assert.equal(f.flow(p.run).steps.read.job, undefined);
   fs.truncateSync(standingPath, standingBytes);
   assert.equal((await call(f, 'control', { run: p.run, action: 'resume' })).state, 'working');
+  put(join(f.env.HOME, 'release-paused-driver'), '');
   await until(() => f.flow(p.run).steps.read.job || f.flow(p.run).state === 'paused', t.signal);
   assert.equal(f.flow(p.run).state, 'working', JSON.stringify(f.flow(p.run)));
   assert.equal(f.flow(p.run).sonic_input_bytes, SONIC_BYTES_LIMIT);
