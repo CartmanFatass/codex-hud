@@ -12,7 +12,7 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
   gate step 3 went from a 129 s median (11-23, 143 test files) to 334 s (11-28, 194 files) with 49 rerun-pass flakes
   in two days. Root cause (jd7bfd58249fc8363, report in its job dir): the 11-23 runs used 15 slots, not 8; 61% of
   slot time is in files added since, mostly full-lifecycle workflow suites; MCP import graph doubled. Its fix
-  (size-ordered runner, private compile cache, no env proxy in children, `stopChild` teardown) is landing: quiet
+  (size-ordered runner, private compile cache, no env proxy in children, `stopChild` teardown) landed as e0b48be3: quiet
   step 3 318.6 -> 272.8 s, ten full runs green. 200 s not reached; the remaining lever is repeated lifecycle setup
   in the workflow suites (not started). land-lock/01-03 landed (1570cb93, 57a441fa, 7fa853f0):
   a ticket commit during a land reports deferred; lands serialize on `land-queue` and hold `main-checkout` only
