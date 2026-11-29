@@ -25,6 +25,12 @@ separately attested owner decision. Short refs `DD.NN` expand to `D-2026-11-DD-N
   the diagnostic and the file to fix, and offers no edit or add for that role. Approved removal: the repair targets
   for refused places (role-presets/17-18). Cause: ninth milestone round found both repair paths unsafe (council save
   fails; a legacy file save re-activates the refused model) (role-presets/19).
+- **D-2026-11-29-04** (workflow; §2.1 Roles): Owner: stop local repairs on role-presets. Seven review rounds each
+  found another consumer that derives Pi place identity or the stored role shape on its own. The cause is process
+  (one finding per repair ticket, an open-ended review over the whole run range), not imp capability. Run
+  q62cdf21b0a5a92a8 is cancelled; role-presets/20-21 are on hold. Next: an oracle design (one resolved-place module,
+  one writer, cut candidates for the owner), then imp refactor tickets with invariant acceptance and one bounded
+  review. Imp repairs stop escalating for now: `repairPreset` is `sol`, and no `frontier-imp` dispatch.
 
 ## 2026-11-28
 
