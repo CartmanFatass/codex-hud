@@ -93,13 +93,15 @@ export function decodeJobPlacement(raw: unknown): unknown {
   // Some old receipts carry CLI turn metadata without any recorded launch place.
   const rawPlace = job.place ?? job.bro ?? job.jev;
   if (!rawPlace) return job;
-  const place: RolePlace = { ...rawPlace, harness: !job.place && (job.bro || job.jev) || String(rawPlace.harness) === 'jev' ? 'bro' : rawPlace.harness,
+  const harness = !job.place && (job.bro || job.jev) || String(rawPlace.harness) === 'jev' ? 'bro' : rawPlace.harness;
+  if (harness !== 'pi' && harness !== 'cli' && harness !== 'bro') return unsupported(job);
+  const place: RolePlace = { ...rawPlace, harness,
     model: (job.model !== undefined ? job.model : rawPlace.model) ?? undefined,
     thinking: (job.thinking !== undefined ? job.thinking : rawPlace.thinking) ?? undefined };
   const pi_args = job.pi_args ?? place.pi_args;
   const options = place.harness === 'pi' ? { ...Object.fromEntries(piSwitches.filter(name => name !== 'skills')
     .map(name => [name, job[name] ?? place[name]])), pi_args } : {};
-  if (!['pi', 'cli', 'bro'].includes(place.harness) || (place.model !== undefined && typeof place.model !== 'string') ||
+  if ((place.model !== undefined && typeof place.model !== 'string') ||
       (place.thinking !== undefined && typeof place.thinking !== 'string')) return unsupported(job);
   const key = typeof job.place_key === 'string' ? quotaKey(job.place_key) : identityQuotaKey(modelIdentity(place, place.model ?? null));
   return { ...job, ...options, place, place_key: key, model: place.model ?? null,

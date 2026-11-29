@@ -215,6 +215,41 @@ test('provider flags refuse only their places, without falling through to bundle
   assert.deepEqual(allRefused.places, []);
 });
 
+test('fully refused chains report a family hint without advertising a launch target', async t => {
+  const f = await fixture(t), home = f.env.HUD_HOME, dir = join(home, 'roles');
+  const cases = [
+    ['refused-browser', [{ harness: 'jev', tool: 'jev-flow', kind: 'invalid' }], 'bro', 'bad bro fields'],
+    ['refused-pi', [{ harness: 'pi', pi_args: ['--model'] }, { harness: 'pi', split: 'no' }], 'pi',
+      '--model is not supported in pi_args; write model: "<provider>/<model>"; bad pi fields'],
+    ['refused-cli', [null, { harness: 'cli', agent: 'invalid' }], 'cli', 'bad run places; bad cli fields', true],
+    ['refused-unknown', [{ harness: 'unknown' }], undefined, 'unknown harness unknown'],
+  ];
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [role, run, , , named] of cases) {
+    fs.writeFileSync(join(dir, `${role}.json`), JSON.stringify({ role, instructions: 'reviewer', can_continue: true,
+      ...(named ? { run: [{ harness: 'pi', model: 'fixture/healthy', thinking: 'low' }],
+        active_preset: 'refused', presets: [{ name: 'refused', run }] } : { run }) }));
+  }
+  const detailed = await f.call('hud_roster', { detail: true });
+  const compact = await f.call('hud_roster');
+  const panel = await new ProjectCollector(f.root, home, f.env, f.env.HOME).collect('control', {}, Date.now());
+  for (const [role, , family, reason, named] of cases) {
+    for (const { roles } of [detailed, compact]) {
+      const entry = roles.find(p => p.role === role);
+      assert.deepEqual([entry.available, entry.runs_on, entry.reason, entry.places], [false, null, reason, []], role);
+    }
+    const entry = detailed.roles.find(p => p.role === role);
+    assert.equal(entry.harness, family, role);
+    assert.deepEqual([entry.instructions, entry.accepts_options, entry.run], ['reviewer', named ? ['on', 'preset'] : ['on'], []], role);
+    for (const key of ['pi_role', 'split', 'skills', 'lens', 'mcp', 'tps', 'ui_ext', 'pi_args', 'tool', 'provider', 'effort', 'kind', 'agent', 'args', 'state_trust']) {
+      assert.equal(Object.hasOwn(entry, key), false, `${role}: ${key}`);
+    }
+    assert.deepEqual([entry.model, entry.thinking, entry.model_source, entry.thinking_source], [null, null, null, null], role);
+    const fact = panel.roles.find(p => p.role === role);
+    assert.deepEqual([fact.group, fact.places, fact.editor], ['roles', [], undefined], role);
+  }
+});
+
 test('scoped Pi places are refused individually and healthy siblings dispatch', async t => {
   const f = await fixture(t), home = f.env.HUD_HOME;
   const file = join(home, 'roles/scope-check.json');

@@ -196,6 +196,73 @@
       "comments": [],
       "created_at": "2026-11-29T18:10:42.219Z",
       "updated_at": "2026-11-29T18:10:42.219Z"
+    },
+    {
+      "number": 6,
+      "title": "Project a fully refused chain without a fabricated Pi target (I1 repair)",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "place-identity/01"
+      ],
+      "what": "Repair of place-identity/01 from milestone review j7a9d0c2a25c1e145 finding 1. Design `tmp/tasks/PLACE-IDENTITY/design.md` §4 I1 says: \"no fake primary/empty-group target\".\n\nCounterexample: a role whose only slot is an invalid browser slot, with `instructions: \"reviewer\"`. The detailed roster assignment returns `available:false, runs_on:null` but also `harness:\"pi\", pi_role:\"reviewer\"`, and `accepts_options` lists `lens`, `split` and `pi_args`. There is no Pi slot. Cause: `src/roles/resolved-place/index.ts:923` (`activeEntry?.place ?? { harness: role.harness }`) together with the `primaryFields` default `{ harness: 'pi' }` at `:418` (used at `:401`, `:800`, `:806`).\n\nFix: handle the no-resolved-target case explicitly. Keep the refusal reason and the role-level options. Advertise no harness-specific facts or options (`pi_role`, split, skills, Pi switches, `pi_args`, `kind`, model/thinking where they depend on a target). Where the external `hud_roster` shape needs a harness value, take it from the refused slot's family hint (design §2 `Refused {familyHint?}`), never an invented Pi. Delete the fake-primary default instead of adding a parallel path. hud_roster's external shape otherwise stays as it is.\n\nSize: no more than 80 changed source lines. Add a test to the existing I1 permutations in `tests/unit/role-places.test.mjs` (or the thin-mcp roster suite).",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A role whose every slot is refused (single invalid browser slot; also an all-refused Pi or CLI chain) projects available:false with its refusal reason and no Pi harness, pi_role, Pi switches or pi_args that no slot provides",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "A healthy role's roster and Roles projection is unchanged; existing I1 permutation tests still pass",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T18:39:50.180Z",
+        "job": "j18b72dd21a48953a",
+        "flow": "f18b72dd21a48953a",
+        "replay_base": "f02f221dac44eeb8b84360ad93af729281baf6c8",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T18:25:59.278Z",
+      "updated_at": "2026-11-29T18:39:50.180Z"
+    },
+    {
+      "number": 7,
+      "title": "Legacy CLI resume uses recorded or defined instructions, never the role name (I4 repair)",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "place-identity/02"
+      ],
+      "what": "Repair of place-identity/02 from milestone review j7a9d0c2a25c1e145 finding 3. Design §4 I4: supported old receipts reopen the same native worker with the recorded arguments, and nothing unset is guessed. Design §2 line 103: for supported legacy receipts, use the recorded launch fields.\n\nCounterexample: commit 28673b68 replaced the registry lookup in resume (`src/mcp/dispatch/orchestrator.ts:1740`) with `{ role: current.role, instructions: current.role === 'imp' ? 'implementer' : current.role }`. Only Pi recovers its instructions from the recorded contract (`:1741-1748`). A legacy (pre-placement-version) CLI receipt for a role whose instructions differ from its name now requests `instructions/<role>.md` in `launchPlace` (`:1598-1604`) and fails before the recorded native session reopens, even when nothing changed. Examples: a custom role `resumable` with implicit `implementer` instructions, or roles like `frontend-imp` → `frontend-implementer`.\n\nFix: for legacy CLI receipts, use the instructions the job actually recorded (worker contract or other recorded launch context) when they exist. If none were recorded, keep the pre-run behavior: use the instructions from the role definition, for the instructions name only, never for placement. Never derive the filename from the role name. If neither source exists, return an explicit diagnostic before reopening, not a missing-file launch error. Do not change versioned-receipt resume or the legacy Pi flag refusal.\n\nSize: no more than 60 changed source lines. Add a test with a legacy CLI receipt for a custom role whose name differs from its instructions. A new versioned job is not a substitute for this test.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A legacy CLI receipt for a role whose name differs from its instructions resumes the recorded native session with the recorded or defined instructions; no instructions filename is derived from the role name",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Versioned receipts and the legacy Pi flagged-receipt refusal behave as before",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T18:25:59.278Z",
+      "updated_at": "2026-11-29T18:25:59.278Z"
     }
   ]
 }

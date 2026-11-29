@@ -81,7 +81,7 @@ export interface Role extends Partial<SonicLimits> {
   members?: string[];
   synthesizer?: string;
   mcp_servers?: string[];
-  harness: 'pi' | 'bro' | 'cli';
+  harness?: RolePlace['harness'];
   run: RolePlace[];
   presets?: RolePreset[];
   preset?: string | null;
@@ -200,7 +200,7 @@ export function placeReason(
   value: unknown,
   instructions: unknown,
   requireSplit: boolean
-): { reason: string | null; harness?: 'pi' | 'bro' | 'cli'; placementFlag?: true } {
+): { reason: string | null; harness?: RolePlace['harness']; familyHint?: RolePlace['harness']; placementFlag?: true } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { reason: 'bad run places' };
   const place = value as Partial<RolePlace>;
   const harness = normalizeHarness(place.harness);
@@ -208,20 +208,20 @@ export function placeReason(
     return { reason: `unknown harness ${harnessToken(place.harness)}` };
   if (harness === 'pi') {
     const refusal = piPlacementRefusal(place.pi_args);
-    if (refusal) return { reason: refusal, placementFlag: true };
+    if (refusal) return { reason: refusal, familyHint: harness, placementFlag: true };
     const profile = place.pi_role === undefined ? implicitPiProfile(instructions) : place.pi_role;
     if (profile === undefined || typeof profile !== 'string' || !profile.trim() || badPi(place, requireSplit) || badSkills(value))
-      return { reason: 'bad pi fields' };
-    if (!isPiProfile(profile)) return { reason: piProfileError };
+      return { reason: 'bad pi fields', familyHint: harness };
+    if (!isPiProfile(profile)) return { reason: piProfileError, familyHint: harness };
   }
-  if (harness === 'cli' && (badCli(place) || skillsOf(value) !== undefined)) return { reason: 'bad cli fields' };
-  if (harness === 'bro' && (badBro(place) || skillsOf(value) !== undefined)) return { reason: 'bad bro fields' };
+  if (harness === 'cli' && (badCli(place) || skillsOf(value) !== undefined)) return { reason: 'bad cli fields', familyHint: harness };
+  if (harness === 'bro' && (badBro(place) || skillsOf(value) !== undefined)) return { reason: 'bad bro fields', familyHint: harness };
   if (
     ['model', 'thinking', 'effort'].some(
       (key) => place[key as keyof RolePlace] !== undefined && typeof place[key as keyof RolePlace] !== 'string'
     )
   )
-    return { reason: 'bad model/thinking/effort' };
+    return { reason: 'bad model/thinking/effort', familyHint: harness };
   return { reason: null, harness };
 }
 const localPlace = (harness?: RolePlace['harness']) => harness === 'pi' || harness === 'cli';
@@ -381,7 +381,7 @@ export class RefusedRoleEdit extends Error {
 }
 type LayerKind = 'bundled' | 'owner' | 'project';
 export type PlaceOrigin = Readonly<{ role: string; layerKind: LayerKind; sourceFile: string; preset: string | null; index: number; slotId: string }>;
-type RefusedSlot = Readonly<{ kind: 'refused'; origin: PlaceOrigin; diagnostic: string }>;
+type RefusedSlot = Readonly<{ kind: 'refused'; origin: PlaceOrigin; diagnostic: string; familyHint?: RolePlace['harness'] }>;
 type DefinitionSlot = RefusedSlot | Readonly<{ kind: 'place'; origin: PlaceOrigin; place: RolePlace }>;
 function normalizeRole(parsed: Record<string, unknown>, path: string, chain: (preset?: string) => RolePlace[]): Role {
   const rawInstructions = typeof parsed.instructions === 'string' ? parsed.instructions.trim() : undefined;
@@ -415,7 +415,8 @@ function normalizeRole(parsed: Record<string, unknown>, path: string, chain: (pr
     source_file: path,
   };
 }
-function primaryFields(primary: RolePlace = { harness: 'pi' }) {
+function primaryFields(primary: RolePlace | undefined) {
+  if (!primary) return {};
   return {
     harness: primary.harness,
     ...(primary.pi_role !== undefined ? { pi_role: primary.pi_role } : {}),
@@ -706,7 +707,8 @@ export function roleRegistry(
       const place = checked.reason ? undefined : normalizePlace(value as Partial<RolePlace>,
         typeof instructions === 'string' ? instructions.trim() : undefined);
       if (place) origins.set(place, origin);
-      const slot: DefinitionSlot = place ? { kind: 'place', origin, place } : { kind: 'refused', origin, diagnostic: checked.reason! };
+      const slot: DefinitionSlot = place ? { kind: 'place', origin, place }
+        : { kind: 'refused', origin, diagnostic: checked.reason!, familyHint: checked.familyHint };
       const chain = chains.get(preset);
       if (chain) chain.push(slot);
       else chains.set(preset, [slot]);
@@ -803,7 +805,7 @@ export function roleRegistry(
       const { role: name, instructions, mcp_servers, idle_grace_s, resume_s, source_file, routing, tab_visible } = file;
       role = { role: name, instructions, mcp_servers, idle_grace_s, resume_s, source_file, routing, tab_visible, presets, run: selected.run,
         can_continue: (!selected.run.length || selected.run.some((p) => p.harness !== 'bro')) && Boolean(raw.can_continue),
-        ...primaryFields(selected.run[0]!), ...(name === 'sonic' ? sonicLimits(file) : {}) };
+        ...primaryFields(selected.run[0]), ...(name === 'sonic' ? sonicLimits(file) : {}) };
     }
     const choices = stack.reduce<Role['thinking_choices']>((inherited, layer) => layer.file.thinking_choices ?? inherited, undefined);
     if (choices) role.thinking_choices = choices;
@@ -920,34 +922,36 @@ export function roleRegistry(
     }), context.disabled, overrideModel !== undefined && !inheritedModel);
     const chosen = evaluated.find((entry) => entry.state === 'active') ?? null;
     const activeEntry = chosen ?? evaluated[0];
-    const active = activeEntry?.place ?? { harness: role.harness };
+    const active = activeEntry?.place;
+    // A refused family labels the roster row only; it does not supply launch fields or options.
+    const refused = active ? undefined : definitions.get(run)?.find(slot => slot.kind === 'refused' && slot.familyHint);
     const { model, thinking } = activeEntry ?? { model: { value: null, source: null }, thinking: { value: null, source: null } };
     return { values, effective: {
       ...role,
-      harness: active.harness,
-      pi_role: active.harness === 'pi' ? (active.pi_role ?? role.instructions) : undefined,
-      split: active.harness === 'pi' ? (active.split ?? false) : undefined,
-      skills: active.harness === 'pi' ? active.skills : undefined,
-      tool: active.harness === 'bro' ? active.tool : undefined,
-      provider: active.harness === 'bro' ? active.provider : undefined,
-      effort: active.harness === 'bro' ? active.effort : undefined,
-      kind: active.harness === 'bro' ? active.kind : undefined,
-      args: active.harness === 'cli' ? active.args : undefined,
-      can_continue: active.harness === 'bro' || role.role === 'sonic' ? false : canContinue,
+      harness: active?.harness ?? (refused?.kind === 'refused' ? refused.familyHint : undefined),
+      pi_role: active?.harness === 'pi' ? (active.pi_role ?? role.instructions) : undefined,
+      split: active?.harness === 'pi' ? (active.split ?? false) : undefined,
+      skills: active?.harness === 'pi' ? active.skills : undefined,
+      tool: active?.harness === 'bro' ? active.tool : undefined,
+      provider: active?.harness === 'bro' ? active.provider : undefined,
+      effort: active?.harness === 'bro' ? active.effort : undefined,
+      kind: active?.harness === 'bro' ? active.kind : undefined,
+      args: active?.harness === 'cli' ? active.args : undefined,
+      can_continue: active?.harness === 'bro' || role.role === 'sonic' ? false : canContinue,
       model: model.value,
       thinking: thinking.value,
       model_source: model.source,
       thinking_source: thinking.source,
-      agent: active.harness === 'cli' ? active.agent : undefined,
-      ...(active.harness === 'cli' ? { state_trust: activeEntry?.state_trust } : {}),
+      agent: active?.harness === 'cli' ? active.agent : undefined,
+      ...(active?.harness === 'cli' ? { state_trust: activeEntry?.state_trust } : {}),
       accepts_options: [
         ...(role.members ? ['members', 'synthesizer'] : []),
         ...(role.role !== 'council' ? [
           'on',
           ...((role.presets?.length ?? 0) > 0 ? ['preset'] : []),
-          ...(active.harness === 'bro' ? [] : ['model', 'thinking']),
+          ...(active && active.harness !== 'bro' ? ['model', 'thinking'] : []),
         ] : []),
-        ...(role.members ? [] : active.harness === 'pi' ? [...piSwitches, 'pi_args'] : active.harness === 'bro' && active.tool === 'jev-flow' ? ['kind'] : []),
+        ...(role.members ? [] : active?.harness === 'pi' ? [...piSwitches, 'pi_args'] : active?.harness === 'bro' && active.tool === 'jev-flow' ? ['kind'] : []),
       ],
       available: chosen !== null,
       ...(chosen ? {} : {
