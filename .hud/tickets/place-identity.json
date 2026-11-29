@@ -446,6 +446,38 @@
       ],
       "created_at": "2026-11-29T20:20:42.711Z",
       "updated_at": "2026-11-29T20:53:19.397Z"
+    },
+    {
+      "number": 11,
+      "title": "Close the place boundary structurally: delete the whole-run writer arm, codec-only job.json ingress, bound Clear offers, doctor diagnostic",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Closing ticket for place-identity after review j12e502c610d93173 (third round of the same kinds; main stopped the rounds). Design: `tmp/tasks/PLACE-IDENTITY/design.md` I5-I7. Fix each kind by removing the entrance, not by patching one more site.\n\n1. Writer entrance (I5/I7): delete the whole-run and create-with-run input from the public `editPreset` and `src/roles/resolved-place/index.ts` surfaces (`role-control.ts:337-355`, `index.ts:492-498,1185-1190`). There is no production caller; migrate the remaining test callers to typed intents. Keep encoder tests that carry existing unknown keys.\n2. Reader entrance (I7): the guard stops trying to trace raw values. Instead, opening the receipt file (`jobFiles.job` or the literal `job.json`) is allowed only inside the receipt codec module and the job store's write path; any other occurrence is a violation. Migrate the offenders it finds, including `src/mcp/land-repair.ts:44,102-103` to `src/collectors/thin-jobs.ts:299-326`, to the decoded receipt. Add a self-test: a synthetic file that reads `job.json` and passes it to a helper is reported.\n3. Clear offers (I6): a Clear (quick `src/render/chain-input.ts:114` and sheet) carries the displayed default and account as offer evidence. Commit rejects it without a write if that changed (`index.ts:1267-1276` checks only targeted slots today). A successful Clear still leaves the argument unset.\n4. Doctor: when the codec returns `placement_error`, doctor shows that diagnostic and leaves the requested harness unknown instead of defaulting to Pi (`src/cli/doctor.ts:57,94-97`); STATUS evidence observed separately stays.\n\nSize: net negative source lines. Stop rule: stop and report if the guard migration in item 2 touches more than 12 files.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "The public writer accepts only typed intents; a whole-run or unoffered slot input is rejected or no longer callable",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Opening job.json outside the codec and job store is a guard violation with a self-test; land-repair and thin-jobs use the decoded receipt",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "A stale quick or sheet Clear is rejected without a write; doctor shows placement_error with an unknown harness for an unsupported receipt",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T21:05:29.826Z",
+      "updated_at": "2026-11-29T21:05:29.826Z"
     }
   ]
 }
