@@ -13,7 +13,7 @@ import { focusJobTab, hideJobTab, pinJobTab } from '../../dist/cli/panel-pane.js
 import { codexPromptReady, DIRECT_PRE_SPAWN_ERROR_CODES, parseDirectStartReply, waitDirectReady } from '../../dist/mcp/dispatch/direct-exec.js';
 import { REPORT_SETTLED_EXIT, terminalFact } from '../../dist/mcp/cli-judge.js';
 import { reapWorkerTree, rememberWorkerTree, tabTreeGrant } from '../../dist/roles/worker-tree.js';
-import { procStat } from '../../dist/utils/proc.js';
+import { isActiveProcState, procStat } from '../../dist/utils/proc.js';
 import { writeFixtureFile } from '../helpers/thin-mcp-files.mjs';
 import { assertCliStatus, cliState, cliToken, fallbackRole, fixture as baseFixture, readCloseReaped, resultValue, until, workerClient, writeCliRole } from '../helpers/thin-mcp-harness.mjs';
 
@@ -1329,6 +1329,12 @@ const args = process.argv.slice(2), [kind, op, target] = args;
 fs.appendFileSync(path + '.log', JSON.stringify(args) + '\n');
 const out = result => console.log(JSON.stringify({ result }));
 if (op === 'list') out({ [kind + 's']: s[kind + 's'] });
+else if (op === 'process-info' && args[3] === s.processInfoError?.pane) {
+  const { code, next } = s.processInfoError;
+  Object.assign(s, next);
+  process.stderr.write(JSON.stringify({ error: { code } }) + '\n');
+  process.exitCode = 1;
+}
 else if (op === 'process-info') {
   const pane = args[3];
   const info = s.processInfo?.[pane] ?? { pane_id: pane, shell_pid: s.rootShellPid ?? null, foreground_process_group_id: s.rootShellPid ?? null, foreground_processes: [] };
@@ -1429,6 +1435,53 @@ fs.writeFileSync(path, JSON.stringify(s));`;
       run: (...extra) => runReapAsync([dir, ...extra], env),
     };
   }
+
+  await t.test('process-info pane_not_found only succeeds after confirming absence', async sub => {
+    const child = spawn('/bin/sleep', ['600'], { stdio: 'ignore' });
+    sub.after(() => child.kill('SIGKILL'));
+    const start = procStat(child.pid).start;
+    const dead = spawn('/bin/true', [], { stdio: 'ignore' });
+    const deadStart = procStat(dead.pid)?.start ?? '1';
+    await once(dead, 'exit');
+    const inventory = [['tab', 'list'], ['pane', 'list'], ['agent', 'list']];
+    const otherError = 'permission_denied';
+    for (const [name, options] of Object.entries({
+      root: {}, helper: { helper: true }, live: { live: true, reason: /worker or panes remain/ },
+      changed: { keepHelper: true, reason: /recorded pane set changed/ },
+      reusedTab: { reuse: true, reason: /recorded pane set changed/ },
+      otherError: { code: otherError },
+    })) {
+      const { helper, live, keepHelper, reuse, code = 'pane_not_found', reason } = options;
+      const pane = helper ? 'helper-pane' : 'worker-pane';
+      const f = await makeDirectFixture(sub, {
+        pid: live ? child.pid : dead.pid, start: live ? start : deadStart, statusState: 'closed',
+        right: helper || keepHelper ? 'helper-pane' : '',
+      });
+      const data = JSON.parse(fs.readFileSync(f.state));
+      const helperRow = { pane_id: 'helper-pane', tab_id: 'worker-tab', launch_id: f.launchId };
+      const unrelated = data.panes.filter(p => p.tab_id !== 'worker-tab');
+      if (helper) data.panes = [...unrelated, helperRow];
+      if (keepHelper) data.panes.push(helperRow);
+      const next = { panes: unrelated, tabs: [] };
+      if (keepHelper) { next.panes = [...unrelated, helperRow]; next.tabs = data.tabs; }
+      if (reuse) {
+        next.tabs = [{ ...data.tabs[0], launch_id: 'replacement_launch' }];
+        next.panes = [...unrelated, { ...helperRow, pane_id: 'replacement-pane', launch_id: 'replacement_launch' }];
+      }
+      data.processInfoError = { pane, code, next };
+      fs.writeFileSync(f.state, JSON.stringify(data));
+      const r = await f.run();
+      assert.equal(r.status, reason || code === otherError ? 1 : 0, `${name}: ${r.stderr}`);
+      if (reason) assert.match(r.stderr, reason);
+      else if (code === otherError) assert.equal(r.stderr,
+        `hud-reap: herdr pane process-info --pane ${pane}: {"error":{"code":"${otherError}"}}\n\n`);
+      else assert.equal(r.stdout, `tree-owner ${dead.pid}:${deadStart}\nhud-reap: ${f.dir}: reaped\n`);
+      assert.deepEqual(f.calls(), [...inventory, ...(helper ? inventory : []),
+        ['pane', 'process-info', '--pane', pane], ...(code === otherError ? [] : inventory)], name);
+    }
+    assert.equal(procStat(child.pid)?.start, start, 'the live worker was not signalled');
+    assert.ok(isActiveProcState(procStat(child.pid).state));
+  });
 
   // 0) Wrong endpoint or non-fork ping refuses even when inventory is empty (no success, no tree-owner, no stop-requested)!
   {

@@ -25,6 +25,11 @@ const out = result => console.log(JSON.stringify({ result }));
 if (op === 'list') {
   if (s.quitPolls && kind === 'agent' && !--s.quitPolls) s.agents = [];
   out({[kind+'s']: s[kind+'s']});
+} else if (op === 'process-info' && s.vanish) {
+  s.panes = s.panes.filter(p => p.tab_id !== 'worker-tab');
+  s.tabs = [];
+  process.stderr.write(JSON.stringify({ error: { code: 'pane_not_found' } }) + '\n');
+  process.exitCode = 1;
 } else if (op === 'process-info') {
   const status = JSON.parse(fs.readFileSync(process.env.DIR + '/STATUS.json')), root = status.pid;
   const pane = args[3], shellPid = s.shells?.[pane] ?? s.shell;
@@ -148,6 +153,20 @@ test('reused PID is not signalled; live unstamped PID is incomplete and cannot c
     if (!stamped) { assert.match(r.stderr, /missing start time/); assert.deepEqual(f.calls(), []); }
     assert.ok(fs.existsSync(join(f.dir, 'STATUS.json.stop-requested')));
   }
+});
+
+test('pane disappearing during stock process-info is rechecked without close or tree grant', async t => {
+  const f = fixture(t, { status: null }), child = worker(t, f), end = once(child, 'exit');
+  f.put({ state: 'closed', pid: child.pid, pid_start_time: procStat(child.pid).start });
+  child.kill('SIGTERM');
+  await end;
+  const data = JSON.parse(fs.readFileSync(f.state));
+  fs.writeFileSync(f.state, JSON.stringify({ ...data, vanish: true }));
+  const r = f.run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, `hud-reap: ${f.dir}: reaped\n`);
+  const inventory = [['pane', 'list'], ['agent', 'list'], ['tab', 'list']];
+  assert.deepEqual(f.calls(), [...inventory, ['pane', 'process-info', '--pane', 'worker-pane'], ...inventory]);
 });
 
 test('recycled split or tab without its recorded pane is never closed; reaped job is a no-op', t => {

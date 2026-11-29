@@ -6,7 +6,7 @@
       "number": 1,
       "title": "hud-reap treats a pane that vanished mid-check as already gone",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -17,27 +17,34 @@
         {
           "id": 1,
           "text": "A synthetic herdr that lists the pane and then answers `pane_not_found` to process-info, with the worker process gone, makes hud-reap succeed without closing anything",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "The same race with the recorded process still live, or with a different pane set on re-inventory, still refuses",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "Other herdr errors from process-info still refuse with the existing message",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "Existing reap-tab tests pass unchanged",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T04:32:30.369Z",
+        "job": "j1dc8d006b20a80b7",
+        "flow": "f1dc8d006b20a80b7",
+        "replay_base": "9d70be0851204ef22d543b6bc388fdeb5b00a0ba",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T01:05:40.837Z",
-      "updated_at": "2026-11-29T01:05:40.837Z"
+      "updated_at": "2026-11-29T04:32:30.369Z"
     },
     {
       "number": 2,

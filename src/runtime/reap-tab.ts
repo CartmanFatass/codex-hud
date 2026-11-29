@@ -15,9 +15,18 @@ import { confirmIdleShells } from './tab-shell.js';
 import { sameTaskDirectory, tabProcessStart } from './tab-owner.js';
 
 const command = (args: string[], timeout = 15_000) => spawnSync('herdr', args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL' });
+class PaneNotFoundError extends Error {}
 function query(args: string[], timeout?: number) {
   const r = command(args, timeout);
-  if (r.status !== 0) throw Error(`herdr ${args.join(' ')}: ${r.error?.message ?? r.stderr}`);
+  if (r.status !== 0) {
+    const message = `herdr ${args.join(' ')}: ${r.error?.message ?? r.stderr}`;
+    if (r.status !== null && !r.error && args[0] === 'pane' && args[1] === 'process-info') {
+      let code: unknown;
+      try { code = JSON.parse(r.stderr.trim() || r.stdout)?.error?.code; } catch { /* Not a structured herdr reply. */ }
+      if (code === 'pane_not_found') throw new PaneNotFoundError(message);
+    }
+    throw Error(message);
+  }
   return JSON.parse(r.stdout).result;
 }
 type Row = { pane_id: string; tab_id: string; launch_id?: string; terminal_id?: string; name?: string | null; agent?: string; agent_status?: string; agent_session?: { value: string }; label?: string };
@@ -102,8 +111,8 @@ async function reapDirect(task: string, s: JobStatus | undefined, info: ReturnTy
     a.launch_id === launchId && (!terminalId || a.terminal_id === terminalId) &&
     (!expectedSession || expectedSession === a.agent_session?.value));
   let verifiedUnnamedRoot = false;
-  async function inspect() {
-    if (alreadyReaped(task)) return null;
+  async function inspect(vanishedFromTab?: string) {
+    if (!vanishedFromTab && alreadyReaped(task)) return null;
     const freshInfo = session(task);
     checkLaunchStamp(task, freshInfo, expectedLaunch);
     const fresh = primary(task);
@@ -119,6 +128,9 @@ async function reapDirect(task: string, s: JobStatus | undefined, info: ReturnTy
     if (!target) {
       if (alive() || selected.length || agents.some(a => a.launch_id === launchId))
         refuse('recorded target missing but worker or panes remain');
+      if (vanishedFromTab && (tabs.some(t => t.tab_id === vanishedFromTab) ||
+          [...panes, ...agents].some(p => p.tab_id === vanishedFromTab || ids.includes(p.pane_id))))
+        refuse('recorded pane set changed; not closing');
       if (!freshInfo.HERDR_SOCKET_PATH || herdrEndpoint() !== freshInfo.HERDR_SOCKET_PATH || !(await isHudHerdrFork()))
         refuse('herdr endpoint could not verify absence; not closing');
       return null;
@@ -129,7 +141,8 @@ async function reapDirect(task: string, s: JobStatus | undefined, info: ReturnTy
     const orch = panes.find(p => p.pane_id === info.ORCH) ?? agents.find(a => a.name && a.name === info.ORCH);
     if (ids.includes(info.ORCH) || orch?.tab_id === tab) refuse(`TAB ${tab} is the orchestrator tab; not closing`);
     if (selected.some(p => p.launch_id !== launchId)) refuse('pane launch_id mismatch; not closing');
-    if (selected.some(p => p.pane_id !== left && p.pane_id !== right)) refuse('recorded pane set changed; not closing');
+    // A process-info miss permits an absence check only, not closing a surviving split.
+    if (vanishedFromTab || selected.some(p => p.pane_id !== left && p.pane_id !== right)) refuse('recorded pane set changed; not closing');
     const rootPane = selected.find(p => p.pane_id === left);
     const helperPane = right ? selected.find(p => p.pane_id === right) : undefined;
     // Under close_on_zero on a split tab, a clean root-only exit removes LEFT and leaves only helper RIGHT.
@@ -158,7 +171,13 @@ async function reapDirect(task: string, s: JobStatus | undefined, info: ReturnTy
       refuse('foreign agent in recorded pane or binding changed; not closing');
     // Verify the root pane's process matches our recorded direct-exec PID/start (never close a restored/respawned shell after handoff).
     if (rootPane) {
-      const proc = query(['pane', 'process-info', '--pane', left!])?.process_info;
+      let proc;
+      try { proc = query(['pane', 'process-info', '--pane', left!])?.process_info; }
+      catch (error) {
+        if (!(error instanceof PaneNotFoundError)) throw error;
+        await inspect(tab);
+        return null;
+      }
       if (proc?.pane_id !== left) refuse('root pane process info unavailable; not closing');
       if (alive()) {
         if (proc.shell_pid !== pid) refuse('root pane process does not match direct-exec launch; not closing');
@@ -242,7 +261,14 @@ async function reapDirect(task: string, s: JobStatus | undefined, info: ReturnTy
     // Never whole-tab close while a non-agent foreground program runs in the helper, or without positive helper-shell proof.
     const settleDeadline = performance.now() + 1_000;
     for (;;) {
-      const check = checkHelperIdle(state.tab);
+      let check;
+      try { check = checkHelperIdle(state.tab); }
+      catch (error) {
+        if (!(error instanceof PaneNotFoundError)) throw error;
+        await inspect(state.tab);
+        if (!alreadyReaped(task)) console.log(`tree-owner ${pid}:${start}`);
+        return;
+      }
       if (check.ok) break;
       const remaining = Math.ceil(settleDeadline - performance.now());
       if (!check.retryable || remaining <= 0) emitOwnerAndRefuse(check.reason);
@@ -285,8 +311,8 @@ async function reap(task: string, after?: number, expectedLaunch?: string) {
   const expectedSession = s?.session_file || s?.agent_session_id;
   const matches = (a: Row) => Boolean(info.PRIMARY && a.name === info.PRIMARY && a.pane_id === left &&
     (!expectedSession || expectedSession === a.agent_session?.value));
-  function inspect(allowExitedForeground = false) {
-    if (alreadyReaped(task)) return null;
+  function inspect(allowExitedForeground = false, requireAbsent = false) {
+    if (!requireAbsent && alreadyReaped(task)) return null;
     const fresh = primary(task);
     if (fresh?.pid !== pid || fresh?.pid_start_time !== start || JSON.stringify(session(task)) !== JSON.stringify(info))
       refuse('launch or worker identity changed; cleanup incomplete');
@@ -303,7 +329,7 @@ async function reap(task: string, after?: number, expectedLaunch?: string) {
     if (info.TAB && (!info.TAB_NAME || target.label !== info.TAB_NAME)) refuse(`TAB ${tab} name changed or missing; not closing`);
     const orch = panes.find(p => p.pane_id === info.ORCH) ?? agents.find(a => a.name && a.name === info.ORCH);
     if (ids.includes(info.ORCH) || orch?.tab_id === tab) refuse(`TAB ${tab} is the orchestrator tab; not closing`);
-    if (selected.length !== ids.length || ids.some(id => !selected.some(p => p.pane_id === id))) refuse('recorded pane set changed; not closing');
+    if (requireAbsent || selected.length !== ids.length || ids.some(id => !selected.some(p => p.pane_id === id))) refuse('recorded pane set changed; not closing');
     if (agents.some(a => (ids.includes(a.pane_id) || info.TAB && a.tab_id === tab || info.PRIMARY && a.name === info.PRIMARY) &&
       (!matches(a) || a.tab_id !== tab))) refuse('foreign agent in recorded pane or binding changed; not closing');
     const agent = agents.find(matches);
@@ -313,7 +339,13 @@ async function reap(task: string, after?: number, expectedLaunch?: string) {
     for (const p of selected) {
       const kind = s?.harness === 'cli' ? s.agent : info.PRIMARY ? 'pi' : undefined;
       if (p.agent && (!agent || agent.pane_id !== p.pane_id || p.agent !== kind)) refuse('unidentified agent in recorded pane; not closing');
-      const proc = query(['pane', 'process-info', '--pane', p.pane_id])?.process_info;
+      let proc;
+      try { proc = query(['pane', 'process-info', '--pane', p.pane_id])?.process_info; }
+      catch (error) {
+        if (!(error instanceof PaneNotFoundError)) throw error;
+        inspect(allowExitedForeground, true);
+        return null;
+      }
       if (proc?.pane_id !== p.pane_id || !tabProcessStart(task, p.pane_id, tab, proc.shell_pid, info.LAUNCH) || !Array.isArray(proc.foreground_processes))
         refuse('pane launch ownership unverified; not closing');
       shells.push({ pane: p.pane_id, pid: proc.shell_pid, group: proc.foreground_process_group_id, foreground: proc.foreground_processes });
