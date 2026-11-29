@@ -52,7 +52,8 @@ test('Project frames: real synthetic project, roles, agents, credentials, STATE 
   assert.equal(f.data.next[0].value, 'NATIVE-TREE: native subagents on Home beside package lanes');
   assert.match(f.data.docs[1].path, /2026-11-12-review.md$/);
   const first = (name) => f.data.roles.find((r) => r.role === name);
-  assert.deepEqual(first('imp').places, [{ harness: 'pi', label: 'pi', model: 'openai/gpt-6.2-sol', thinking: 'high', inheritedThinking: true, state: 'active', provider: 'openai',
+  // The fixture has no Pi discovery cache: a profile model's slash alone is not provider evidence.
+  assert.deepEqual(first('imp').places, [{ harness: 'pi', label: 'pi', model: 'openai/gpt-6.2-sol', thinking: 'high', inheritedThinking: true, state: 'active', provider: null,
     piModel: { current: 'openai/gpt-6.2-sol', isDefault: true, defaultId: 'openai/gpt-6.2-sol', defaultSource: 'from pi role', defaultOff: false } }]);
   assert.deepEqual(
     f.data.control.find((r) => r.label === 'invalid'),

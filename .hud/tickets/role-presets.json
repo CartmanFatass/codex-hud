@@ -610,7 +610,7 @@
       "number": 14,
       "title": "Pi place identity: an explicit provider is never overridden by parsing the model ID",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -625,29 +625,36 @@
         {
           "id": 1,
           "text": "`--provider openrouter --model anthropic/claude-fixture` resolves to OpenRouter in argv, roster classification, receipt and quota key",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "Disabling direct Anthropic does not refuse the OpenRouter place",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "A one-job model override on a provider-pinned place keeps `--provider` in argv",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "Without `--provider`, a prefix counts as provider only when Pi is configured with it",
-          "done": false
+          "done": true
         },
         {
           "id": 5,
           "text": "docs/reference.md states the rule in one or two sentences",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T05:23:37.509Z",
+        "job": "j7d085c8cd0a47ec8",
+        "flow": "f7d085c8cd0a47ec8-2",
+        "replay_base": "aa9f70978510b268cd661ab3f759f4932d91ec56",
+        "gates": 5
+      },
       "comments": [
         {
           "at": "2026-11-29T04:51:21.230Z",
@@ -656,7 +663,7 @@
         }
       ],
       "created_at": "2026-11-29T04:50:59.708Z",
-      "updated_at": "2026-11-29T04:51:21.230Z"
+      "updated_at": "2026-11-29T05:23:37.509Z"
     }
   ]
 }
