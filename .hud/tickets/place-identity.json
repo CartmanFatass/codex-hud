@@ -45,7 +45,7 @@
       "number": 2,
       "title": "Launch, reserve and resume from the resolved attempt",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "done",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -58,17 +58,24 @@
         {
           "id": 1,
           "text": "I3: for base/preset/`on`/override × advisor/council/ordinary × eligible fallbacks, the reservation, attempt, argv and receipt agree on the identity tuple, profile, final effort, options and keys; no placement flag reaches argv; derived request keys agree across provider-case variants and differ across accounts or local IDs",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "I4: new and supported old receipts reopen the same native worker with the recorded arguments and identity regardless of current roles or list spelling; any flagged legacy Pi receipt refuses before input; an unset model is never guessed",
-          "done": false
+          "done": true
         }
       ],
+      "landing": {
+        "at": "2026-11-29T17:45:16.321Z",
+        "job": "j7b66b3d911244467",
+        "flow": "f7b66b3d911244467-2",
+        "replay_base": "b74dff0822a57f8c76a2db8141ad9b28fb8cebd3",
+        "gates": 5
+      },
       "comments": [],
       "created_at": "2026-11-29T14:55:37.562Z",
-      "updated_at": "2026-11-29T14:55:37.562Z"
+      "updated_at": "2026-11-29T17:45:16.321Z"
     },
     {
       "number": 3,

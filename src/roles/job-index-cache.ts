@@ -7,7 +7,7 @@
  */
 import * as fs from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
-import { decodeJobPlacement } from './resolved-place/attempt.js';
+import { decodeJobPlacement } from './resolved-place/index.js';
 import { writePrivateFile } from '../utils/atomic-fs.js';
 
 export const JOB_ID_RE = /^j[0-9a-f]{16}$/;

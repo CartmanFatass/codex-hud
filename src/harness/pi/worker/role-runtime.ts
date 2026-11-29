@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { matchesPiModel } from '../../../roles/resolved-place/identity.js';
+import { matchesPiModel } from '../../../models/pi-identity.js';
 import { selectionAdvisorInstructions } from '../../../roles/selection-advisor-prompt.js';
 import { sessionProtocolTools, sonicProtocolTools, type WorkerContract } from './contract.js';
 import type { WorkerPi } from './host.js';

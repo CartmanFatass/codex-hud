@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { resolveCliThinking, SHIPPED_MODELS_CATALOG } from '../models/catalog.js';
 import { isModelToken, readModelListCache } from '../roles/model-discovery.js';
 import type { RolePlace } from '../roles/exhausted.js';
-import { piModelKey, matchesPiModel } from '../roles/resolved-place/identity.js';
+import { piModelKey, matchesPiModel } from '../models/pi-identity.js';
 
 const piLevels = SHIPPED_MODELS_CATALOG.harnesses.pi.thinking;
 const thinkingOrder = SHIPPED_MODELS_CATALOG.thinkingOrder;

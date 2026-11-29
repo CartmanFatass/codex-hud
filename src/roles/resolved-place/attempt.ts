@@ -90,7 +90,8 @@ export function decodeJobPlacement(raw: unknown): unknown {
       return unsupported(job);
     return projectAttempt(job, a);
   }
-  const rawPlace = job.place ?? job.bro ?? job.jev ?? (job.cli && { harness: 'cli' as const, agent: job.cli.agent });
+  // Some old receipts carry CLI turn metadata without any recorded launch place.
+  const rawPlace = job.place ?? job.bro ?? job.jev;
   if (!rawPlace) return job;
   const place: RolePlace = { ...rawPlace, harness: !job.place && (job.bro || job.jev) || String(rawPlace.harness) === 'jev' ? 'bro' : rawPlace.harness,
     model: (job.model !== undefined ? job.model : rawPlace.model) ?? undefined,

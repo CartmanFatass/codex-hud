@@ -186,8 +186,10 @@ test('prewalk reservation and scout receipts project ordered scout outcomes; bro
   execFileSync(process.execPath, ['--input-type=module', '-e', `
     import { reservePrewalk } from ${JSON.stringify(new URL('../../dist/mcp/prewalk-flow.js', import.meta.url).href)};
     const [id, root, scouts] = process.argv.slice(1);
-    reservePrewalk({ job: id, role: 'imp', project_root: root }, 'mcp',
-      { launch: { cwd: root, args: {}, chain: { run: [] } }, scouts: JSON.parse(scouts) });
+    reservePrewalk({ job: id, role: 'imp', project_root: root }, 'mcp', {
+      launch: { cwd: root, args: {}, chain: { role: 'imp' }, plan: { candidates: [], effective: { places: [], exhausted: [] } } },
+      scouts: JSON.parse(scouts),
+    }, []);
   `, id, root, JSON.stringify(scouts)], { env });
   assert.deepEqual(read(id).metro.stations.map((s) => s.id), ['code', 'plan', 'target']);
   const index = join(flows, id, 'index.json');

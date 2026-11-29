@@ -1379,11 +1379,11 @@ test('unattended cancel stops a paused or working run without signalling, keeps 
   const wNext = await u.ticketJob(nextFlow, 'sample/03');
   assert.ok(wNext);
 
-  // Also verify `hud unattended cancel <run>` cancels a working run directly and returns cancelled state.
+  // The CLI waits only briefly for the runner to observe the cancellation request.
   const cliCancelWorking = u.cmd('cancel', nextFlow);
   assert.equal(cliCancelWorking.cancelled.flow, nextFlow);
-  assert.equal(cliCancelWorking.cancelled.state, 'cancelled');
-  assert.equal(f.flow(nextFlow).state, 'cancelled');
+  assert.ok(['working', 'cancelled'].includes(cliCancelWorking.cancelled.state));
+  assert.equal((await f.end(nextFlow)).state, 'cancelled');
   assert.equal(fs.existsSync(join(f.dir(wNext), 'STATUS.json.stop-requested')), false);
 });
 
@@ -1490,7 +1490,10 @@ test('rewritten report after settlement cannot wait forever in judgeSettlement o
   const sentAt = new Date(Date.now() - 2_000).toISOString();
   const settledAt = new Date().toISOString();
   const turn = { seq: 1, sent_at: sentAt, report_sig: null };
-  writeFixtureFile(join(dir, 'job.json'), JSON.stringify({ ...jobReceipt, cli: { agent: 'claude' } }));
+  // Emulate the legacy CLI settlement receipt, rather than editing the compatibility fields of a versioned Pi launch.
+  const { placement: _placement, place_key: _placeKey, ...legacy } = jobReceipt;
+  writeFixtureFile(join(dir, 'job.json'), JSON.stringify({ ...legacy, place: { harness: 'cli', agent: 'claude' },
+    cli: { agent: 'claude' }, model: 'synthetic-claude', thinking: null }));
   writeFixtureFile(join(dir, 'turn.json'), JSON.stringify(turn));
   writeFixtureFile(join(dir, 'report.md'), 'Initial settled report.\nBlockers: none\nRemoves: none\n');
   const origSig = reportSignature(dir);

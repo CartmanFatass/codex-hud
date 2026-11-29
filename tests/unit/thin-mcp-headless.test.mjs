@@ -235,7 +235,10 @@ test('Pi resumes with extra args but refuses any legacy placement flag before la
   }
 });
 
-test('the Pi worker checks qualified and bare local IDs and effort against native session evidence', () => {
+test('the Pi worker checks qualified and bare local IDs and effort against native session evidence', t => {
+  const inherited = process.env.HUD_RESUME_SESSION_ID;
+  delete process.env.HUD_RESUME_SESSION_ID;
+  t.after(() => { if (inherited !== undefined) process.env.HUD_RESUME_SESSION_ID = inherited; });
   const observed = { provider: 'lab', id: 'A/B:High' };
   const check = (model, thinking = 'high', native = observed) => {
     const handlers = new Map();
