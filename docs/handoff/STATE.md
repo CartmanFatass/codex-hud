@@ -22,13 +22,13 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
     - queue-land/01-03, run qa60b15a16a0935b8 (01 waits on review-process, 02 on notices/01).
   - Dispatch deep review: dispatch it once place-identity lands. Include scouts and helper Sonics having no cap, and
     the one-off agy preflight failure (jacfa0569d7c8d1a3).
-  - **Owner request:** choose the cuts in `tmp/tasks/DESIGN-REVIEW/owner-cuts.md` (18 rows, main's recommendation
+  - **Owner request:** choose the cuts in `tmp/tasks/DESIGN-REVIEW/owner-cuts.md` (19 rows, main's recommendation
     per row; N3 and Q6 need spec sentences approved).
   - place-identity/01-03 (design `tmp/tasks/PLACE-IDENTITY/design.md`, cut C only): run q3035dad6f0596931.
     role-presets/20-21 and repair-route/04 are wontfix as superseded.
   - review-process/01-02: run q1e846ab88c623a05.
-  - worker-guard/01-04 landed: oracle writes `tmp/tasks` only with the native write tool. 05 refuses any compound
-    Bash command that contains a write (D-2026-11-29-08), run q7ce1963f00dd311c.
+  - worker-guard/01-05 landed; run stopped at the third bypass of the same kind (D-2026-11-29-09). Oracle writes
+    `tmp/tasks` only with the native write tool. The guard's next step is the owner's choice (owner-cuts G1).
   - dispatch-fixes/01 (a herdr preflight timeout is retried, not reported as a wrong fork): run q67cc498ff1c3f7a4.
     queue-land/04 landed (93ccacc7); queue-land/01-03 rerun after dispatch-fixes lands, without re-adopting j7da30f71aafc68da.
   - Settings: repairs on plain `sol`, `frontier-imp` paused; Sonic even pool (deepseek, qwen); machine cap 4, sonic

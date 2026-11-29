@@ -63,6 +63,12 @@ separately attested owner decision. Short refs `DD.NN` expand to `D-2026-11-DD-N
   simple command writing to `/tmp`, `/dev/shm` or the job directory. A compound or substituted command that
   contains a write is refused, because a single check across segments cannot see paths that earlier segments
   move (review jfe09919436a192cc). Ticket worker-guard/05.
+- **D-2026-11-29-09** (workflow; oracle guard): Main, at the third escalation of the same kind (run
+  q7ce1963f00dd311c, review j1f97183c1f6f4f22): `ls docs | xargs -n 1 rm` passes the base read-only Bash classifier,
+  in every read-only mode, and has since 9d816cb8 (2026-11-25). The run is stopped, and no further pattern repairs go
+  out. The Bash guard stays a pattern-matching backstop against accidental writes (spec §4), not a sandbox. Whether to
+  add a real read-only boundary (for example bwrap) or keep the backstop with a narrow `xargs` fix is the owner's
+  choice (owner-cuts G1).
 
 ## 2026-11-28
 
