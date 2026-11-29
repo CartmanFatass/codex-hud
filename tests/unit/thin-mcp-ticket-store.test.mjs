@@ -103,11 +103,13 @@ test('ticket edits preserve approved removal entries except for home paths, and 
   const comma = 'Old Chart, including Header (A, B).';
   const link = `Legacy chart link (file://${home}/Chart)`;
   const storedLink = 'Legacy chart link (~/Chart)';
-  const outsideLink = 'file:///opt/x';
-  const what = `${link} and ${outsideLink}`;
-  const storedWhat = `${storedLink} and ${outsideLink}`;
+  const outsideLinks = ['file:///opt/x', `file://${home},archive/Chart`, `file://${home};backup/Chart`];
+  const links = [link, ...outsideLinks, `file://${home}`];
+  const storedLinks = [storedLink, ...outsideLinks, '~'];
+  const what = links.join(' and ');
+  const storedWhat = storedLinks.join(' and ');
   const { tickets: [first] } = await call('add', { tickets: [
-    { ...draft('With array'), approved_removals: [...array, link, outsideLink], what },
+    { ...draft('With array'), approved_removals: [...array, ...links], what },
     { ...draft('With string'), approved_removals: `${comma} ${home}/Chart` },
   ] });
   const checkJson = expected => {
@@ -117,9 +119,9 @@ test('ticket edits preserve approved removal entries except for home paths, and 
     assert.deepEqual(doc.tickets.map(ticket => ticket.approved_removals), expected);
     return doc;
   };
-  const withLinks = [...entries, storedLink, outsideLink];
+  const withLinks = [...entries, ...storedLinks];
   assert.equal(checkJson([withLinks, [`${comma} ~/Chart`]]).tickets[0].what, storedWhat);
-  await call('update', { ticket: 2, approved_removals: [...array, link, outsideLink], what });
+  await call('update', { ticket: 2, approved_removals: [...array, ...links], what });
   await call('update', { ticket: 1, approved_removals: `${comma}; Next  Entry.\r\nLast Entry ${home}/Last` });
   const doc = checkJson([[comma, ' Next  Entry.', 'Last Entry ~/Last'], withLinks]);
   const record = doc.tickets[1];
@@ -490,6 +492,11 @@ test('none-theme/01 Markdown repair ref survives both fallback readers and queue
     await f.call('hud_tickets', { op: 'run', cancel: true, run: flow, cwd: f.root });
     assert.equal((await f.end(flow)).state, 'cancelled');
   }
+});
+
+test('bare home paths keep their prose punctuation boundaries', () => {
+  assert.equal(normalizeHomePaths('/home/example,archive/Chart and /home/example;backup/Chart in /home/example.', '/home/example'),
+    '~,archive/Chart and ~;backup/Chart in ~.');
 });
 
 test('hud_tickets add/update/comment and land-written ticket comments normalize $HOME paths to ~/ while leaving paths outside $HOME verbatim', { timeout: 25_000 }, async t => {

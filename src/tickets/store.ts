@@ -131,10 +131,11 @@ export function normalizeHomePaths(value: string, homeDir?: string): string {
   const sepPattern = sep === '\\' ? '[/\\\\]' : '\\/';
   let result = value;
   for (const home of homes) {
-    const pattern = new RegExp(
-      `(?<![A-Za-z0-9_.\\-~\\/\\\\])(?:file://)?${escapeRegExp(home)}(?=${sepPattern}|$|[\\s)\\]}"'\`>,;:?!]|\\.(?=$|[\\s)\\]}"'\`>,;:?!]))`,
-      'g',
-    );
+    const path = escapeRegExp(home);
+    // Prose punctuation such as a comma can continue a directory name in a file URL.
+    const fileUrl = `file://${path}(?=${sepPattern}|$|[\\s)\\]}"'\`>])`;
+    const barePath = `${path}(?=${sepPattern}|$|[\\s)\\]}"'\`>,;:?!]|\\.(?=$|[\\s)\\]}"'\`>,;:?!]))`;
+    const pattern = new RegExp(`(?<![A-Za-z0-9_.\\-~\\/\\\\])(?:${fileUrl}|${barePath})`, 'g');
     result = result.replace(pattern, '~');
   }
   return result;

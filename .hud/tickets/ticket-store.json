@@ -568,6 +568,53 @@
       "comments": [],
       "created_at": "2026-11-29T13:17:14.983Z",
       "updated_at": "2026-11-29T13:27:59.724Z"
+    },
+    {
+      "number": 13,
+      "title": "file:// home-path rewrite must not match sibling directories that start with the home name",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "repairs": [
+        "ticket-store/12"
+      ],
+      "what": "Milestone review j8e5ee6f551d5084b of ticket-store/12 (commit 6f0a6e44). Main's earlier ruling still applies: a narrow fix inside the shared helper, no new mechanism.\n\n`normalizeHomePaths` in `src/tickets/store.ts` (about 131-141) puts the optional `(?:file://)?` prefix in front of the bare-path pattern. That pattern's right boundary includes prose punctuation (`,;:?!` etc.). As a result a `file://` URL in a sibling directory outside $HOME is rewritten: with home `/home/example`, `file:///home/example,archive/Chart` becomes `~,archive/Chart` and `file:///home/example;backup/Chart` becomes `~;backup/Chart`. Before 6f0a6e44 both were left alone. Lead verified both with a probe against dist.\n\nFix: in the `file://` case, rewrite only when the home path is followed by a path separator, the end of the string, or a character that cannot appear in a URI path (whitespace or a closing quote/bracket/`>`). It must not rewrite when `,` `;` `:` or another path-legal character continues the directory name. Keep the bare-path behavior exactly as it is today: a bare `/home/example,archive/Chart` still becomes `~,archive/Chart`, the existing prose boundary. Do not decode or canonicalize URIs.\n\nTests: add the two comma/semicolon sibling URLs to the stored-bytes add/update regression in `tests/unit/thin-mcp-ticket-store.test.mjs`, next to the existing under-home `file:///home/example/Chart` → `~/Chart` and outside-home `file:///opt/x` cases. Also add a direct helper test showing that the bare-path behavior is unchanged.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "`file:///home/example,archive/Chart` and `file:///home/example;backup/Chart` are stored verbatim on add and update (synthetic home `/home/example` or the fixture's temporary home)",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "`file:///home/example/Chart` is still stored as `~/Chart`; `file:///home/example` alone is still stored as `~`; `file:///opt/x` is still verbatim",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "Bare-path normalization output is unchanged for existing cases, including prose punctuation after the home path",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "npm test, npm run test:mjs and check:fixtures pass",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-29T13:45:33.959Z",
+        "job": "jd2049c0efe047aa4",
+        "flow": "fd2049c0efe047aa4",
+        "replay_base": "414f3cf84e9723849a6e104a5b7ec86b25adbbf7",
+        "gates": 5
+      },
+      "comments": [],
+      "created_at": "2026-11-29T13:33:19.915Z",
+      "updated_at": "2026-11-29T13:45:33.959Z"
     }
   ]
 }
