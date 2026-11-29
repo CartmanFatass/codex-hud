@@ -221,6 +221,40 @@
       "comments": [],
       "created_at": "2026-11-29T17:35:21.544Z",
       "updated_at": "2026-11-29T17:35:21.544Z"
+    },
+    {
+      "number": 7,
+      "title": "Every settlement producer publishes the observed report signature through commitSettlement",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "notices/03"
+      ],
+      "what": "Prerequisite for the queue-land verifier, found by stop jb903aa2826bdcd28. This is the second producer gap found that way (the first was native Pi tabs, fixed by queue-land/04), so this ticket covers every producer, not just the ones named. Standard: ARCHITECTURE §8 (evidence bound to subject and turn; never an inferred verdict).\n\nFirst inventory every code path that settles a job with a report (sets `output_written`/closed or publishes `report.md`) and list them in the report. Known: headless Pi `done.json`; native Pi tabs (queue-land/04); CLI turns; council main synthesis (`src/mcp/dispatch/council.ts:114,129`, `src/mcp/council-settle.ts:166-193`); browser runner (`src/runtime/browser-runner.ts:36-52,123`); watcher Sonic salvage (`src/runtime/watch-runtime.ts:689-700`). Each one reads the bytes it publishes or settles once from a single fd (`utils/atomic-fs.ts`) and passes the existing `mtimeMs:size:sha256` signature to notices/03's `commitSettlement` as evidence, stored in the existing `declared_report_sig` field. The writer computes it from what it wrote or observed; no reader infers it. Use the shared formatter in `src/roles/cli-turn.ts`. No new field, no new report format. Receipts written before this keep reading as they do today.\n\nOut of scope: the verifier itself (queue-land/05), the cold archive.\n\nSize: about 80 source lines, and one test per producer family driving a real settlement. A table test lists every producer from the inventory and fails if a settling path has no signature. Stop rule: stop and report if a producer cannot know the bytes it settled without a new lifecycle store.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "The report lists every settling code path, and a table test covers each one",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Council main synthesis, browser runner, Sonic salvage, CLI, headless and native Pi settlements each record in declared_report_sig the signature of exactly the bytes they settled",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Receipts without the field read as before; no reader computes a verdict from the current file",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T17:52:30.406Z",
+      "updated_at": "2026-11-29T17:52:30.406Z"
     }
   ]
 }

@@ -16,10 +16,13 @@ Older handoffs: [2026-11-03 to 11-14](archive/STATE-2026-11-03-to-11-14.md), [20
     Merged refactor runs, each with a bounded escalation rule (repair only on a named violated property):
     - notices, run qa7cd61086c106006: 01 landed, 03 running. 02 was too large (estimate 515-585 lines, cap 450) and is
       split into 04 (QA codec and one answer plan), 05 (rights and request views) and 06 (bounded FIFO and quiet tick).
+      07 (all producers sign settlements) follows 03.
       When 03 settles, run `notices` again; 02 is wontfix, so the stopped jobs j1e06eb78499a0a13 and j320f8a360f02a4f5
       are not adopted. The `hud-notify` unpublished-question lane stays as one named exception (owner cut N8).
     - projection/01-03, run q07eb350093bb13ac (03 waits on notices/04);
-    - queue-land/01-03, rerun qda94ec55e5a5fa75 (failed job j7da30f71aafc68da dropped as pre-launch).
+    - queue-land: 01 stopped twice at the producer boundary (council, browser and Sonic salvage settle unsigned) and is
+      replaced by 05, blocked on notices/07 (every settlement producer signs through commitSettlement, after notices/03).
+      02-03 wait on 05. Run `queue-land` again once notices/07 lands.
   - Dispatch deep review: dispatch it once place-identity lands. Include scouts and helper Sonics having no cap, and
     the one-off agy preflight failure (jacfa0569d7c8d1a3).
   - **Owner request:** choose the cuts in `tmp/tasks/DESIGN-REVIEW/owner-cuts.md` (19 rows, main's recommendation

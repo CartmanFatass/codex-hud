@@ -6,7 +6,7 @@
       "number": 1,
       "title": "Read and judge one complete settled report: one turn-bound verifier and one declaration codec",
       "kind": "impl",
-      "status": "ready-for-agent",
+      "status": "wontfix",
       "role": "imp",
       "owner_try": false,
       "live_try": "none",
@@ -39,10 +39,15 @@
           "at": "2026-11-29T16:37:55.115Z",
           "author": "main",
           "text": "Main 2026-11-29: attempt j422fc2f8549016a9 stopped correctly at the writer boundary (native Pi tabs persisted no report signature). queue-land/04 adds the signature in `declared_report_sig`; resume this slice against that receipt. Native Pi tabs need the signature match too; a timestamp window alone is not proof."
+        },
+        {
+          "at": "2026-11-29T17:53:01.708Z",
+          "author": "main",
+          "text": "Replaced by queue-land/05 after stop jb903aa2826bdcd28 (council, browser and Sonic salvage settle without a signature; notices/07 adds it for every producer)."
         }
       ],
       "created_at": "2026-11-29T15:43:23.776Z",
-      "updated_at": "2026-11-29T16:37:55.115Z"
+      "updated_at": "2026-11-29T17:53:01.708Z"
     },
     {
       "number": 2,
@@ -54,7 +59,7 @@
       "live_try": "none",
       "approved_removals": [],
       "blocked_by": [
-        "queue-land/01",
+        "queue-land/05",
         "notices/01"
       ],
       "what": "Design review, queue-land area. Merged from `queue-land/oracle.md` §5 ticket 2 and `queue-land/carbon.md` ticket 3 (I8 approval fencing, I9). Standard: ARCHITECTURE §8.\n\nEvery automatic queue, flake or composed `check -> land` publication carries a complete, current judgement of exactly its report job, turn, source head and worktree, from ticket 1's verified record, and `startLand` compares it under the land lock. A repair changes the subject and never inherits approval. A missing named owner counts as unknown. Legacy promoted jobs whose turn evidence is missing hand back instead of auto-landing, under the unknown-is-not-clear rule; reports and modern settlement are untouched. A receipt write failure before admission means no publish, and after `publish_pending` there is no automatic replay. Once `git merge --ff-only` has updated the base ref, the member receipts and the queue record the published `landed_sha` even when the later records, `after` or push steps fail, and they surface that error instead of hiding the landed commit. Every subprocess run under `land-queue` or `main-checkout` has a finite deadline, and all LandFlow and TicketQueue readers share one cap. Manual held lands stay explicit. Trains, post-fast-forward records and the two-repair bound stay as they are.\n\nSize: about 220 changed or new lines, and 6-8 tests: a report-only race under the lock, a flake SHA race, a repair on the same SHA with a new report, a missing owner, a read-only or indeterminate receipt, a real fast-forward followed by a post-publish failure, and a hung-push timeout. Stop rule: stop and report if this needs a new transaction log, a cross-root Git transaction, changes to the custodian or reaper, or a change to the lease wire format.",
@@ -75,9 +80,15 @@
           "done": false
         }
       ],
-      "comments": [],
+      "comments": [
+        {
+          "at": "2026-11-29T17:53:01.728Z",
+          "author": "main",
+          "text": "Verifier is now queue-land/05."
+        }
+      ],
       "created_at": "2026-11-29T15:43:23.776Z",
-      "updated_at": "2026-11-29T15:43:23.776Z"
+      "updated_at": "2026-11-29T17:53:01.728Z"
     },
     {
       "number": 3,
@@ -89,7 +100,7 @@
       "live_try": "none",
       "approved_removals": [],
       "blocked_by": [
-        "queue-land/01"
+        "queue-land/05"
       ],
       "what": "Design review, queue-land area. Merged from `queue-land/oracle.md` §5 ticket 3 and `queue-land/carbon.md` ticket 2 (I4-I6) plus ticket 3 (I7, and I8's required-step resume). Standard: ARCHITECTURE §8.\n\nFor an observed `(root, ticket, lineage, job/report subject)`, one obligation decides exclusion, the offered action and the retention pins. Unify `itemClosed`/`ticketClosed`, `readOpenHolds` and `pinnedQueueJobs` in `src/unattended/state.ts`. A missing ticket file keeps the hold (unknown), a proved manual landing turns it into evidence only, and a successor replaces the claim instead of doubling it. Every ticket ref and ticket read goes through `src/tickets/store.ts`, including archives; delete the external re-parsers (`collectors/ticket-evidence.ts` targetKey, `mcp/local-tickets.ts`, `collectors/thin-jobs.ts`). Invalid or truncated files fail closed locally. A reply applies only to the offered item or pause it answers. Each advertised reply names its request; an ID-less reply is still accepted when it is unambiguous, and an ambiguous ID-less reply is refused with the request id to use. A composed workflow cannot resume past a failed required step without retrying it. Terminal `q*` runs with `task: true` clear their `task.json` and prune normally. A refused or throwing unattended admission writes `unattended-runs.json` zero times and does not wake itself. Read-only inspection never releases a hold.\n\nDo not change accept-escalation resume (review-process/02).\n\nSize: about 300 changed or moved lines (net -120 to 0), and 8 tests (a matrix of ordinary/unattended × unknown/confirmed × failed/superseded, a delayed answer, archive refs, retention after a manual land, a live `waitUntilFs` refusal, `task: true` retention). Stop rule: stop and report beyond 400 lines, if all external Markdown readers would have to be rewritten, or if global scan completeness needs a new durable index.",
       "acceptance": [
@@ -109,9 +120,15 @@
           "done": false
         }
       ],
-      "comments": [],
+      "comments": [
+        {
+          "at": "2026-11-29T17:53:01.780Z",
+          "author": "main",
+          "text": "Verifier is now queue-land/05."
+        }
+      ],
       "created_at": "2026-11-29T15:43:23.776Z",
-      "updated_at": "2026-11-29T15:43:23.776Z"
+      "updated_at": "2026-11-29T17:53:01.780Z"
     },
     {
       "number": 4,
@@ -146,6 +163,40 @@
       "comments": [],
       "created_at": "2026-11-29T16:37:53.162Z",
       "updated_at": "2026-11-29T17:25:07.675Z"
+    },
+    {
+      "number": 5,
+      "title": "Read and judge one complete settled report: one turn-bound verifier and one declaration codec",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [
+        "notices/07"
+      ],
+      "what": "Design review, queue-land area (D-2026-11-29-07). Merged from `tmp/tasks/DESIGN-REVIEW/deep/queue-land/oracle.md` (§5 ticket 1) and `carbon.md` (ticket 1, I1-I3). Standard: ARCHITECTURE §8 (one codec per stored format; evidence bound to subject and turn; unknown is not clear).\n\nConsolidate report signature and freshness checks in `src/roles/report-meta.ts` (with `cli-turn.ts`), and all worker and lead declaration parsing in `src/mcp/report-notes.ts`, absorbing `extractRemovalsDeclaration` from `workflow-lead.ts` and the `none` regex in `collectors/ticket-evidence.ts`. Hash and parse one opened regular file, using the single-fd read in `utils/atomic-fs.ts`, instead of an inline `${mtimeMs}:${length}:${sha256}` stamp (`ticket-queue-step.ts` about 157). These consumers use the two authorities unchanged and keep no parser of their own: ticket-queue triage, lead parsing, `job-checks`, flake auto-land, `land`, `land-records`, composed and batch settlement, and `hud_read` digests.\n\nA stopped worker (STATUS `stopped`, even with `output_written`) is never settled. It fails or cancels cleanly in the ticket queue, composed and batch runs, instead of livelocking the queue or passing in composed/batch. A missing, unreadable or over-cap report is a typed non-settled state, and a truncated prefix is never parsed. Changed or replaced data returns to judgement. Keep the current wire signature.\n\nRebase onto review-process/01-02 and do not change accept-escalation resume.\n\nSize: about 260 lines changed or moved (net -80 to +40), and 7 producer-shaped tests driving real `hud_report`/`hud_close`, native Pi, wrapped notes, contradictory declarations and a renamed lead report. Stop rule: stop and report beyond 350 lines, or if this needs changes to runtime settlement writers (notices/03) or a new worker report format.\n\nReplaces queue-land/01 (stopped twice at the producer boundary: j422fc2f8549016a9, then jb903aa2826bdcd28). Every settlement producer now records `declared_report_sig` (queue-land/04, notices/07), so the verifier requires a signature match for receipts that carry the field, including native Pi tabs; a timestamp window alone is never proof. Receipts written before notices/07 that carry no signature keep today's reading; every new settlement carries one.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "Every runner (queue workers, reviewers and leads, flake auto-land, job checks, composed, batch) judges a report only through the one verifier: settled only with a complete regular file whose signature matches the turn receipt; a stopped worker never settles, and no runner livelocks on it",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "Missing, unreadable or over-cap reports give a typed non-settled state and never a parsed prefix; flake auto-land enforces the same report, Removes and spec gates as queue lands",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "Worker and lead declarations (Blockers, Try, Assumed, Removes, Frame gap, Todo, Decision, Reason) parse identically in every form (plain, bold, heading, wrapped, child bullets), and hud_read digests agree with the queue judgement",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-29T17:52:59.927Z",
+      "updated_at": "2026-11-29T17:52:59.927Z"
     }
   ]
 }
