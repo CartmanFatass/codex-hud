@@ -1335,7 +1335,9 @@ function scan(retryWatch = false) {
       const closedAt = Number.isFinite(ended) ? ended : (statusAt ?? fs.statSync(statusFile).mtimeMs);
       const now = Date.now();
       if (!landing && !pendingAutoLand && !checkingReport && !resumable && !launchUnknown && !retained && closedAt + JOB_RETENTION_MS < now && (!tab || job?.reaped_at)) {
-        if (!tryRetention || (job && now <= closedAt + 7 * JOB_RETENTION_MS && hasLocalPiSession(dir, job, status, piLocalFiles))) continue;
+        // The cold archive protects closed Sonic sessions; they do not enter pi's session store.
+        const closedSonic = Boolean(job && status.state === 'closed' && isSonicSession(job, status));
+        if (!tryRetention || (job && !closedSonic && now <= closedAt + 7 * JOB_RETENTION_MS && hasLocalPiSession(dir, job, status, piLocalFiles))) continue;
         let cold: { wroteRaw: boolean };
         try { cold = archiveJobCold(home, dir, id, job, status, now); }
         catch (error) {

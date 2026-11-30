@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import test from 'node:test';
 import { workSummaryPath } from '../../dist/collectors/work-summary-snapshot.js';
+import { extractColdArchive, findColdMember } from '../../dist/roles/cold-archive.js';
 import { waitUntilFs } from '../../dist/utils/fs-wait.js';
 import { writeFixtureFile } from '../helpers/thin-mcp-files.mjs';
 import { fixture, realSession, expired, destination, hour, until } from '../helpers/job-retention-fixture.mjs';
@@ -203,7 +204,7 @@ test('retention deletes session links in both layouts without touching their tar
   assert.equal(fs.statSync(target).mtimeMs, before.mtimeMs);
 });
 
-test('headless pi session stays at least seven days while a pi tab keeps the one-day retention', async t => {
+test('closed Sonic and pi tabs expire after one day; failed or stopped Sonic and other headless pi jobs stay seven days', async t => {
   const f = fixture(t), now = Date.parse('2030-01-02T12:00:00Z');
   const ended = new Date(now - 25 * hour).toISOString(), status = { state: 'closed', ended_at: ended };
   const root = join(f.home, 'synthetic-project');
@@ -211,7 +212,17 @@ test('headless pi session stays at least seven days while a pi tab keeps the one
   const sonic = f.job({ ...status, slot: 'sonic' }, { headless: true, role: 'sonic', cwd: root });
   const sonicPath = join(sonic, 'sonic-session.jsonl');
   const header = id => JSON.stringify({ type: 'session', id, cwd: root }) + '\n';
-  writeFixtureFile(sonicPath, header('sonic-id'));
+  const sonicBytes = Buffer.from(header('sonic-id').trimEnd() + '\r\n{"type":"message","text":"合成 Sonic"}\n');
+  writeFixtureFile(sonicPath, sonicBytes);
+  const imp = f.job({ ...status, slot: 'headless' }, { headless: true, role: 'imp', cwd: root });
+  const impSession = realSession(imp, 'sessions', { type: 'session', id: 'imp-id', cwd: root });
+  const kept = ['failed', 'stopped'].map(state => {
+    const dir = f.job({ ...status, state, slot: 'sonic' }, { headless: true, role: 'sonic', cwd: root });
+    const source = join(dir, 'sonic-session.jsonl'), bytes = Buffer.from(header(`${state}-id`));
+    writeFixtureFile(source, bytes);
+    return { dir, source, bytes };
+  });
+  kept.push({ dir: imp, ...impSession });
   const tab = f.job({ ...status, slot: 'primary' }, { cwd: root, reaped_at: ended }, true);
   const native = join(f.defaultPi, 'sessions');
   fs.mkdirSync(native, { recursive: true });
@@ -233,15 +244,28 @@ test('headless pi session stays at least seven days while a pi tab keeps the one
   const receipt = dir => JSON.parse(fs.readFileSync(join(dir, 'job.json'), 'utf8'));
   await run(now - 2 * hour);
   assert.deepEqual(receipt(tab).sessions, [fact('tab-id', primary), fact('helper-id', helper)]);
-  assert.deepEqual(receipt(sonic).sessions, [fact('sonic-id', sonicPath)]);
+  const sessions = receipt(sonic).sessions;
+  assert.deepEqual(sessions, [fact('sonic-id', sonicPath)]);
   await run(now);
   assert.equal(fs.existsSync(tab), false);
   assert.equal(fs.readFileSync(primary, 'utf8'), header('tab-id'));
+  assert.equal(fs.existsSync(sonic), false);
+  assert.deepEqual(fs.readdirSync(native).sort(), ['helper.jsonl', 'primary.jsonl'], 'Sonic must not add to the pi store');
+  const sonicId = basename(sonic), extracted = join(f.home, 'synthetic-extracted');
+  assert.deepEqual((await extractColdArchive(f.home, sonicId, extracted, 'text'))?.parts, ['text']);
+  assert.equal(fs.readFileSync(join(extracted, 'report.md'), 'utf8'), 'Synthetic report.');
+  assert.deepEqual(receipt(extracted).sessions, sessions);
+  const raw = join(f.home, 'synthetic-raw');
+  assert.deepEqual((await extractColdArchive(f.home, sonicId, raw, 'raw'))?.parts, ['raw']);
+  assert.deepEqual(fs.readFileSync(join(raw, 'sonic-session.jsonl')), sonicBytes);
+  const ledger = fs.readFileSync(join(f.home, 'archive', ended.slice(0, 7) + '.jsonl'), 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(ledger.find(row => row.job === sonicId)?.sessions, sessions);
+  assert.deepEqual(receipt(imp).sessions, [fact('imp-id', impSession.source)]);
   const expiry = Date.parse(ended) + 7 * 24 * hour;
   await run(expiry);
-  assert.equal(fs.readFileSync(sonicPath, 'utf8'), header('sonic-id'));
+  for (const { source, bytes } of kept) assert.deepEqual(fs.readFileSync(source), bytes);
   await run(expiry + 1);
-  assert.equal(fs.existsSync(sonic), false);
+  for (const { dir } of kept) assert.equal(fs.existsSync(dir), false);
 });
 
 test('the watcher records native CLI tab identities from STATUS', async t => {
@@ -292,6 +316,34 @@ syncBuiltinESMExports();` : '';
     if (failure === 'dangling target') assert.equal(fs.readlinkSync(target), join(f.pi, 'absent.jsonl'));
   });
 }
+
+test('one-day Sonic retention keeps the job when writing the cold raw member fails and retries on catch-up', async (t) => {
+  const f = fixture(t), dir = f.job({ ...expired(), slot: 'sonic' }, { headless: true, role: 'sonic' });
+  const id = basename(dir), source = join(dir, 'sonic-session.jsonl');
+  const bytes = Buffer.from('{"type":"session","id":"sonic-id","cwd":"/synthetic/repo"}\n');
+  writeFixtureFile(source, bytes);
+  const first = f.start(`
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const rename = fs.renameSync;
+fs.renameSync = (from, to) => {
+  if (to.endsWith('/${id}.raw.tar.zst')) throw Object.assign(Error('synthetic EIO'), { code: 'EIO' });
+  return rename(from, to);
+};
+syncBuiltinESMExports();`);
+  assert.deepEqual(await first.exited, [0, null]);
+  assert.match(f.log(), new RegExp(`keep ${id} cold archive: synthetic EIO`));
+  assert.ok(findColdMember(f.home, id, 'text'), 'the text member alone must not authorize removal');
+  assert.equal(findColdMember(f.home, id, 'raw'), null);
+  assert.equal(fs.readFileSync(join(dir, 'report.md'), 'utf8'), 'Synthetic report.');
+  assert.equal(fs.existsSync(join(dir, '.archived')), false);
+  assert.deepEqual(fs.readFileSync(source), bytes);
+  const next = f.start();
+  assert.deepEqual(await next.exited, [0, null]);
+  assert.equal(fs.existsSync(dir), false);
+  assert.ok(findColdMember(f.home, id, 'raw'));
+  assert.equal(fs.existsSync(f.pi), false);
+});
 
 for (const layout of ['sessions', '.dispatch/helper/sessions', '.dispatch']) {
   test(`retention skips a symlinked ${layout} folder without moving target files`, async (t) => {
