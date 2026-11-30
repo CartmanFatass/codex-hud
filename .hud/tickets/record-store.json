@@ -273,7 +273,8 @@
     {
       "number": 6,
       "title": "toktrack reads Objectives from .hud/objectives.json",
-      "status": "ready-for-agent",
+      "status": "done",
+      "repo": "~/projects/toktrack",
       "owner_try": false,
       "live_try": "Run toktrack's project status against two fixture roots, one with `.hud/objectives.json` and one with only `.hud/objectives.md`: both list the same goals, states, next and result text; the typed root's result date comes from the receipt, not from the file's mtime.",
       "approved_removals": [],
@@ -286,32 +287,46 @@
         {
           "id": 1,
           "text": "A project with `.hud/objectives.json` shows the same goals, states, next and result text as the equivalent Markdown fixture",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "JSON is preferred; Markdown is read only when the JSON is absent; invalid or oversize JSON is reported as unreadable and does not fall back",
-          "done": false
+          "done": true
         },
         {
           "id": 3,
           "text": "A result's date comes from its matching receipt; an undated result shows no date; the file mtime is never used",
-          "done": false
+          "done": true
         },
         {
           "id": 4,
           "text": "Captions in the TUI and web page name the source that was read",
-          "done": false
+          "done": true
         },
         {
           "id": 5,
           "text": "toktrack's test suite passes with the new fixtures",
-          "done": false
+          "done": true
         }
       ],
-      "comments": [],
+      "landing": {
+        "at": "2026-11-30T09:08:39.476Z",
+        "job": "j8ec2acfa3e3916fe",
+        "flow": "f8ec2acfa3e3916fe",
+        "replay_base": "9813d7748e07f72d45543a410a7baf62ab53436c",
+        "gates": 3,
+        "commit": "83fdc00e1b15c03f2227434aa3f727e847fcaf9d"
+      },
+      "comments": [
+        {
+          "at": "2026-11-30T08:45:46.899Z",
+          "author": "main",
+          "text": "2026-11-30 main, from the TOKTRACK-COLLAB oracle review (§3 A4, §6 step 1): also cover (a) a valid file with no Objectives, only requests, or only a stance is valid-empty, not invalid; (b) unknown or duplicate Objective IDs, a wrong version, or a broken consumed field make the file invalid (no Markdown fallback); (c) an unsafe path (symlink, non-regular file) is refused; (d) a result with no declared time and no matching receipt shows no date in the legacy Markdown path too: drop the mtime fallback at project_status.rs ~309-357 instead of keeping it for legacy. Read only the consumer fields; do not port HUD's writer, migration or STATE Waiting conversion. toktrack's own `.hud/objectives.md` stays Markdown (not migrated; it has uncommitted lines from another session, leave them alone)."
+        }
+      ],
       "created_at": "2026-11-28T21:38:07.786Z",
-      "updated_at": "2026-11-28T21:38:07.786Z"
+      "updated_at": "2026-11-30T09:08:39.476Z"
     },
     {
       "number": 7,
