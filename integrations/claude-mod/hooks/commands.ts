@@ -83,7 +83,7 @@ export function registerCommands(on: On) {
   on('command.run', { command: 'hud' }, async ($, e, next) => {
     const verb = e.args.trim();
     if (verb && !['on', 'off', 'close', 'toggle', 'status'].includes(verb)) return next(e);
-    const op = verb === 'on' ? 'open' : verb === 'off' ? 'hide' : verb === 'close' ? 'close' : verb === 'status' ? 'status' : undefined;
+    const op = !verb || verb === 'on' ? 'open' : verb === 'off' ? 'hide' : verb === 'close' ? 'close' : verb === 'status' ? 'status' : undefined;
     const state = await panel($, op);
     return state ? show(state) : next(e);
   });

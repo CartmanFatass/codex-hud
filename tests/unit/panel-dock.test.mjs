@@ -69,15 +69,13 @@ test('hud panel defaults to overlay/right/56/12 even with a legacy zero or broke
   }
 });
 
-test('Claude/Codex /hud skill and command prompt invoke hud panel toggle, hide and close', () => {
+test('the /hud skill maps bare and on to open, and only explicit toggle to bare hud panel', () => {
   const skill = fs.readFileSync(resolve('integrations/skills/hud/SKILL.md'), 'utf8');
-  assert.match(skill, /`hud panel`/);
-  assert.match(skill, /`hud panel open`/);
-  assert.match(skill, /`hud panel hide`/);
-  assert.match(skill, /`hud panel close`/);
-  assert.match(skill, /`hud panel status`/);
-  const claudeInstall = fs.readFileSync(resolve('install.d/claude.sh'), 'utf8');
-  assert.match(claudeInstall, /hud_claude_command_line=.*hud panel.*open.*hide.*close.*status/);
+  assert.match(skill, /^- bare `\/hud` or `\/hud on`: `hud panel open` /m);
+  assert.match(skill, /^- `\/hud toggle`: `hud panel` /m);
+  assert.match(skill, /^- `\/hud off`: `hud panel hide` /m);
+  assert.match(skill, /^- `\/hud close`: `hud panel close` /m);
+  assert.match(skill, /^- `\/hud status`: `hud panel status` /m);
 });
 
 test('a worker cannot control or run the panel, even with --here or an empty job marker', async (t) => {

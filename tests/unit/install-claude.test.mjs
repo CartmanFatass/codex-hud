@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const commandLine = 'Run `hud panel` once with Bash (`hud panel` for bare/toggle, `open` for on, `hide` for off, `close` to stop, `status` to check) and report the state it prints, or report the error without retrying.\n';
+const commandLine = 'Run one panel command with Bash (`hud panel open` for bare/on, `hud panel` for toggle, `hud panel hide` for off, `hud panel close` to stop, `hud panel status` to check) and report the state it prints, or report the error without retrying.\n';
+const bareToggleCommandLine = 'Run `hud panel` once with Bash (`hud panel` for bare/toggle, `open` for on, `hide` for off, `close` to stop, `status` to check) and report the state it prints, or report the error without retrying.\n';
 const prevCommandLine = 'Run `hud panel` once with Bash to toggle the HUD dock. Report whether it opened or closed, or report the error without retrying.\n';
 const legacyCommandLine = 'Run `hud panel` with Bash and report the pane id it prints.\n';
 
@@ -115,6 +116,9 @@ process.exit(process.argv[3] === 'remove' ? 1 : 0);
     fs.writeFileSync(commandFile, prevCommandLine);
     run('--skip-build');
     assert.equal(fs.readFileSync(commandFile, 'utf8'), commandLine, 'reinstall upgrades previous toggle-only command');
+    fs.writeFileSync(commandFile, bareToggleCommandLine);
+    run('--skip-build');
+    assert.equal(fs.readFileSync(commandFile, 'utf8'), commandLine, 'reinstall upgrades bare toggle to open');
 
     fs.writeFileSync(legacy, JSON.stringify({ statusLine: hudLine }));
     assert.match(run('--uninstall').stderr, /keeping existing skill not owned by HUD: .*to-tickets/);

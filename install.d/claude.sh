@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # Sourced by ./install; REPO, HUD_HOME and BIN_DIR are exported by core.
-hud_claude_command_line='Run `hud panel` once with Bash (`hud panel` for bare/toggle, `open` for on, `hide` for off, `close` to stop, `status` to check) and report the state it prints, or report the error without retrying.'
+hud_claude_command_line='Run one panel command with Bash (`hud panel open` for bare/on, `hud panel` for toggle, `hud panel hide` for off, `hud panel close` to stop, `hud panel status` to check) and report the state it prints, or report the error without retrying.'
+hud_claude_bare_toggle_command_line='Run `hud panel` once with Bash (`hud panel` for bare/toggle, `open` for on, `hide` for off, `close` to stop, `status` to check) and report the state it prints, or report the error without retrying.'
 hud_claude_prev_command_line='Run `hud panel` once with Bash to toggle the HUD dock. Report whether it opened or closed, or report the error without retrying.'
 hud_claude_legacy_command_line='Run `hud panel` with Bash and report the pane id it prints.'
+
+hud_claude_owns_command() {
+  case "$1" in
+    "$hud_claude_command_line"|"$hud_claude_bare_toggle_command_line"|"$hud_claude_prev_command_line"|"$hud_claude_legacy_command_line") return 0 ;;
+    *) return 1 ;;
+  esac
+}
 
 hud_claude_settings() {
   node - "$1" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "$BIN_DIR/hud-statusline" "$HUD_HOME/claude.json" <<'NODE'
@@ -98,7 +106,7 @@ hud_ext_install() {
   mkdir -p -- "$config/commands"
   local current_command=''
   [[ ! -f "$command_file" ]] || current_command="$(cat -- "$command_file")"
-  if [[ -f "$command_file" && "$current_command" != "$hud_claude_command_line" && "$current_command" != "$hud_claude_prev_command_line" && "$current_command" != "$hud_claude_legacy_command_line" ]]; then
+  if [[ -f "$command_file" ]] && ! hud_claude_owns_command "$current_command"; then
     printf 'Warning: keeping existing command file: %s\n' "$command_file" >&2
   else
     printf '%s\n' "$hud_claude_command_line" > "$command_file"
@@ -116,7 +124,7 @@ hud_ext_uninstall() {
   if [[ -f "$command_file" ]]; then
     local current_command
     current_command="$(cat -- "$command_file")"
-    if [[ "$current_command" == "$hud_claude_command_line" || "$current_command" == "$hud_claude_prev_command_line" || "$current_command" == "$hud_claude_legacy_command_line" ]]; then
+    if hud_claude_owns_command "$current_command"; then
       rm -- "$command_file"
     fi
   fi

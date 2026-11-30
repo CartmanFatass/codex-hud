@@ -50,7 +50,7 @@ codexH() { hud codex "$@"; }
 codexH
 ```
 
-The panel is opt-in: `/hud` shows or collapses the same herdr dock in Claude, Codex and pi (keeping its process and state alive); it never opens at launch.
+The panel is opt-in: `/hud` opens or expands the same herdr dock in Claude, Codex and pi, and leaves it shown if already visible. Use `/hud toggle` to show or collapse it without stopping it. The panel never opens at launch.
 On a herdr fork with `sidebar_hud`, the sidebar also shows Home's open owner-request count and first request, plus a launcher for Home, Project, Execution and Control. Clicking a launcher opens that page in the existing dock. The dock panel, or `hud-watch` while it is closed, updates the sidebar from file events; a dead publisher's lease expires instead of leaving its last request on screen.
 Uninstall with `hud uninstall` or `./install --uninstall`; `--with names` removes only those extensions, leaving core commands intact.
 HUD data and unrelated owner settings remain.
@@ -808,7 +808,7 @@ The panel uses the shared herdr dock.
 - **Owner commands.**
   In an owner session (not a worker's) the mod declares slash commands that run at once, even mid-turn, and print for the owner only: their output is shown and goes in no model request, and no MCP schema is added.
   `/council <request>` authorizes one council and submits the request to main. `/handoff [slug]` asks main to write a handoff with the `hud-handoff` skill, stamp it, and request a switch.
-  `/hud` shows or collapses the dock without stopping it and reports its state (`opened`, `shown`, `hidden`, or `closed`; in herdr, elsewhere the command handles it). `/hud on` opens or expands it, `/hud off` collapses it, `/hud close` stops its process, and `/hud status` reports `shown`, `hidden`, or `closed`.
+  Bare `/hud` and `/hud on` open or expand the dock and leave it shown if already visible. `/hud toggle` shows or collapses it without stopping it, `/hud off` collapses it, `/hud close` stops its process, and `/hud status` reports `shown`, `hidden`, or `closed`. The mod handles these in herdr and reports `opened`, `shown`, `hidden`, or `closed`; elsewhere the installed command handles them.
   `/jobs` lists running jobs and unread reports and `/jobs <id>` peeks one, without marking a report read.
   `/answer <job> <qN> <answer>`, `/try` (Accept all), `/retry <job>` and `/stop <job>` run `hud act`, so they do what the panel does: an answer writes `qa/qN.answer.md` once, resumes a headless job and tells the main session (`ANSWERED qN from panel`); a retry records the request for the main session to decide; `/stop` asks first unless the job is finished.
   `/land <job>` starts the land flow itself with `hud_land` on the session's HUD connection, asking first when the job's report is unread.
@@ -1214,7 +1214,7 @@ In the panel `w` (Home or Project, not in a picker or Settings) does the same fo
 
 ## The panel
 
-In herdr, the running HUD fork must advertise the `dock` capability. `/hud` or `hud panel` shows or collapses one shared docked panel for the whole herdr session (right by default, or left/bottom via Settings), keeping the running process and its UI state across collapses. `hud panel open` opens or expands a collapsed dock, `hud panel hide` collapses it, `hud panel close` stops its process, and `hud panel status` reports `shown`, `hidden`, or `closed`. While collapsed, the panel pauses its periodic collection and refreshes once when shown again. If the running fork has no dock, upgrade it or run `hud panel --here`; outside herdr `hud panel` already uses the current terminal. HUD-managed workers cannot run the panel (`panel_worker_forbidden`).
+In herdr, the running HUD fork must advertise the `dock` capability. One docked panel is shared across the whole herdr session (right by default, or left/bottom via Settings). `/hud` and `hud panel open` open or expand it and leave it shown if already visible. `/hud toggle` and bare `hud panel` show or collapse it, keeping the running process and its UI state across collapses. `hud panel hide` collapses it, `hud panel close` stops its process, and `hud panel status` reports `shown`, `hidden`, or `closed`. While collapsed, the panel pauses its periodic collection and refreshes once when shown again. If the running fork has no dock, upgrade it or run `hud panel --here`; outside herdr `hud panel` already uses the current terminal. HUD-managed workers cannot run the panel (`panel_worker_forbidden`).
 
 The dock stays open across tab and workspace changes. Session-specific views use the caller that opened it; switching clients doesn't rebind the running panel. Close and reopen it from another session to change that binding. Opening a file or commit from within the dock creates a regular tab in the active workspace.
 
@@ -1484,7 +1484,8 @@ Panel controls affect the shared herdr dock; footer controls affect the current 
 
 | Command | Action |
 |---|---|
-| `/hud`, `/hud toggle` | Show or collapse the panel without stopping it (it never opens automatically) |
+| `/hud` | Open or expand the panel; leave it shown if already visible (it never opens automatically) |
+| `/hud toggle` | Show or collapse the panel without stopping it |
 | `/hud on`, `/hud off` | Open/expand or collapse the panel, independently of the footer |
 | `/hud close` | Stop the shared dock process |
 | `/hud status` | Report panel state (`shown`, `hidden`, or `closed`) |

@@ -266,6 +266,8 @@ test('pi /hud controls the same session-bound dock as hud panel without closing 
     stdout: (text) => { output.push(text); }, stderr: assert.fail }), 0);
   assert.deepEqual(output, ['HUD panel hidden\n'], 'the shell collapses the dock that pi opened');
   assert.equal(await command(''), 'HUD: shown');
+  assert.equal(await command(''), 'HUD: shown');
+  assert.equal(await command('toggle'), 'HUD: hidden');
   assert.equal(await command('close'), 'HUD: closed');
   assert.equal(await command('status'), 'HUD: closed');
   assert.equal(await command(''), 'HUD: opened');
@@ -273,7 +275,8 @@ test('pi /hud controls the same session-bound dock as hud panel without closing 
   await h.emit('session_shutdown', c.ctx);
   assert.equal(dock.state().shown, true);
   assert.deepEqual(dock.operations().map(({ method }) => method), [
-    'dock.open', 'dock.status', 'dock.open', 'dock.hide', 'dock.status', 'dock.toggle', 'dock.toggle', 'dock.toggle', 'dock.close', 'dock.status', 'dock.toggle',
+    'dock.open', 'dock.status', 'dock.open', 'dock.hide', 'dock.status', 'dock.toggle',
+    'dock.toggle', 'dock.open', 'dock.open', 'dock.toggle', 'dock.close', 'dock.status', 'dock.open',
   ]);
   assert.equal(h.calls.messages, 0);
 });

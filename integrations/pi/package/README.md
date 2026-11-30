@@ -15,8 +15,8 @@ Host pi libraries are peers, never bundled dependencies. No dotfile is shipped.
 
 ## Behavior
 
-- `/hud on|off|toggle|status|reconnect|help` is a **local registered command** of
-  the display package; bare `/hud` toggles. Unknown input and local failures give a
+- `/hud on|off|close|toggle|status|reconnect|help` is a **local registered command** of
+  the display package; bare `/hud` opens or expands the dock and leaves it shown if already visible. Unknown input and local failures give a
   bounded visible
   notification. It never sends a user message or starts a provider turn.
 - The delegation package registers the eight [role tools](../../../packages/hud-mcp/README.md#tools)

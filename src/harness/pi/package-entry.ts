@@ -261,14 +261,13 @@ export function installPiPackage(
         return;
       }
       let message: string;
-      // Bare /hud toggles the panel (show/collapse); the panel never opens by itself.
-      const command = trimmed || 'toggle';
+      const command = trimmed || 'on';
       try {
         if (!['on', 'off', 'close', 'toggle', 'status', 'reconnect', 'help'].includes(command))
           message = 'unknown_subcommand; use on|off|close|toggle|status|reconnect|help';
         else if (command === 'help')
           message =
-            'Panel: bare /hud shows or collapses the shared herdr dock; on|off|close|toggle|status|reconnect|help (off collapses, close stops). Footer: footer on|off restores/hides the HUD frame independently; footer <segment options>. Reconnect rebinds a canceled transition.';
+            'Panel: bare /hud opens or expands the shared herdr dock without hiding it; on|off|close|toggle|status|reconnect|help (off collapses, close stops). Footer: footer on|off restores/hides the HUD frame independently; footer <segment options>. Reconnect rebinds a canceled transition.';
         else if (command === 'reconnect') {
           await start(ctx);
           message = active ? 'reconnected' : 'session_unbound';

@@ -31,13 +31,20 @@ function session(on: On, mcp: Record<string, unknown>, env: Record<string, strin
     const answer = mcp[e.tool] as { isError?: boolean } | undefined;
     return { value: answer?.isError ? answer as never : text(answer ?? { ok: false, code: 'job_not_found' }) };
   });
+  let dock = 'closed';
   on('process.run', (_, e) => {
     runs.push([...e.argv]);
-    const panelState = e.argv[2] === 'status' || e.argv[2] === 'open' ? 'shown'
-      : e.argv[2] === 'hide' ? 'hidden'
-      : e.argv[2] === 'close' ? 'closed'
-      : 'opened';
-    return { value: { exitCode: 0, stdout: e.argv[1] === 'panel' ? `HUD panel ${panelState}\n` : `done: ${e.argv.slice(2).join(' ')}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } };
+    let stdout = `done: ${e.argv.slice(2).join(' ')}\n`;
+    if (e.argv[1] === 'panel') {
+      const op = e.argv[2];
+      const opened = dock === 'closed' && (op === 'open' || op === undefined);
+      if (op === 'open') dock = 'shown';
+      else if (op === undefined) dock = dock === 'shown' ? 'hidden' : 'shown';
+      else if (op === 'hide') dock = 'hidden';
+      else if (op === 'close') dock = 'closed';
+      stdout = `HUD panel ${opened ? 'opened' : dock}\n`;
+    }
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } };
   });
   on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
     asked.push((e as unknown as { questions: { question: string }[] }).questions[0]!.question);
@@ -89,12 +96,14 @@ test('/hud controls the shared dock (off collapses, close stops) and reports its
   expect(await run($, 'hud')).toMatchObject({ text: 'HUD panel opened', isTextDisplayOnly: true });
   expect(await run($, 'hud', 'status')).toMatchObject({ text: 'HUD panel shown', isTextDisplayOnly: true });
   expect(await run($, 'hud', 'off')).toMatchObject({ text: 'HUD panel hidden', isTextDisplayOnly: true });
+  expect(await run($, 'hud')).toMatchObject({ text: 'HUD panel shown', isTextDisplayOnly: true });
+  expect(await run($, 'hud')).toMatchObject({ text: 'HUD panel shown', isTextDisplayOnly: true });
+  expect(await run($, 'hud', 'toggle')).toMatchObject({ text: 'HUD panel hidden', isTextDisplayOnly: true });
   expect(await run($, 'hud', 'on')).toMatchObject({ text: 'HUD panel shown', isTextDisplayOnly: true });
-  expect(await run($, 'hud', 'toggle')).toMatchObject({ text: 'HUD panel opened', isTextDisplayOnly: true });
   expect(await run($, 'hud', 'close')).toMatchObject({ text: 'HUD panel closed', isTextDisplayOnly: true });
   expect(f.runs).toEqual([
-    ['hud', 'panel'], ['hud', 'panel', 'status'], ['hud', 'panel', 'hide'],
-    ['hud', 'panel', 'open'], ['hud', 'panel'], ['hud', 'panel', 'close'],
+    ['hud', 'panel', 'open'], ['hud', 'panel', 'status'], ['hud', 'panel', 'hide'],
+    ['hud', 'panel', 'open'], ['hud', 'panel', 'open'], ['hud', 'panel'], ['hud', 'panel', 'open'], ['hud', 'panel', 'close'],
   ]);
   expect(await run($, 'hud', 'footer reset')).toEqual({ text: 'the skill ran' });
 });

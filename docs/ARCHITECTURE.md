@@ -47,7 +47,7 @@ Local briefs list resolved paths and reference a registered project's optional `
 Browser briefs include the paths and bounded file bodies, including that standing brief if present, in the prompt sent to the selected browser service.
 
 Claude's statusline, pi's footer and Codex's pane-strip bar (`src/index.ts`, `src/strip-bar.ts`) are the client integrations.
-One standalone panel (`src/tree-page.ts`) serves all three clients via `/hud` (`hud panel`), writing its own snapshot and notifications when needed.
+One standalone panel (`src/tree-page.ts`) serves all three clients via `/hud`, writing its own snapshot and notifications when needed.
 No panel opens at launch.
 
 ## 2. Repository map
@@ -122,7 +122,7 @@ Earlier Node versions are not supported, even if individual APIs or dependencies
 When the running `herdr-hud` fork advertises `capabilities.pane_strip`, it reserves the pane's bottom strip, spawns Codex directly in the pane with forwarded arguments and `CODEX_HOME` (no tmux), and runs the bar sidecar pushing rendered lines at the exact width from `pane.resized` events while renewing the 15 s lease.
 The bar reloads automatically after `npm run build` without restarting Codex or clearing the strip, and clears the bottom strip on exit.
 Without `pane_strip` support (unless `CODEX_HUD_STATUSLINE=0`), it refuses with an error naming `herdr-hud`.
-`/hud` (`hud panel`) toggles the shared right-edge panel over the herdr socket when the running fork advertises `dock`. Herdr owns the display lifetime and geometry; the panel sends `dock.configure` when its saved mode or width changes. `hud panel --here` runs in the current terminal.
+`/hud` shows the shared panel over the herdr socket when the running fork advertises `dock`; `/hud toggle` and bare `hud panel` show or collapse it. Herdr owns the display lifetime and geometry; the panel sends `dock.configure` when its saved mode or width changes. `hud panel --here` runs in the current terminal.
 
 ## 4. Collecting data
 
