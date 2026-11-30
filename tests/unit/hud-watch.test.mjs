@@ -426,7 +426,7 @@ test('hud watch --verbose retains the existing MCP change lines', async (t) => {
     'j00000000000000a1 imp pkg-a: waiting_orchestrator | quiet | QUESTION',
     `j00000000000000a1 imp pkg-a: waiting_orchestrator | quiet | report | ${readHint('j00000000000000a1')}`,
     `j00000000000000a1 imp pkg-a: done | report | ${readHint('j00000000000000a1')}`,
-    'j00000000000000c3 imp pkg-c: failed | tab closed',
+    'j00000000000000c3 imp pkg-c: failed | tab closed | hud_read job=j00000000000000c3',
   ]);
   assert.equal(fs.existsSync(join(hudHome, 'display')), false);
   assert.equal(fs.existsSync(join(hudHome, 'watch.pid')), false);
@@ -520,7 +520,7 @@ test('hud watch skips child completion and report, but delivers questions and fa
   fs.writeFileSync(join(dir, 'qa/q1.answer.md'), 'Answer.');
   fs.writeFileSync(join(dir, 'STATUS.json'), '{"state":"failed","exit_reason":"synthetic failure"}');
   await until(() => lines.length > 1, t.signal);
-  assert.match(lines[1], /failed \| synthetic failure$/m);
+  assert.equal(lines[1], `${id} imp sonic: failed | synthetic failure | hud_read job=${id}\n`);
   assert.ok(lines.every((line) => !line.includes(' | report')));
   ac.abort();
   assert.equal(await running, 0);
@@ -679,7 +679,7 @@ test('quiet watch rolls up a package from its third live member until the last s
     assert.deepEqual(await step(() => { writeFixtureFile(file(4, 'qa/q1.answer.md'), 'yes'); status(4, 'working'); }), []);
     assert.deepEqual(await step(() => status(0, 'closed')), ['labels batch: 1 done, 0 failed, 1 running, 3 queued']);
     assert.deepEqual(await step(() => status(1, 'done')), []);
-    assert.deepEqual(await step(() => status(2, 'failed', 'stalled')), [`${ids[2]} imp labels: failed | stalled`]);
+    assert.deepEqual(await step(() => status(2, 'failed', 'stalled')), [`${ids[2]} imp labels: failed | stalled | hud_read job=${ids[2]}`]);
     assert.deepEqual(await step(() => { now = 299_999; }), []);
     assert.deepEqual(await step(() => { now++; }), ['labels batch: 2 done, 1 failed, 1 running, 1 queued']);
     assert.deepEqual(await step(() => status(3, 'closed')), []);
@@ -694,7 +694,7 @@ test('quiet watch rolls up a package from its third live member until the last s
     });
     assert.equal(checks.length, 1); assert.match(checks[0], /checks 0\/1/);
     assert.deepEqual(await step(() => create(5, 'queued')), []);
-    assert.deepEqual(await step(() => status(5, 'stopped')), [`${ids[5]} imp labels: stopped`]); // No latch on a reused label.
+    assert.deepEqual(await step(() => status(5, 'stopped')), [`${ids[5]} imp labels: stopped | hud_read job=${ids[5]}`]); // No latch on a reused label.
   } finally { ac.abort(); assert.equal(await run, 0); }
 });
 
@@ -858,7 +858,7 @@ test('hud watch --all watches every pane and exits cleanly on help, usage errors
   // The all-pane watcher captures its baseline synchronously before its first wait.
   fs.writeFileSync(join(otherDir, 'STATUS.json'), JSON.stringify({ state: 'failed', exit_reason: 'tab closed' }));
   assert.equal(await running, 0);
-  assert.deepEqual(seen, ['j00000000000000d4 imp pkg-other: failed | tab closed']);
+  assert.deepEqual(seen, ['j00000000000000d4 imp pkg-other: failed | tab closed | hud_read job=j00000000000000d4']);
 });
 
 test('CLI and pi question pushes use only watch while live, and fall back with missing or stale watcher PIDs', { timeout: 60000 }, async (t) => {
@@ -1895,7 +1895,7 @@ syncBuiltinESMExports();`;
   const failedId = 'j00000000000000f6';
   const failed = writeJob(join(hudHome, 'staging'), failedId, 'w4E:p1', 'tab-gone', { state: 'failed', exit_reason: 'tab closed' });
   fs.renameSync(failed, join(hudHome, 'jobs', failedId));
-  await until(() => stdout.includes(`${failedId} imp tab-gone: failed | tab closed\n`), t.signal);
+  await until(() => stdout.includes(`${failedId} imp tab-gone: failed | tab closed | hud_read job=${failedId}\n`), t.signal);
 
   child.kill('SIGTERM');
   const [code, signal] = await closed;

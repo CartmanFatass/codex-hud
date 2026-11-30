@@ -730,7 +730,7 @@ test('failed job without a report catches up once, then hud_read marks attention
     assert.equal(BigInt(`0x${ignored}`) & sigpipe, sigpipe, 'watchCommand must leave SIGPIPE ignored');
     return lines;
   };
-  assert.deepEqual(await catchup(), [`${id} imp: failed | worker gone`]);
+  assert.deepEqual(await catchup(), [`${id} imp: failed | worker gone | hud_read job=${id}`]);
   assert.deepEqual((await f.call('hud_read')).jobs, []);
   assert.equal(JSON.parse(fs.readFileSync(join(dir, 'job.json'))).observed_at, undefined);
   const read = await f.call('hud_read', { job: id });
@@ -743,7 +743,7 @@ test('failed job without a report catches up once, then hud_read marks attention
   assert.deepEqual((await f.call('hud_read')).jobs, []);
   assert.equal((await f.call('hud_read', { view: 'recent' })).jobs[0].state, 'failed');
   writeFixtureFile(join(dir, 'STATUS.json'), JSON.stringify({ state: 'failed', reason: 'new failure' }));
-  assert.deepEqual(await catchup(), [`${id} imp: failed | new failure`]);
+  assert.deepEqual(await catchup(), [`${id} imp: failed | new failure | hud_read job=${id}`]);
   assert.deepEqual((await f.call('hud_read')).jobs, []);
 });
 

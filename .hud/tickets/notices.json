@@ -255,6 +255,66 @@
       "comments": [],
       "created_at": "2026-11-29T17:52:30.406Z",
       "updated_at": "2026-11-29T17:52:30.406Z"
+    },
+    {
+      "number": 8,
+      "title": "A new pi main folds the inherited watch backlog into one line and can clear failures in one call",
+      "kind": "impl",
+      "status": "done",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Bug: every new delegate-mode pi main session opens with a `HUD watch notice` that lists days-old unread reports and old failures one per line (measured: 179 unread root reports and 21 unobserved failures in the first window, oldest 4 days). This ticket is self-contained; the full diagnosis (`tmp/tasks/watch-catchup/report.md`, HEAD 34d62718) is git-ignored and exists only in the main checkout, so it is optional background. Owner decision 2026-11-29: inherited old debt arrives as ONE count line, not silent and not itemised.\n\nCause: `startSessionWatch` (`src/cli/watch.ts`, the in-process pi path started from `src/harness/pi/package-entry.ts`) passes the boolean `first` as `catchup` to `notices.select`. The fold that turns history into `N older unread reports, M older failures — hud_read view:compact` only runs when `catchup` is a number (`typeof catchup === 'number'` branch in `select`). The `--mod` path already passes a numeric cutoff (`modCutoff`, falling back to `scanAt - MOD_REPORT_LOOKBACK_MS`); the pi path never folds. A new main inherits the previous dead main's owed jobs through orphan adoption (`adoptProjectJobs`, `src/roles/job-project.ts`), and they stay pending because `report_unread` and `observed_at` advance only on a real main-session `hud_read`.\n\nChange 1 (fold): on the first scan of `startSessionWatch`, pass the numeric cutoff `scanAt - MOD_REPORT_LOOKBACK_MS` instead of `true`, so reports and non-blocked failures settled before the cutoff fold into the existing count line, while anything settled inside the window, blocked jobs, auto-land-blocked jobs and open questions stay itemised exactly as today. Reuse the existing branch and constant; do not add a second fold. Do not persist a per-pane cursor: a new main always gets a new pane id, so it would never be read.\n\nChange 2 (drain): `formatJobChange` (`src/collectors/thin-jobs.ts`) appends a read hint only for an unread report, so a failed or stopped line gives main no way to stamp `observed_at`. Append `hud_read job=<id>` to failed/stopped lines too (keep the existing report hint unchanged for unread reports; one hint per line, no duplicate when both apply). `hud_read` on such a job already stamps `observed_at` (`src/mcp/mcp/operations.ts`, `observed` branch); confirm, do not change it.\n\nOut of scope: delivery records/cursors, child-failure suppression (the fold already absorbs old child failures), retention changes (owner decision), orphan adoption in `src/roles/job-project.ts`, and the `--mod` path.\n\nTests: extend the pi catch-up harness (`startSessionWatch` in `tests/unit/thin-mcp-land-flakes.test.mjs`, around the two sequential catch-up passes) or add a focused test beside the `--mod` fold tests in `tests/unit/hud-watch.test.mjs` (the `30 older unread reports, 1 older failure` case is the shape to mirror). Synthetic fixtures only. Size: about 30 changed source lines plus tests; stop and report if it needs more than 80 source lines or a change to delivery-record semantics.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "On a fixture home, a pi `startSessionWatch` first scan with old unread root reports and an old unobserved failure (settled more than 2 h before the scan) delivers one line `N older unread reports, M older failure(s) — hud_read view:compact` and no per-job line for those jobs",
+          "done": true
+        },
+        {
+          "id": 2,
+          "text": "In the same scan, a report settled inside the 2 h window, a blocked job and an open question are still delivered as their own lines, unchanged from today",
+          "done": true
+        },
+        {
+          "id": 3,
+          "text": "A failed or stopped job line carries `hud_read job=<id>`; an unread-report line keeps its current hint and no line carries two hints",
+          "done": true
+        },
+        {
+          "id": 4,
+          "text": "After `hud_read job=<id>` on a failed job, a new `startSessionWatch` on the same home does not announce or count that failure",
+          "done": true
+        },
+        {
+          "id": 5,
+          "text": "Existing `--mod` fold tests and the pi catch-up tests pass unchanged",
+          "done": true
+        }
+      ],
+      "landing": {
+        "at": "2026-11-30T07:44:27.087Z",
+        "job": "j0a32dbfcb8e2aec9",
+        "flow": "f0a32dbfcb8e2aec9",
+        "replay_base": "34d62718f9fd055da25db155ad95171c1efae26f",
+        "gates": 5
+      },
+      "comments": [
+        {
+          "at": "2026-11-30T07:29:43.833Z",
+          "author": "main",
+          "text": "q1 (main): old unread auto-land-blocked rows are exempt from the shared numeric fold for both pi and --mod, not pi-only. A land refusal waits on main, so folding it is the same defect in --mod; one shared predicate instead of a transport fork. Narrow exception to the \"--mod out of scope\" line."
+        },
+        {
+          "at": "2026-11-30T07:32:25.469Z",
+          "author": "main",
+          "text": "q2 (main) supersedes q1: readSessionJobRows masks auto_land_blocked via withoutFlakeHandbacks before selection on both paths, and land refusals arrive as indexed handback occurrences, never through the fold. No fold predicate for auto-land rows and no --mod change; the test proves a real indexed handback stays itemised next to the count line."
+        }
+      ],
+      "created_at": "2026-11-30T07:27:57.851Z",
+      "updated_at": "2026-11-30T07:44:27.087Z"
     }
   ]
 }

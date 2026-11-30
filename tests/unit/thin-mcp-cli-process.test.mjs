@@ -378,7 +378,7 @@ test('hud_send restarts a dead supervisor only when the worker is confirmed aliv
   // The watcher may have settled before or after the previous reply advanced the change cursor.
   const { changes, ...rejected } = await f.call('hud_send', { job: goneJob.job, message_key: 'gone-after-watch', text: 'Still dead.' });
   assert.deepEqual(rejected, { ok: false, code: 'not_continuable' });
-  if (changes) assert.deepEqual(changes, [`${goneJob.job} respawn-cli: failed | worker exited (exit unknown)`]);
+  if (changes) assert.deepEqual(changes, [`${goneJob.job} respawn-cli: failed | worker exited (exit unknown) | hud_read job=${goneJob.job}`]);
   assert.equal(fs.readFileSync(join(goneJob.task_dir, 'supervisor.pid'), 'utf8').trim(), String(goneSupPid));
 
 

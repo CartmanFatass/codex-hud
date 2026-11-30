@@ -2104,6 +2104,69 @@ test('catch-up watcher skips a timed-out Pi question and still announces another
   assert.equal(secondCatchup.some(line => line.includes('QUESTION q1')), false);
 });
 
+test('Pi catch-up folds old debt and stops counting a failure after hud_read', { timeout: 10_000 }, async t => {
+  const f = await checkout(t, ['true'], { after: [] });
+  const pane = f.env.HERDR_PANE_ID, now = Date.now();
+  const old = new Date(now - 4 * 60 * 60_000).toISOString(), recent = new Date(now - 10 * 60_000).toISOString();
+  const seed = (suffix, pkg, status, report = false) => {
+    const id = `j0000000000000b0${suffix}`, dir = join(f.home, 'jobs', id);
+    fs.mkdirSync(dir, { recursive: true });
+    writeFixtureFile(join(dir, 'job.json'), JSON.stringify({ job: id, role: 'imp', package: pkg,
+      herdr_pane: pane, project_root: f.main, cwd: f.main, created_at: old, dispatch_exit_code: 0 }));
+    writeFixtureFile(join(dir, 'STATUS.json'), JSON.stringify(status));
+    if (report) writeFixtureFile(join(dir, 'report.md'), 'Synthetic report.\n');
+    return { id, dir };
+  };
+  seed(1, 'old', { state: 'closed', settled_at: old }, true);
+  seed(2, 'old', { state: 'closed', settled_at: old }, true);
+  const { id: failed } = seed(3, 'old-failure', { state: 'failed', settled_at: old, reason: 'timed out' });
+  const { id: fresh } = seed(4, 'fresh', { state: 'closed', settled_at: recent }, true);
+  const { id: blocked } = seed(5, 'blocked', { state: 'waiting_orchestrator', blocked: true, reason: 'needs input' });
+  const auto = 'j0000000000000b06';
+  // Publish the real indexed handback before the first scan's two-hour cutoff, too.
+  const oldDate = new Date(old);
+  t.mock.timers.enable({ apis: ['Date'], now: oldDate.getTime() });
+  try {
+    const { dir } = seedAutoFlakeJob(f, { id: auto, ticket: 'test-flakes/01' });
+    fs.writeFileSync(join(dir, 'qa'), 'not a directory\n');
+    const report = join(dir, 'report.md');
+    writeFixtureFile(report, 'Synthetic report.\n');
+    fs.utimesSync(report, oldDate, oldDate);
+    writeFixtureFile(join(dir, 'STATUS.json'), JSON.stringify({ state: 'closed', output_written: true, settled_at: old }));
+    const refusal = await settleAutoLandFlakeJob(f.home, auto, { startLandFn: () => assert.fail('must not land') });
+    assert.equal(refusal.reason, 'questions could not be read');
+  } finally { t.mock.timers.reset(); }
+  const { id: ask, dir } = seed(7, 'ask', { state: 'waiting_orchestrator' });
+  const { qfile } = publishQuestion(join(dir, 'qa'), { tag: 'imp', question: 'Proceed?', default: 'yes' });
+  const { id: freshFailure } = seed(8, 'fresh-failure', { state: 'failed', settled_at: recent, reason: 'needs repair' }, true);
+
+  const catchup = async () => {
+    const lines = [];
+    const stop = startSessionWatch(f.home, pane, f.main, batch => {
+      lines.push(...batch.flatMap(text => text.split('\n')));
+      return 'sent';
+    }, 50);
+    try {
+      await until(() => lines.length > 0, t.signal);
+      return lines.sort();
+    } finally { stop(); }
+  };
+  const hint = id => `hud_read job=${id} (mode: "full" for the whole report)`;
+  const itemised = [
+    `${fresh} imp fresh: closed | report | ${hint(fresh)}`,
+    `${blocked} imp blocked: waiting_orchestrator | needs input`,
+    `[imp] QUESTION q1: Proceed? | default: yes | full text: ${qfile} | reply: hud_respond job=${ask} request_id=q1`,
+    `${freshFailure} imp fresh-failure: failed | needs repair | report | ${hint(freshFailure)}`,
+  ];
+  assert.deepEqual(await catchup(), [...itemised,
+    `${auto}: auto-land blocked: questions could not be read | ${hint(auto)}`,
+    '2 older unread reports, 1 older failure — hud_read view:compact',
+  ].sort());
+  const read = await f.call('hud_read', { job: failed });
+  assert.equal(read.state, 'failed');
+  assert.deepEqual(await catchup(), [...itemised, '2 older unread reports — hud_read view:compact'].sort());
+});
+
 test('promoted flake auto-land notifies main on land failure', { timeout: 35_000 }, async t => {
   const f = await checkout(t, ['true'], { after: [] });
   setFlakesConfig(f, { feature: 'test-flakes' });

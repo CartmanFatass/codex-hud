@@ -69,7 +69,7 @@ async function collectObligations(home: string, pane: string | null, cwd: string
   const perms = await permissionEvents(home, pull, all);
   return { events: [...flows.events, ...perms.events], pending: flows.pending || perms.pending };
 }
-// A numeric catch-up value is the Claude mod's cutoff for individual report notices.
+// A numeric catch-up value is the cutoff for individual report and failure notices.
 function actionable(home: string, prev: ReadonlyMap<string, JobRow>, rows: WatchJobRow[], catchup: boolean | number = false, lastScanAt = -Infinity): Notice[] {
   let olderReports = 0, olderFailures = 0;
   const settledAt = (job: string) => {
@@ -111,7 +111,7 @@ function actionable(home: string, prev: ReadonlyMap<string, JobRow>, rows: Watch
     }
     const attention = attentionUnread && (row.blocked || row.display_state === 'failed');
     const unread = !row.parent_job && settled(row) && row.report_unread;
-    // The mod's first wake folds failures that ended before its cutoff, like old reports: a day-old
+    // The first scan folds failures that ended before its cutoff, like old reports: a day-old
     // failure nobody opened (often a worker's child its parent already handled) is history, not news.
     const oldFailure = attention && !row.blocked;
     if (typeof catchup === 'number' && (oldFailure || (unread && !attention)) && settledAt(row.job) < catchup) {
@@ -267,7 +267,7 @@ export function startSessionWatch(home: string, pane: string, cwd: string, deliv
       if (stopped) return;
       const obligations = await collectObligations(home, pane, cwd, process.env, false, false, panes);
       if (stopped) { release(obligations.events); return; }
-      const { events, progress } = notices.select(home, prev, rows, first, lastScanAt);
+      const { events, progress } = notices.select(home, prev, rows, first ? scanAt - MOD_REPORT_LOOKBACK_MS : false, lastScanAt);
       const other = [...obligations.events, ...[...tries.changes(cwd),
         ...answers.changes(new Set(rows.map(row => row.job)), cwd, pane), ...progress].map(line => ({ line }))];
       const items = notices.collect(events, other).map(prepare).filter(batch => batch.length);

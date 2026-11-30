@@ -483,7 +483,8 @@ export function formatJobChange(row: JobRow): string {
     ...(row.open_questions !== null && row.open_questions > 0 ? [row.open_questions === 1 ? 'QUESTION' : `QUESTION (${row.open_questions})`] : []),
     ...(readyChecks(row) ? [`checks ${row.checks!.passed}/${row.checks!.total}`] : []),
     ...(summary ? [[...summary].slice(0, 140).join('')] : []),
-    ...(unread ? [previewNotice(row.report_meta?.preview), reportReadHint(row.job)].filter(Boolean) : []),
+    ...(unread ? [previewNotice(row.report_meta?.preview), reportReadHint(row.job)].filter(Boolean) :
+      failedAttempt(row) ? [`hud_read job=${row.job}`] : []),
   ];
   return `${head}: ${parts.join(' | ')}`;
 }
