@@ -820,7 +820,7 @@
       "number": 33,
       "title": "Gate flakes collected after test-flakes/32",
       "kind": "flake-list",
-      "status": "needs-triage",
+      "status": "done",
       "owner_try": false,
       "live_try": "none",
       "approved_removals": [],
@@ -834,23 +834,44 @@
           "flow": "fab7ad95dde7e453f",
           "log": "~/.hud/flows/fab7ad95dde7e453f.json.gate-1.log",
           "recorded_at": "2026-11-29T20:53:24.124Z"
+        },
+        {
+          "step": "gate[3]: TZ=UTC node tests/run-mjs.mjs 8",
+          "test": "tests/unit/codex-bar-fallback.test.mjs",
+          "case_name": "the Codex bar fallback skips a HUD CLI worker rollout",
+          "flow": "f0a32dbfcb8e2aec9",
+          "log": "~/.hud/flows/f0a32dbfcb8e2aec9.json.gate-1.log",
+          "recorded_at": "2026-11-30T07:44:32.363Z"
         }
       ],
       "acceptance": [
         {
           "id": 1,
           "text": "Each listed case passes 20 consecutive runs under parallel load",
-          "done": false
+          "done": true
         },
         {
           "id": 2,
           "text": "No assertion or product bound weakened",
-          "done": false
+          "done": true
         }
       ],
-      "comments": [],
+      "landing": {
+        "at": "2026-11-30T07:55:53.937Z",
+        "job": "j2b2d62af8bd21d2e",
+        "flow": "f2b2d62af8bd21d2e",
+        "replay_base": "ac0f55a543523c06db8b205ca716ed072d171263",
+        "gates": 5
+      },
+      "comments": [
+        {
+          "at": "2026-11-30T07:50:16.862Z",
+          "author": "main",
+          "text": "Main checked the scope assumption: both entries (flows fab7ad95dde7e453f, f0a32dbfcb8e2aec9) are the same case failing the same assertion (codex-bar-fallback.test.mjs:74, identical expected/actual), so one test fix covers both. Diff is test-only; all original assertions kept."
+        }
+      ],
       "created_at": "2026-11-29T20:53:24.124Z",
-      "updated_at": "2026-11-29T20:53:24.124Z"
+      "updated_at": "2026-11-30T07:55:53.937Z"
     }
   ]
 }

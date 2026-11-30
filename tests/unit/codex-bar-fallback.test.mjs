@@ -12,6 +12,7 @@ const flag = 'CODEX_BAR_FALLBACK_CHILD';
 
 if (process.env[flag] === '1') {
   const { findMostRecentRollout, SessionFinder } = await import('../../dist/collectors/session-finder.js');
+  const { watchJobsInBackground } = await import('../../dist/collectors/job-snapshot.js');
   const cwd = fs.realpathSync(process.env.SYNTHETIC_CWD);
   const hud = process.env.HUD_HOME;
   const workerId = '019bc10d-c89d-7352-935c-76b351384357';
@@ -66,31 +67,44 @@ if (process.env[flag] === '1') {
   fs.rmSync(statusFile);
   delete process.env.CODEX_HUD_MAIN_PANE;
   const sticky = new SessionFinder(cwd);
-  assert.equal((await sticky.check())?.sessionId, workerId);
-  writeStatus({ agent: 'codex', agent_session_id: workerId, state: 'working' });
+  let onStatusChange;
+  const changes = watchJobsInBackground(hud, () => onStatusChange?.());
   const realNow = Date.now;
-  Date.now = () => realNow() + 2500;
+  let nowMs = realNow();
+  Date.now = () => nowMs;
   try {
+    // The initial read follows attach in the collector's message queue. Wait for
+    // the same watch that invalidates the cached worker IDs, not just a file write.
+    changes.attach();
+    assert.equal((await sticky.check())?.sessionId, workerId);
+    const changed = Promise.withResolvers();
+    onStatusChange = changed.resolve;
+    writeStatus({ agent: 'codex', agent_session_id: workerId, state: 'working' });
+    // Keep the child alive while the idle collector is unref'ed; this is a failure deadline only.
+    const deadline = setTimeout(() => changed.reject(new Error('collector did not observe STATUS.json')), 10_000);
+    try { await changed.promise; } finally { clearTimeout(deadline); }
+
+    nowMs += 2500;
     assert.equal((await sticky.check())?.sessionId, nextId);
     assert.notEqual(sticky.getCurrentSession()?.sessionId, workerId);
-  } finally {
-    Date.now = realNow;
-  }
 
-  // The fallback keeps excluding workers without even stat'ing STATUS on the caller's thread.
-  const statuses = [];
-  const orig = fs.lstatSync;
-  fs.lstatSync = (p, ...args) => { if (String(p).endsWith('/STATUS.json')) statuses.push(p); return orig(p, ...args); };
-  syncBuiltinESMExports();
-  Date.now = () => realNow() + 5000;
-  try {
-    assert.equal((await sticky.check())?.sessionId, nextId);
-    assert.deepEqual(statuses, []);
+    // The fallback keeps excluding workers without even stat'ing STATUS on the caller's thread.
+    const statuses = [];
+    const orig = fs.lstatSync;
+    fs.lstatSync = (p, ...args) => { if (String(p).endsWith('/STATUS.json')) statuses.push(p); return orig(p, ...args); };
+    syncBuiltinESMExports();
+    nowMs += 2500;
+    try {
+      assert.equal((await sticky.check())?.sessionId, nextId);
+      assert.deepEqual(statuses, []);
+    } finally {
+      fs.lstatSync = orig;
+      syncBuiltinESMExports();
+    }
   } finally {
+    changes.close();
     sticky.stop();
     Date.now = realNow;
-    fs.lstatSync = orig;
-    syncBuiltinESMExports();
   }
 } else {
   test('the Codex bar fallback skips a HUD CLI worker rollout', { timeout: 15000 }, (t) => {
