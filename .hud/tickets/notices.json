@@ -315,6 +315,48 @@
       ],
       "created_at": "2026-11-30T07:27:57.851Z",
       "updated_at": "2026-11-30T07:44:27.087Z"
+    },
+    {
+      "number": 9,
+      "title": "A closed headless Sonic job expires after one day once its session is copied to pi's session store",
+      "kind": "impl",
+      "status": "ready-for-agent",
+      "role": "imp",
+      "owner_try": false,
+      "live_try": "none",
+      "approved_removals": [],
+      "blocked_by": [],
+      "what": "Owner decision D-2026-11-30-01 (`docs/decisions-log.md`), spec §2.3 `docs/spec.md:235-238`: \"Protect the only native copy (headless pi: at least seven days; a closed headless Sonic job: until its session file is copied to pi's session store and its report is in the cold archive).\" Closed Sonic scouts are 79% of live job directories and feed the stale backlog a new main inherits.\n\nToday: the watcher's expiry (`src/runtime/watch-runtime.ts`, the `closedAt + JOB_RETENTION_MS < now` block near line 1337) skips a job for seven days when `hasLocalPiSession` finds a local pi session. For Sonic that file is `<job>/sonic-session.jsonl` (`jobFiles.sonicSession`, `isSonicSession`). After seven days the block writes the cold archive, calls `preserveSessions(dir)` and deletes the directory, but `preserveSessions` only copies `.jsonl` files under `sessions/` and `.dispatch/*/sessions/`, so `sonic-session.jsonl` is never copied to pi's session store; its only remaining copy is the raw cold snapshot, which `enforceColdRawCap` may trim.\n\nChange: for a closed headless Sonic job (`isSonicSession`), drop the seven-day hold. On the ordinary one-day expiry, after the cold archive write succeeds, copy `sonic-session.jsonl` into pi's session store using the same store path rule as `preserveSessions` (session header `cwd`, `PI_CODING_AGENT_DIR` or `~/.pi/agent`, `sessions/--<cwd>--/`) and the same failure handling (a failed or refused copy adds the job to `retentionFailures` and keeps the directory for the next sweep; an existing identical target is fine, a different existing target is a failure, never overwrite). Extend `preserveSessions` (or one shared helper) rather than writing a second copier. Only after the copy succeeds is the directory archived and removed. The job's recorded session fact (`job.sessions` path written by `recordSessions`, carried into the archive record by `archiveJob`) must point at the preserved copy, not the deleted job-local path, so history readers still find the session. Every other headless pi job keeps the seven-day hold unchanged; pi tabs, CLI, bro and Jev jobs are unchanged.\n\nOut of scope: the cold raw cap, the one-day `JOB_RETENTION_MS`, failed/stopped log rules, `prepareSonicRetry` (a retry whose source directory is gone already falls back to the ordinary brief; confirm, do not change), and any change to non-Sonic headless jobs.\n\nTests: `tests/unit/job-retention.test.mjs` test 'headless pi session stays at least seven days while a pi tab keeps the one-day retention' (about line 206) asserts the old Sonic rule; change it to the new rule and add a non-Sonic headless pi job (for example a headless imp with a job-local session) that still stays seven days. Add a failure case beside the existing preservation-failure cases (the `for (const failure of [...])` loop and `tests/unit/job-retention-watch-faults.test.mjs`). Synthetic fixtures only. Run builds and tests through `~/projects/MyHUD/tmp/env.sh`. Size: about 40 changed source lines plus tests; stop and report if it needs more than 100 source lines, a new store layout, or a change outside retention.",
+      "acceptance": [
+        {
+          "id": 1,
+          "text": "A closed headless Sonic job past the one-day expiry has its `sonic-session.jsonl` copied byte-identical into pi's session store under the header cwd, its report in the cold archive, and its directory removed",
+          "done": false
+        },
+        {
+          "id": 2,
+          "text": "The archived job's session fact points at the preserved copy in pi's session store",
+          "done": false
+        },
+        {
+          "id": 3,
+          "text": "If the copy fails (missing or relative header cwd, different existing target, write error), the Sonic directory stays and is retried on the next sweep; nothing is overwritten",
+          "done": false
+        },
+        {
+          "id": 4,
+          "text": "A non-Sonic headless pi job with a job-local session still stays until seven days after it ended, as before",
+          "done": false
+        },
+        {
+          "id": 5,
+          "text": "Existing retention tests for pi tabs, CLI and Jev jobs pass unchanged",
+          "done": false
+        }
+      ],
+      "comments": [],
+      "created_at": "2026-11-30T08:03:47.263Z",
+      "updated_at": "2026-11-30T08:03:47.263Z"
     }
   ]
 }

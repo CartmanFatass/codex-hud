@@ -5,6 +5,17 @@ Dates are the owner dates in the source spec unless marked *recorded*: a spec re
 separately attested owner decision. Short refs `DD.NN` expand to `D-2026-11-DD-NN`. Section refs point into
 `docs/spec.md`.
 
+## 2026-11-30
+
+- **D-2026-11-30-01** (§2.3 retention; owner cut N3): Owner: a closed headless Sonic job directory no longer waits
+  seven days. Its native copy is protected only until `sonic-session.jsonl` is copied to pi's session store and its
+  report is in the cold archive; then the ordinary one-day job expiry applies. A failed copy keeps the directory for
+  the next sweep. Other headless pi jobs keep the seven-day rule. Cause: closed Sonic scouts were 79% of live job
+  directories (1,808 of 2,280) and most of the stale unread backlog a new main inherits (watch catch-up, notices/08).
+  Correction before approval: the N3 proposal said the session already stays in `~/.pi/agent/sessions/`; it does not
+  (`preserveSessions` copies only `sessions/` folders, and every Sonic directory measured held its only copy), so
+  the copy step is part of the decision. Ticket notices/09.
+
 ## 2026-11-29
 
 - **D-2026-11-29-01** (§2.1 placement): Owner: Pi places name their account only as `provider/local-id` in
