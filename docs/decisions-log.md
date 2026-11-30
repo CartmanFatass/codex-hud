@@ -15,6 +15,12 @@ separately attested owner decision. Short refs `DD.NN` expand to `D-2026-11-DD-N
   Correction before approval: the N3 proposal said the session already stays in `~/.pi/agent/sessions/`; it does not
   (`preserveSessions` copies only `sessions/` folders, and every Sonic directory measured held its only copy), so
   the copy step is part of the decision. Ticket notices/09.
+  Owner, same day, replacing the copy step before it landed: the cold archive is the preserved copy. A closed headless
+  Sonic job waits only until its raw snapshot (holding `sonic-session.jsonl`) and its report are in the cold archive;
+  nothing is copied into pi's session store. Cause: Sonic sessions record the project root as cwd, so copies would
+  flood the owner's pi resume list for that project (about 80-500 a day, about 75 MB a day, no cap). Accepted cost:
+  the raw member falls under `retention.coldRawCapGB` trimming, and toktrack sees a Sonic session in `jobs/` for one
+  day instead of seven.
 
 ## 2026-11-29
 

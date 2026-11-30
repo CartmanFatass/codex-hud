@@ -234,8 +234,7 @@ as a linked feature's acceptance items. File syntax: D-2026-11-23-04. (new)
   manual entry, panel observer or Git timestamp needed; unrecorded edits have no measured history. (new)
 - After the resume window, prune clean jobs' raw stdout/stderr; failed/stopped jobs keep them until directory
   expiry. Protect the only native copy (headless pi: at least seven days; a closed headless Sonic job: until its
-  session file is copied to pi's session store and its report is in the cold archive). (22.16, 23.01, 30.01) Save
-  observed facts before
+  raw snapshot and report are in the cold archive). (22.16, 23.01, 30.01) Save observed facts before
   pruning their last source. If the archive write fails, keep the source for the next sweep; an unknown field is
   not a reason to retain every log. Save deliberately selected research/incident evidence as an owner-controlled
   artifact outside auto-clean paths. No wait for a consumer acknowledgement. (new)
